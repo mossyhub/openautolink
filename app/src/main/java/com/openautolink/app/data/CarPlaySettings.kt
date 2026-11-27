@@ -72,7 +72,11 @@ data class CarPlaySettings(
     val evConnectorChoice: String = "auto",
     val evConnectorDcKw: String = "",
     val evConnectorAcKw: String = "",
+    /** Ring0 comparison. Only the next wireless car-hotspot connection may use it. */
+    val hotspotBluetoothAudio: Boolean = false,
 ) {
+    val useCarBluetoothAudio: Boolean get() =
+        enabled && connectionMode == "wireless" && !sharedWifiOverride && hotspotBluetoothAudio
     /** Strict path shared by UI qualification, Save and runtime; no corrupt-storage fallback. */
     fun displayRequest(): com.openautolink.carplaylab.media.CarPlayDisplayPreferences {
         val resolution = com.openautolink.carplaylab.media.CarPlayResolution.entries.first { it.id == resolution }
@@ -184,6 +188,8 @@ data class CarPlaySettings(
                     ?.takeIf { raw -> CarPlayEvPilotConfiguration.averageDcWatts(raw) != null }.orEmpty()
                 json.decodeFromJsonElement<CarPlaySettings>(JsonObject(fields.toMutableMap().apply {
                     put("evDataEnabled", JsonPrimitive(evDataEnabled))
+                    put("hotspotBluetoothAudio", JsonPrimitive((fields["hotspotBluetoothAudio"] as? JsonPrimitive)
+                        ?.takeUnless { it.isString }?.booleanOrNull == true))
                     put("evAverageDcChargeKw", JsonPrimitive(average))
                     fun optionalText(name: String) = (fields[name] as? JsonPrimitive)
                         ?.takeIf { field -> field.isString }?.content.orEmpty()

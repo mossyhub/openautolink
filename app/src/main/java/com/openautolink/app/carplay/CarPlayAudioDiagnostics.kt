@@ -85,6 +85,7 @@ object CarPlayAudioDiagnostics {
         "CarPlay network stage=address-selected family=(4|6) mode=(shared|ap); ingress unverified",
         "CarPlay network stage=listener-bound family=(0|4|6) admission=(trusted-controller|manual-peer); ingress unverified",
         "CarPlay network stage=bind-failed type=$failure",
+        "CarPlay network stage=hotspot-audio route=car-bluetooth",
         "CarPlay network stage=ap-startup outcome=(no-tcp|tcp-observed|rejected|setup-incomplete|runtime-ready)",
         "CarPlay network stage=admission-unavailable reason=(explicit-enrollment-authorization-required|existing-controller-required)",
         "CarPlay network stage=accept-declined reason=peer-interface-scope",

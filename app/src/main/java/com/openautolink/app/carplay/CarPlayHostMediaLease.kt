@@ -4,7 +4,12 @@ package com.openautolink.app.carplay
 enum class CarPlayHostMediaMode { NORMAL, SUPPRESS_PLAYING, INACTIVE }
 
 /** Identity is the attempt, NOT the reusable protocol ownership token or metadata host. */
-class CarPlayHostMediaLease(val mode: CarPlayHostMediaMode) {
+class CarPlayHostMediaLease(mode: CarPlayHostMediaMode) {
+    private val normalMode = mode
+    /** Changed only by the current manager-owned attempt under its ownership lock. */
+    @Volatile internal var carBluetoothAudio: Boolean = false
+    val mode: CarPlayHostMediaMode
+        get() = if (carBluetoothAudio) CarPlayHostMediaMode.INACTIVE else normalMode
     // Process-lifecycle sink, independent of authenticated receiver/metadata-host lifetime.
     @Volatile private var diagnosticDirectory: java.io.File? = null
     internal fun prepareDiagnostics(context: android.content.Context) {

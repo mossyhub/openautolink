@@ -61,7 +61,7 @@ internal class OalCarPlayMetadataHost(private val context: Context,
             ClusterNavigationState.clearHost()
             ClusterNavigationState.distanceUnits = units
             mediaManager = OalMediaSessionManager.getInstance(context).also { it.initialize(); it.resetHostToIdle() }
-            mediaManager?.installCarPlayControls(owner, object : OalMediaSessionManager.MediaControlCallback {
+            if (attemptContext?.hostMedia?.carBluetoothAudio != true) mediaManager?.installCarPlayControls(owner, object : OalMediaSessionManager.MediaControlCallback {
                 override fun onCommand(command: com.openautolink.app.media.GmMediaControlPolicy.Command) {
                     // Consumer HID descriptor: Play B0, Pause B1, Next B5, Previous B6.
                     // No Stop usage is advertised; GM STOP quiesces playback with explicit Pause,

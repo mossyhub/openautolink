@@ -58,6 +58,7 @@ class CarPlayRuntimeConfig(
     val apSecurity: String = "wpa2",
     val localAddress: String = "",
     val restrictionPolicy: CarPlayRestrictionPolicy = CarPlayRestrictionPolicy.from(com.openautolink.app.data.CarPlaySettings()),
+    val useCarBluetoothAudio: Boolean = false,
 )
 
 /** Actual OAL Surface adapter for the copied receiver. There is no Activity/Intent bootstrap.
@@ -365,10 +366,19 @@ class OalCarPlayRuntime(
         catch (failure: Exception) { throw CarPlayConnectionFailure(CarPlayFailureKind.BOOTSTRAP_AUTHENTICATION, network.manualPeer != null, failure) }
         admitWireless()
         status("CarPlay receiver MFi authentication accepted · phone AirPlay trust pending")
+        val useCarBluetoothAudio = config.useCarBluetoothAudio && hotspotPorts != null
+        if (useCarBluetoothAudio) {
+            val lease = checkNotNull(attemptContext?.hostMedia) { "Car Bluetooth audio needs an owned attempt" }
+            check(com.openautolink.app.media.OalMediaSessionManager.getInstance(context).useCarBluetoothAudio(lease) {
+                wirelessStartsAllowed()
+            }) { "Car Bluetooth audio media owner no longer current" }
+            status("CarPlay network stage=hotspot-audio route=car-bluetooth")
+        }
         val projection = createClusterReceiver { clusterConfiguration, clusterListener -> ProjectionReceiver(context, config.receiverAddress, surface, auth, config.display,
             clusterVideoConfiguration = clusterConfiguration,
             clusterVideoListener = clusterListener,
-            captureAdmission = { !canceled.get() && attemptContext?.captureAdmission?.invoke() == true },
+            disableCarPlayAudio = useCarBluetoothAudio,
+            captureAdmission = { !useCarBluetoothAudio && !canceled.get() && attemptContext?.captureAdmission?.invoke() == true },
             trustedOnly = true, runtimeCarDataFactory = { session, send, receipt ->
                 admitWireless()
                 // Freeze truthful implemented capability flags per actual Wi-Fi link, not Bluetooth.
@@ -389,6 +399,7 @@ class OalCarPlayRuntime(
                         receiver?.mediaCommand(session, index) == true
                     }).apply {
                         capturePlaybackObservation = capture@ {
+                            if (useCarBluetoothAudio) return@capture null
                             val currentReceiver=receiver ?: return@capture null
                             PhonePlaybackResumeRecovery.capture(currentReceiver,session,attemptContext,
                                 com.openautolink.app.media.OalMediaSessionManager.getInstance(context))

@@ -47,6 +47,8 @@ class ProjectionReceiver(
     private val clusterVideoListener: CarPlayClusterVideoListener? = null,
     private val videoDecoderBudgetProbe: com.shilapi.xcertplay.media.VideoDecoderBudgetProbe =
         com.shilapi.xcertplay.media.CarPlayVideoQualification.androidBudgetProbe(),
+    /** Suppresses CarPlay audio for the caller's hotspot audio choice; does not route Bluetooth. */
+    private val disableCarPlayAudio: Boolean = false,
     private val onStatus: (String) -> Unit,
 ) : Closeable {
     init {
@@ -87,8 +89,9 @@ class ProjectionReceiver(
         videoSelection.avcDecoderName, videoSelection.usedFallback)
     /** Actual advertised/sink/input configuration, including a capability-qualified fallback. */
     val displayConfiguration: CarPlayDisplayPreferences get() = displaySelection.display
-    private val microphoneOverride = com.shilapi.xcertplay.media.CarPlayMicrophoneExperiments.snapshot()
-    private val microphoneRequest = microphoneOverride ?: com.shilapi.xcertplay.media.CarPlayMicrophoneCapturePolicy.production
+    private val microphoneOverride = if (disableCarPlayAudio) null else com.shilapi.xcertplay.media.CarPlayMicrophoneExperiments.snapshot()
+    private val microphoneRequest = if (disableCarPlayAudio) null
+        else microphoneOverride ?: com.shilapi.xcertplay.media.CarPlayMicrophoneCapturePolicy.production
     private val microphoneIndependent = microphoneRequest?.independent
     private val microphoneExperiment = microphoneRequest?.takeIf { it.independent == null }
     private val microphoneQualification = microphoneIndependent?.qualificationProfile() ?: microphoneExperiment
@@ -102,7 +105,7 @@ class ProjectionReceiver(
         }
     }
     private val microphoneCapability = com.shilapi.xcertplay.media.CaptureAcquisitionLedger.observe(captureLedger) {
-        if (!captureAdmission() || context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+        if (disableCarPlayAudio || !captureAdmission() || context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             return@observe com.shilapi.xcertplay.media.MicrophoneCapability.NONE
         val profile = microphoneQualification
         if (microphoneIndependent != null) require(!(
@@ -381,7 +384,7 @@ class ProjectionReceiver(
             btMac = advertisedBluetoothAddress ?: btMac,
             cluster = clusterVideoConfiguration?.display,
             hevc = videoSelection.hevcOffered, oemLabel = "OpenAutoLink", icons = oemIcons,
-            drivingRestrictions = drivingRestrictions).also { frozen ->
+            drivingRestrictions = drivingRestrictions, disableAudioOutput = disableCarPlayAudio).also { frozen ->
                 val url = frozen.cluster?.initialUrl
                 val content = CarPlayClusterContent.fromUrl(url)?.name ?: if (url == null) "absent" else "other"
                 status("BENCH_DIAG clusterPrepared content=$content offered=${frozen.cluster != null}")

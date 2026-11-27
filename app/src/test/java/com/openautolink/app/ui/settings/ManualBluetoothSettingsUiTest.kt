@@ -46,6 +46,35 @@ class ManualBluetoothSettingsUiTest {
         }
         verify(exactly = 0) { vm.updateBtMacOverride(any()) }
     }
+    @Test fun hotspotAudioIsSelectableWithoutAdvancedAndChangingItOnlyEditsTheDraft() {
+        val vm = mockk<SettingsViewModel>(relaxed = true)
+        val settings = MutableStateFlow(CarPlaySettings(connectionMode = "wireless"))
+        every { vm.wiredOnly } returns MutableStateFlow(false)
+        every { vm.carPlaySettings } returns settings
+        every { vm.carPlayPhones } returns MutableStateFlow(emptyList())
+        every { vm.carPlayIdentityReady } returns MutableStateFlow(false)
+        every { vm.carPlayPasswordSaved } returns MutableStateFlow(false)
+        every { vm.carPlaySettingsStatus } returns MutableStateFlow("")
+        every { vm.carPlaySettingsSaving } returns MutableStateFlow(false)
+        every { vm.carPlaySettingsLoaded } returns MutableStateFlow(true)
+        every { vm.carPlayCredentialImportBusy } returns MutableStateFlow(false)
+        every { vm.carPlayCredentialImportStatus } returns MutableStateFlow("")
+        every { vm.pendingCarPlayPassword() } returns null
+        every { vm.updateCarPlayDraft(any()) } answers { settings.value = firstArg<(CarPlaySettings) -> CarPlaySettings>()(settings.value) }
+        compose.setContent { MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) { CarPlaySettingsSection(vm) } } }
+        compose.onNodeWithTag("hotspotCarPlayAudio").performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("hotspotBluetoothAudio").performScrollTo().performClick().assertIsSelected()
+        assertTrue(settings.value.hotspotBluetoothAudio)
+        compose.onNodeWithText("CarPlay audio and microphone are off", substring = true).assertExists()
+        compose.onNodeWithTag("hotspotCarPlayAudio").performScrollTo().performClick().assertIsSelected()
+        assertFalse(settings.value.hotspotBluetoothAudio)
+        compose.runOnIdle { settings.value = settings.value.copy(sharedWifiOverride = true) }
+        compose.onNodeWithTag("hotspotBluetoothAudio").assertDoesNotExist()
+        compose.runOnIdle { settings.value = settings.value.copy(sharedWifiOverride = false, connectionMode = "usb") }
+        compose.onNodeWithTag("hotspotBluetoothAudio").assertDoesNotExist()
+        verify(exactly = 2) { vm.updateCarPlayDraft(any()) }
+    }
+
     @Test fun existingFieldLivesOutsideEveryWirelessConditionalAndIsNotDuplicated() {
         val root = generateSequence(File(System.getProperty("user.dir")!!)) { it.parentFile }
             .first { File(it, "app/src/main").isDirectory }

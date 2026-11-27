@@ -913,6 +913,8 @@ class AirPlaySession @JvmOverloads constructor(
                     }
                 }
                 STREAM_TYPE_MAIN_AUDIO, STREAM_TYPE_ALT_AUDIO, STREAM_TYPE_MAIN_HIGH_AUDIO -> {
+                    // Omit only the disabled streams from SETUP; never allocate audio sockets or claim media for them.
+                    if (config.disableAudioOutput) continue
                     val streamResponse = media.onAudio(this, type, stream)
                     Unit
                     if (streamResponse != null) {

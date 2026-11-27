@@ -215,6 +215,21 @@ fun CarPlaySettingsSection(viewModel: SettingsViewModel) {
             }
             if (importStatus.isNotEmpty()) Text(importStatus, style = MaterialTheme.typography.bodyMedium)
         }
+        if (draft.connectionMode == "wireless" && !draft.sharedWifiOverride) {
+            SettingsGroup {
+                Text("Hotspot audio for the next connection", style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(false to "CarPlay audio", true to "Car Bluetooth audio").forEach { (bluetooth, label) ->
+                        FilterChip(selected = draft.hotspotBluetoothAudio == bluetooth, enabled = !saving,
+                            onClick = { viewModel.updateCarPlayDraft { it.copy(hotspotBluetoothAudio = bluetooth) } },
+                            label = { Text(label) }, modifier = Modifier.testTag(if (bluetooth) "hotspotBluetoothAudio" else "hotspotCarPlayAudio"))
+                    }
+                }
+                SettingsHelp(if (draft.hotspotBluetoothAudio)
+                    "Enable Media audio for this iPhone in the car’s Bluetooth settings and select Bluetooth as the car’s audio source. CarPlay audio and microphone are off in this mode."
+                else "CarPlay plays audio through OAL. Use Car Bluetooth audio to compare if music keeps pausing.")
+            }
+        }
         if (draft.connectionMode == "wireless") {
             TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide advanced" else "Advanced network") }
         }
