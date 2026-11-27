@@ -24,12 +24,15 @@ interface VideoMapping {
 internal class RetainedWindowMapping(mapping: VideoMapping) : VideoMapping by mapping
 
 /** Frozen aspect/crop receipt; construction fails rather than moving essential content into bars. */
-class SecondaryVideoMapping(
+class SecondaryVideoMapping private constructor(
     override val target: SecondaryRenderTarget,
     override val codedSize: PixelSize,
     override val codecCrop: PixelRect,
     override val framesPerSecond: Int,
+    trimSafeToVideo: Boolean,
 ) : VideoMapping {
+    constructor(target: SecondaryRenderTarget, codedSize: PixelSize, codecCrop: PixelRect, framesPerSecond: Int) :
+        this(target, codedSize, codecCrop, framesPerSecond, trimSafeToVideo = false)
     init {
         require(codedSize.bounds.contains(codecCrop))
         require(framesPerSecond in 1..30)
@@ -40,7 +43,8 @@ class SecondaryVideoMapping(
     override val drawableToHost = ClusterVideoTransform.aspectFit(drawableSize.bounds, target.output)
     override val destination: VideoRect get() = drawableToHost.destination
     override val destinationPixels = destination.inward()
-    override val safeInDrawable = drawableToHost.inverseInward(target.safe)
+    override val safeInDrawable = drawableToHost.inverseInward(
+        if (trimSafeToVideo) target.safe.intersect(destinationPixels) ?: target.safe else target.safe)
     override val phoneSafeInsets = PixelInsets.around(drawableSize, safeInDrawable)
     override val stableContentInsets: PixelInsets get() = phoneSafeInsets
     init { require(target.output.contains(destinationPixels)) }
@@ -66,7 +70,11 @@ class SecondaryVideoMapping(
             }
             val left = (coded.width - width) / 2
             val top = (coded.height - height) / 2
-            return SecondaryVideoMapping(target, coded, PixelRect(left, top, left + width, top + height), 30)
+            // The crop matches the output's shape only to the nearest even pixel, so the fitted
+            // video can stop a pixel or two short of one pair of edges. A Directions area that
+            // reaches such an edge is trimmed to the video instead of failing the whole mapping.
+            return SecondaryVideoMapping(target, coded, PixelRect(left, top, left + width, top + height), 30,
+                trimSafeToVideo = true)
         }
 
         /** Current qualified alternate AVC format only; caller supplies exact named decoder receipt. */
