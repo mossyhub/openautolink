@@ -2,6 +2,7 @@
 // Adapted from DiPlay e2fd8eadf5a6b705666f292055e72aa93387533d; see MEDIA-PROVENANCE.md.
 package com.shilapi.xcertplay.airplay
 
+import com.openautolink.carplaylab.network.ReceiverPortRole
 import java.io.Closeable
 import java.math.BigInteger
 import java.net.DatagramPacket
@@ -56,10 +57,19 @@ class NtpClock(private val expectedPeer: InetAddress? = null,
 
     fun listen(): Int {
         check(!running.getAndSet(true)) { "NtpClock is already running" }
-        val bound = DatagramSocket(null)
-        bound.reuseAddress = true
-        bound.bind(InetSocketAddress(socketBinding?.local ?: InetAddress.getByName("::"), 0))
-        synchronized(socketLock) { socket = bound }
+        val bound = synchronized(socketLock) {
+            try {
+                (socketBinding?.receiverPorts?.openUdp(ReceiverPortRole.TIMING) ?: DatagramSocket(null).apply {
+                    try {
+                        reuseAddress = true
+                        bind(InetSocketAddress(socketBinding?.local ?: InetAddress.getByName("::"), 0))
+                    } catch (failure: Exception) { close(); throw failure }
+                }).also { socket = it }
+            } catch (failure: Exception) {
+                running.set(false)
+                throw failure
+            }
+        }
         receiver = Thread(::runReceiver, "airplay-ntp-rx").apply { isDaemon = true; start() }
         return bound.localPort
     }

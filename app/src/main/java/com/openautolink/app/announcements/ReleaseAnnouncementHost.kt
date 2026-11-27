@@ -120,8 +120,11 @@ internal fun ReleaseAnnouncementHost(
                         com.openautolink.app.voice.AssistantSettingsLauncher.open(context)
                     else openSettings()
                 }, modifier = Modifier.heightIn(min = 48.dp).testTag("releaseAnnouncementOpenSettings")) {
-                    Text(if (announcement.action == ReleaseAnnouncementAction.ASSISTANT_SETTINGS)
-                        "Open assistant settings" else "Open settings")
+                    Text(when (announcement.action) {
+                        ReleaseAnnouncementAction.ASSISTANT_SETTINGS -> "Open assistant settings"
+                        ReleaseAnnouncementAction.CONNECTION_SETTINGS -> "Open connection settings"
+                        ReleaseAnnouncementAction.SETTINGS -> "Open settings"
+                    })
                 }
             },
             dismissButton = {

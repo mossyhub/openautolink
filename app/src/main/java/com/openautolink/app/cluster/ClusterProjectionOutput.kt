@@ -1,10 +1,13 @@
 package com.openautolink.app.cluster
 
 import android.content.Context
+import android.media.MediaCodecInfo.CodecProfileLevel
 import android.view.Surface
 import com.openautolink.app.secondary.VideoMapping
 import com.openautolink.app.secondary.SecondaryRenderTarget
 import com.openautolink.app.video.NalParser
+import com.shilapi.xcertplay.airplay.VideoCodec
+import com.shilapi.xcertplay.media.MediaCodecSupport
 import java.util.concurrent.CompletableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +40,9 @@ class ClusterProjectionOutput internal constructor(
     factory: ClusterRenderDriverFactory,
     val avcDecoderName: String? = null,
 ) : ClusterHostOutputBridge {
+    /** Set before any stream for an Android Auto H.265 offer: the stream's own VPS/SPS/PPS then
+     * configure this named decoder. Null keeps the AVC and CarPlay paths unchanged. */
+    @Volatile internal var aaHevcDecoderName: String? = null
     constructor(mapping: VideoMapping, avcDecoderName: String? = null) : this(mapping,
         ClusterRenderDriverFactory { surface, geometry -> ClusterEglVideoDriver(surface, geometry,
             retainDecoderWhileHidden = geometry is com.openautolink.app.secondary.RetainedWindowMapping) }, avcDecoderName)
@@ -56,6 +62,8 @@ class ClusterProjectionOutput internal constructor(
     private var configuration: ClusterCodecConfig? = null
     private var sps: ByteArray? = null
     private var pps: ByteArray? = null
+    // Exact current AA stream only; one immutable copy per NAL type, at most 64 KiB total.
+    private var aaHevcSets: Array<ByteArray?>? = null
     private var admittedConfig = false
     private data class StatusRevision(val revision: Long, val value: ClusterProjectionStatus)
     // Authoritative snapshot is reserved with ownership; observable CAS never holds that lock.
@@ -151,7 +159,7 @@ class ClusterProjectionOutput internal constructor(
         if (!owns(exact) || !isCurrent()) return@synchronized null
         stream?.takeIf { it.owner === owner }?.let { return@synchronized it }
         stream?.let { renderer.endStream(it.epoch) }
-        configuration = null; sps = null; pps = null; admittedConfig = false
+        clearStreamConfiguration()
         ClusterProjectionStream(owner, ++streamEpoch, isCurrent).also { stream = it }
     }
     fun configure(exact: ClusterOutputLease, source: ClusterProjectionStream, config: ClusterCodecConfig): Boolean =
@@ -186,6 +194,7 @@ class ClusterProjectionOutput internal constructor(
     private fun annexBLocked(exact: ClusterOutputLease, source: ClusterProjectionStream, bytes: ByteArray, timestampUs: Long): Boolean {
         if (!current(exact, source) || bytes.isEmpty() || bytes.size > ClusterEncodedFrame.MAX_BYTES || timestampUs < 0 ||
             NalParser.findStartCode(bytes) != 0) return false
+        aaHevcDecoderName?.let { return aaHevcAnnexBLocked(exact, source, bytes, timestampUs, it) }
         if (configuration?.codec == com.shilapi.xcertplay.airplay.VideoCodec.H265) {
             var position = 0
             var slices = false
@@ -252,9 +261,81 @@ class ClusterProjectionOutput internal constructor(
         }
         return if (!hasSlice) admittedConfig else frameLocked(exact, source, ClusterEncodedFrame(source.epoch, bytes, timestampUs, idr))
     }
+    /** AA can deliver each parameter set in its own complete Annex-B packet. Do not retain
+     * slices or mutate the stream's pending config before the entire packet is validated. */
+    private fun aaHevcAnnexBLocked(exact: ClusterOutputLease, source: ClusterProjectionStream,
+        bytes: ByteArray, timestampUs: Long, decoderName: String): Boolean {
+        var incoming: Array<ByteArray?>? = null
+        var position = 0
+        var slices = false
+        var keyframe = false
+        var units = 0
+        while (position < bytes.size) {
+            if (++units > 1024) return false
+            val payload = position + NalParser.startCodeLength(bytes, position)
+            val next = NalParser.findStartCode(bytes, payload).let { if (it < 0) bytes.size else it }
+            if (next - payload < 2 || bytes[payload].toInt() and 128 != 0 || bytes[payload + 1].toInt() and 7 == 0) return false
+            when (val type = NalParser.h265NalType(bytes[payload])) {
+                in NalParser.H265_NAL_VPS..NalParser.H265_NAL_PPS -> {
+                    // trailing_zero_8bits belongs to Annex-B framing, not the NAL payload.
+                    var end = next
+                    while (end > payload + 2 && bytes[end - 1] == 0.toByte()) end--
+                    val size = end - payload
+                    if (size <= 2 || size + HEVC_START_CODE.size > HEVC_CSD_LIMIT) return false
+                    val index = type - NalParser.H265_NAL_VPS
+                    val known = if (admittedConfig) aaHevcSets?.get(index) ?: return false else incoming?.get(index)
+                    if (known != null) {
+                        if (known.size != size + HEVC_START_CODE.size ||
+                            !(0 until size).all { known[it + HEVC_START_CODE.size] == bytes[payload + it] }) return false
+                    } else {
+                        val sets = incoming ?: arrayOfNulls<ByteArray>(3).also { incoming = it }
+                        sets[index] = ByteArray(size + HEVC_START_CODE.size).also {
+                            HEVC_START_CODE.copyInto(it)
+                            bytes.copyInto(it, HEVC_START_CODE.size, payload, end)
+                        }
+                    }
+                }
+                in 0..31 -> {
+                    if (next - payload <= 2 || type !in 0..9 && type !in 16..21) return false
+                    slices = true
+                    keyframe = keyframe || type in 16..21
+                }
+            }
+            position = next
+        }
+        if (!admittedConfig) {
+            val packetSets = incoming ?: return false
+            val sets = Array(3) { packetSets[it] ?: aaHevcSets?.get(it) }
+            if (sets.sumOf { it?.size ?: 0 } > HEVC_CSD_LIMIT) return false
+            val sps = sets[1]
+            val parsed = sps?.let {
+                MediaCodecSupport.hevcSpsInfo(it.copyOfRange(HEVC_START_CODE.size, it.size)) ?: return false
+            }
+            val visible = mapping.codedSize
+            val levelIndex = parsed?.let {
+                if (it.visibleWidth != visible.width || it.visibleHeight != visible.height ||
+                    it.width !in visible.width..visible.width + 16 || it.height !in visible.height..visible.height + 16 ||
+                    it.profileIdc != 1 || it.chromaFormat != 1 || it.bitDepthLuma != 8 || it.bitDepthChroma != 8) return false
+                HEVC_LEVEL_IDCS.indexOf(it.levelIdc).takeIf { index -> index >= 0 } ?: return false
+            }
+            aaHevcSets = sets
+            if (parsed == null || levelIndex == null || sets.any { it == null }) return false
+            val csd = sets.requireNoNulls().reduce { all, set -> all + set }
+            val config = ClusterCodecConfig(visible, csd, byteArrayOf(), decoderName, VideoCodec.H265,
+                PixelSize(parsed.width, parsed.height), CodecProfileLevel.HEVCProfileMain,
+                1 shl (levelIndex * 2 + if (parsed.highTier) 1 else 0), mapping.framesPerSecond)
+            if (!configureLocked(exact, source, config)) return false
+        }
+        return !slices || frameLocked(exact, source, ClusterEncodedFrame(source.epoch, bytes, timestampUs, keyframe))
+    }
+
+    private fun clearStreamConfiguration() {
+        configuration = null; sps = null; pps = null; aaHevcSets = null; admittedConfig = false
+    }
+
     fun endStream(exact: ClusterOutputLease, source: ClusterProjectionStream): Boolean = synchronized(lock) {
         if (!owns(exact) || stream !== source) return@synchronized false
-        stream = null; configuration = null; sps = null; pps = null; admittedConfig = false
+        stream = null; clearStreamConfiguration()
         renderer.endStream(source.epoch)
     }
     /** Direct hosts must echo the frozen identity/attachment epoch, not just a reusable display ID.
@@ -343,7 +424,7 @@ class ClusterProjectionOutput internal constructor(
     fun retire(exact: ClusterOutputLease): CompletableFuture<Boolean> {
         mutate {
             if (lease != exact) return done(false)
-            retired = true; stream = null; configuration = null; ++hostRevision
+            retired = true; stream = null; clearStreamConfiguration(); ++hostRevision
             updateStatus { it.copy(hostAttached = false) }
         }
         return renderer.retire() // exact handle retained until true, including failed retirement debt
@@ -364,6 +445,10 @@ class ClusterProjectionOutput internal constructor(
     private fun done(value: Boolean) = CompletableFuture.completedFuture(value)
 
     companion object {
+        private const val HEVC_CSD_LIMIT = 65536
+        private val HEVC_START_CODE = byteArrayOf(0, 0, 0, 1)
+        private val HEVC_LEVEL_IDCS = intArrayOf(30, 60, 63, 90, 93, 120, 123, 150, 153, 156, 180, 183, 186)
+
         /** Retained TestA initial host qualification, NOT an assertion of a live attached host.
          * AndroidX revalidates the actual physical display/bounds before acknowledging attach. */
         fun qualifiedInitialDisplay(context: Context): QualifiedClusterDisplay? {

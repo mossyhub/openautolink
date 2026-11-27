@@ -24,7 +24,10 @@ class CarPlayNetworkDraftTest {
         assertNull(carPlayEditError(CarPlaySettings(peerAddress = "fe80::2", localAddress = "fe80::1")))
         assertNull(carPlayEditError(CarPlaySettings(peerAddress = "fe80::2%ap_br_swlan0")))
         assertNull(carPlayEditError(CarPlaySettings(peerAddress = "fe80::2%7")))
-        for (peer in listOf("fe80::2%0", "fe80::2%wlan0", "phone.local", "192.0.2.20", "2001:db8::2")) {
+        assertNull(carPlayEditError(CarPlaySettings(peerAddress = "192.0.2.20")))
+        assertNotNull(carPlayEditError(CarPlaySettings(networkFamily = "ipv6", peerAddress = "192.0.2.20")))
+        assertNotNull(carPlayEditError(CarPlaySettings(peerAddress = "192.0.2.20", localAddress = "fe80::1")))
+        for (peer in listOf("fe80::2%0", "fe80::2%wlan0", "phone.local", "2001:db8::2")) {
             assertNotNull(peer, carPlayEditError(CarPlaySettings(peerAddress = peer)))
         }
         for (local in listOf("0.0.0.0", "::", "::1", "ff02::1", "fe80::1%0", "fe80::1%wlan0", "host.local")) {

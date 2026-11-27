@@ -19,6 +19,7 @@ import com.openautolink.carplaylab.SavedWifiPassword
 
 import com.openautolink.carplaylab.media.CarPlayDisplayPreferences
 import com.openautolink.carplaylab.media.ProjectionReceiver
+import com.openautolink.carplaylab.network.ReceiverPortBindException
 import com.openautolink.carplaylab.pairing.PhoneActivation
 import com.openautolink.carplaylab.network.CarPlayInterface
 import com.openautolink.carplaylab.network.CarPlayNetworkConfig
@@ -200,6 +201,11 @@ class OalCarPlayRuntime(
         audioDiagnostics.record(message)
         onStatus(message)
     }
+    /** Only called with finite port-policy receipts; never log a platform exception message. */
+    private fun hotspotPortStatus(message: String) {
+        runCatching { DiagnosticLog.i("carplay", message) }
+        status(message)
+    }
     // Historical exact-receiver diagnostics survive runtime cancellation; only live UI is gated.
     // Called by that receiver's passive worker, never resolved through the mutable receiver field.
     private fun receiverStatus(message: String) {
@@ -208,6 +214,16 @@ class OalCarPlayRuntime(
         }
         audioDiagnostics.record(message)
         if (!canceled.get()) onStatus(message)
+    }
+
+    // Only the connection thread retains the exact bound AP receiver for this one startup receipt.
+    private var apStartupReceiver: ProjectionReceiver? = null
+    private fun recordApStartupOutcome() {
+        val projection = apStartupReceiver ?: return
+        apStartupReceiver = null
+        val outcome = projection.wirelessStartupOutcome ?: return
+        // Keep the terminal evidence after cancellation without publishing to stale UI callbacks.
+        runCatching { audioDiagnostics.record("CarPlay network stage=ap-startup outcome=$outcome") }
     }
 
     private var lastConnectionStage = "permissions"
@@ -229,7 +245,10 @@ class OalCarPlayRuntime(
             }
             status("CarPlay connection stage=$lastConnectionStage result=failed type=$type reason=$reason")
             throw failure
-        } finally { displayOfferStore.retire(displayOfferLease) }
+        } finally {
+            recordApStartupOutcome()
+            displayOfferStore.retire(displayOfferLease)
+        }
     }
     @Suppress("MissingPermission", "DEPRECATION")
     private fun runConnection() {
@@ -279,13 +298,20 @@ class OalCarPlayRuntime(
         }
         connectionStage("network-selection")
         val network = try { CarPlayNetworkPolicy.select(CarPlayNetworkConfig(
-            config.sharedWifiOverride, config.networkFamily, config.interfaceName,
+            config.sharedWifiOverride,
+            CarHotspotPorts.family(config.networkFamily, config.sharedWifiOverride, config.localAddress, config.peerAddress),
+            config.interfaceName,
             config.localAddress.ifEmpty { if (config.sharedWifiOverride && config.networkFamily != "ipv6") wifiLocalAddress.orEmpty() else "" },
             config.peerAddress,
         ), listOf(CarPlayInterface(nic.name, nic.index, nic.isUp, nic.isPointToPoint, nic.inetAddresses.toList()))) }
         catch (failure: IllegalArgumentException) {
             status("CarPlay network stage=address-selection-failed type=${failure.javaClass.simpleName}")
             throw CarPlayConnectionFailure(CarPlayFailureKind.NETWORK_SELECTION, config.peerAddress.isNotEmpty(), failure)
+        }
+        val hotspotPorts = try { CarHotspotPorts.plan(network.local, config.sharedWifiOverride) }
+        catch (failure: IllegalArgumentException) {
+            hotspotPortStatus("CarPlay network stage=hotspot-port-policy reason=ipv6-udp-unqualified action=select-ipv4")
+            throw CarPlayConnectionFailure(CarPlayFailureKind.NETWORK_SELECTION, network.manualPeer != null, failure)
         }
         if (config.sharedWifiOverride && network.local is Inet4Address)
             check(network.local.hostAddress == wifiLocalAddress) { "Selected local address does not match shared Wi-Fi" }
@@ -414,19 +440,26 @@ class OalCarPlayRuntime(
             "carplay-enrollment stage=authorized windowMs=120000 boundary=selected-bootstrap-request; first-client race remains possible"
             else "carplay-enrollment stage=authorized windowMs=120000 boundary=explicit-manual-peer; first-client race remains possible")
         connectionStage("listener")
-        // Shared IPv4 retains wildcard/auxiliary transport, with exact bounded control admission.
+        // Shared IPv4 uses the same selected local address for receiver, offer and activation.
         try {
             admitWireless()
-            if (config.sharedWifiOverride && network.local is Inet4Address) projection.startSharedIpv4(network)
-            else projection.start(network)
+            when {
+                hotspotPorts != null -> projection.startOnCarHotspot(network, hotspotPorts)
+                config.sharedWifiOverride && network.local is Inet4Address -> projection.startSharedIpv4(network)
+                else -> projection.start(network)
+            }
+        } catch (failure: ReceiverPortBindException) {
+            hotspotPortStatus(failure.diagnostic)
+            throw CarPlayConnectionFailure(CarPlayFailureKind.LISTENER_BIND, network.manualPeer != null, failure)
         } catch (failure: java.net.BindException) {
             throw CarPlayConnectionFailure(CarPlayFailureKind.LISTENER_BIND, network.manualPeer != null, failure)
         } catch (failure: IllegalArgumentException) {
             throw CarPlayConnectionFailure(CarPlayFailureKind.ADMISSION_POLICY, network.manualPeer != null, failure)
         }
+        if (!config.sharedWifiOverride) apStartupReceiver = projection
         connectionStage("endpoint")
         val offer = EndpointOffer(config.ssid, password, channelNumber, security,
-            if (config.sharedWifiOverride && network.local is Inet4Address) addresses else network.advertisedAddresses,
+            network.advertisedAddresses,
             projection.port, projection.pairingId, projection.publicKeyHex)
         projection.setRuntimeReply { frame -> if (wirelessStartsAllowed()) offer.replyTo(frame) else null }
         val reply = offer.newReplyChannel()
@@ -435,7 +468,7 @@ class OalCarPlayRuntime(
             reply(frame)?.let { response -> admitWireless(); bootstrap.send(response, 5000); status("CarPlay endpoint reply id=${frame.messageId} result=sent") }
         }
         network.manualPeer?.let { peer ->
-            val binding = if (config.sharedWifiOverride && network.local is Inet4Address) null else CarPlaySocketBinding(network.local, peer)
+            val binding = CarPlaySocketBinding(network.local, peer)
             admitWireless()
             val activation = own { PhoneActivation(context, checkNotNull(peer.hostAddress), config.receiverAddress, binding, ::status) }
             admitWireless()
@@ -457,6 +490,10 @@ class OalCarPlayRuntime(
         }
         while (!canceled.get()) {
             active()
+            projection.hotspotPortFailure?.let { failure ->
+                hotspotPortStatus(failure.diagnostic)
+                throw CarPlayConnectionFailure(CarPlayFailureKind.RUNTIME_TRANSPORT, network.manualPeer != null, failure)
+            }
             projection.runtimeFailureStage?.let { stage ->
                 val kind = when (stage) {
                     com.openautolink.carplaylab.media.RuntimeControlFailureStage.IDENTIFICATION -> CarPlayFailureKind.RUNTIME_IDENTIFICATION
@@ -465,7 +502,10 @@ class OalCarPlayRuntime(
                 }
                 throw CarPlayConnectionFailure(kind, network.manualPeer != null)
             }
-            if (projection.runtimeReady) wasReady = true
+            if (projection.runtimeReady && !wasReady) {
+                wasReady = true
+                recordApStartupOutcome()
+            }
             if (wasReady && !projection.runtimeReady) break
             if (!wasReady && System.nanoTime() > readyDeadline)
                 throw CarPlayConnectionFailure(CarPlayFailureKind.RUNTIME_STARTUP_TIMEOUT, network.manualPeer != null)

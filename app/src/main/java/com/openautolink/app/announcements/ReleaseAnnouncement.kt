@@ -18,7 +18,7 @@ data class ReleaseAnnouncement(
     val acknowledgementKey: String get() = "$versionCode:$id"
 }
 
-enum class ReleaseAnnouncementAction { SETTINGS, ASSISTANT_SETTINGS }
+enum class ReleaseAnnouncementAction { SETTINGS, ASSISTANT_SETTINGS, CONNECTION_SETTINGS }
 
 internal object ReleaseAnnouncements {
     // Opt-IN release authoring: add an exact code + unique ID only for a significant feature
@@ -39,6 +39,13 @@ internal object ReleaseAnnouncements {
         "OAL can route this button to Android Auto or CarPlay while a projection session is active.\n\n" +
             "To enable it, select OpenAutoLink Beta as the car’s Digital assistant. This replaces the car’s built-in assistant until you change it back. When no projection session is active, the button may not reach the car assistant.",
         ReleaseAnnouncementAction.ASSISTANT_SETTINGS,
+    ), 612 to ReleaseAnnouncement(
+        "wireless-aa-without-companion-612", 612,
+        "Wireless Android Auto without Companion",
+        "While parked, open Connection settings. Under Android Auto, choose Wireless, check your car hotspot details, then choose Without Companion. Enter the phone’s IPv4 address from its car hotspot details and tap Save changes. Keep Bluetooth paired.\n\n" +
+            "Force stop Companion on your phone. Try a connection, then disconnect and reconnect. You can uninstall Companion only after Android Auto connects and reconnects without it.\n\n" +
+            "If it doesn’t connect, switch back to Companion and reopen the Companion app on your phone.",
+        ReleaseAnnouncementAction.CONNECTION_SETTINGS,
     ))
     fun forVersion(versionCode: Int): ReleaseAnnouncement? = catalog[versionCode]
 }

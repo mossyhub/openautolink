@@ -259,6 +259,47 @@ class SecondaryOutputRuntimeTest {
         } finally { cleanup(runtime) }
     }
 
+    /** One Android Auto offer from a car that decodes H.265 up to 1440p. */
+    private fun resolutionOffer(display: SecondaryDisplayDescriptor, saved: AaSecondaryResolution?,
+        hevcSupported: Boolean = true, avcSupported: Boolean = true): AasdkSecondaryVideoOffer {
+        val runtime = SecondaryOutputRuntime(context, MutableStateFlow(SecondaryInventorySnapshot(1, listOf(display))), { mapping, name ->
+            ClusterProjectionOutput(mapping, ClusterRenderDriverFactory { _, _ -> Driver() }, name)
+        }, { _, _ -> check(avcSupported) { "Unexpected AVC lookup for a named HEVC offer" }; "qualified.avc" }, {
+            check(saved != null) { "Unexpected HEVC lookup for the default offer" }
+            com.shilapi.xcertplay.media.VideoDecoderProbe { request ->
+                "qualified.hevc".takeIf { request.codec == com.shilapi.xcertplay.airplay.VideoCodec.H265 &&
+                    hevcSupported && request.height <= 1440 }
+            }
+        })
+        try {
+            val base = prefs(listOf(display))
+            val pending = scope.async { runtime.prepareAndroidAuto(1, base.copy(outputs = base.outputs +
+                (display.id to base.outputs.getValue(display.id).copy(aaResolution = saved)))) }
+            pump { pending.isCompleted }
+            return runBlocking { pending.await() }.offers.single()
+        } finally { cleanup(runtime) }
+    }
+    @Test fun androidAutoResolutionStepsDownToADecodableSizeAndScalesDensity() {
+        val offer = resolutionOffer(descriptor("A", 1280, 480), AaSecondaryResolution.ULTRA_HD)
+        assertEquals(listOf(19, 2560, 1440, AasdkSecondaryVideoOffer.CODEC_TYPE_H265, 298),
+            listOf(offer.channelId, offer.codedWidth, offer.codedHeight, offer.codecType, offer.density))
+    }
+    @Test fun modernGmHostedChannelAdvertisesExplicitHevcOnItsExistingIdentity() {
+        val offer = resolutionOffer(hostedDescriptor(), AaSecondaryResolution.QUAD_HD, avcSupported = false)
+        assertEquals(listOf(3, 1, 2560, 1440, AasdkSecondaryVideoOffer.CODEC_TYPE_H265, 298),
+            listOf(offer.channelId, offer.protocolDisplayId, offer.codedWidth, offer.codedHeight, offer.codecType, offer.density))
+    }
+    @Test fun modernGmHostedDefaultKeeps720pAvcWithoutHevcProbe() {
+        assertGmHostedAvcOffer(resolutionOffer(hostedDescriptor(), null))
+    }
+    @Test fun modernGmHostedFallsBackTo720pAvcWithoutHevcDecoder() {
+        assertGmHostedAvcOffer(resolutionOffer(hostedDescriptor(), AaSecondaryResolution.QUAD_HD, hevcSupported = false))
+    }
+    private fun assertGmHostedAvcOffer(offer: AasdkSecondaryVideoOffer) {
+        assertEquals(listOf(3, 1, 1280, 720, AasdkSecondaryVideoOffer.CODEC_TYPE, 149),
+            listOf(offer.channelId, offer.protocolDisplayId, offer.codedWidth, offer.codedHeight, offer.codecType, offer.density))
+    }
+
     @Test fun measuredDirectDrawableKeepsPhysical220AndCalibratedAaOfferWithoutChangingCarPlay() {
         val original = descriptor("Measured", 2000, 810)
         val live = context.getSystemService(DisplayManager::class.java).getDisplay(original.displayId)

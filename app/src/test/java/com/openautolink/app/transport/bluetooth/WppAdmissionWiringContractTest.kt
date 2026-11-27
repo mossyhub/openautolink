@@ -26,7 +26,7 @@ class WppAdmissionWiringContractTest {
         val install = control.substringAfter("fun installSessionOwner(")
             .substringBefore("fun clearSessionOwner")
         assertTrue(install.contains("synchronized(this)"))
-        assertTrue(install.contains("sessionAdmission.installSession(transportMode, wppInterfaceName)"))
+        assertTrue(install.contains("sessionAdmission.installSession(transportMode, wppInterfaceName, directEndpoint)"))
         assertTrue(control.contains("val apInterface = expectedOwner.wppInterfaceName"))
     }
 
@@ -36,7 +36,8 @@ class WppAdmissionWiringContractTest {
         val startWpp = session.substringAfter("private fun startWpp(recovery: Boolean = false)")
             .substringBefore("var onNativeSessionStarting")
 
-        assertTrue(startWpp.indexOf("if (recovery)") < startWpp.indexOf("withIdentityValidatedCompanion"))
+        val companionRecovery = startWpp.indexOf("if (recovery && directWppPeerIpv4 == null)")
+        assertTrue(companionRecovery >= 0 && companionRecovery < startWpp.indexOf("withIdentityValidatedCompanion"))
         assertTrue(startWpp.contains("Initial WPP owner installed"))
         val knownBlock = startWpp.substringAfter("if (known != null)")
             .substringBefore("return")

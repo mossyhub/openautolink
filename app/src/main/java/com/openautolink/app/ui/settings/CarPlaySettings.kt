@@ -245,7 +245,9 @@ fun CarPlaySettingsSection(viewModel: SettingsViewModel) {
                             label = { Text(label) }, modifier = Modifier.testTag("carPlayFamily_$family"))
                     }
                 }
-                SettingsHelp("Auto uses IPv6 on the car hotspot and IPv4 on shared LAN. Match both endpoints when overriding.")
+                SettingsHelp(if (draft.sharedWifiOverride)
+                    "Auto uses IPv4. Match both endpoints when overriding."
+                else "Use IPv4 on the car hotspot. If you saved IPv6 addresses, clear them or replace them with IPv4 addresses.")
             }
 
             SettingsGroup {

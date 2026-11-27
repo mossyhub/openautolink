@@ -266,11 +266,12 @@ object AaWirelessBtControl {
     fun installSessionOwner(
         transportMode: String,
         wppInterfaceName: String? = null,
+        directEndpoint: ((String) -> java.net.InetSocketAddress?)? = null,
     ): WppSessionAdmission.Token {
         val token = synchronized(this) {
             check(transportMode != "wpp" || !baseWirelessAdmissionBlocked()) { "Wireless admission reserved" }
             ownerPolicyTicket = appContext?.let { com.openautolink.app.data.AppPreferences.getInstance(it).projectionConnectionPolicy.wirelessTicket() }
-            sessionAdmission.installSession(transportMode, wppInterfaceName)
+            sessionAdmission.installSession(transportMode, wppInterfaceName, directEndpoint)
         }
         OalLog.i(TAG, "Session admission installed: generation=${token.generation} " +
                 "transport=${token.transportMode} interface=${token.wppInterfaceName ?: "none"}")
@@ -1613,6 +1614,14 @@ object AaWirelessBtControl {
         // which it refuses. Falling back to the car's own address preserves the
         // shared-network case (proven working on a tablet) and costs nothing.
         bt.setEndpointResolver { phoneBtAddress, phoneBtName ->
+            if (expectedOwner.directEndpoint != null) {
+                val bonded = runCatching {
+                    val manager = context.getSystemService(android.bluetooth.BluetoothManager::class.java)
+                    manager?.adapter?.bondedDevices?.any { it.address.equals(phoneBtAddress, ignoreCase = true) } == true
+                }.getOrDefault(false)
+                if (!bonded || !isCurrentSessionOwner(expectedOwner))
+                    return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
+            }
             // Only serve the phone the head unit is actually paired-and-connected
             // to for projection. Two phones can dial the SDP record concurrently,
             // and the endpoint is per-phone: 127.0.0.1:<port> only means anything
@@ -1633,14 +1642,24 @@ object AaWirelessBtControl {
             val claimGeneration = claimPhoneForHandshake(
                 phoneBtAddress = phoneBtAddress,
                 holderIsStreaming = holderIsStreaming,
-            ) ?: return@setEndpointResolver null
+            ) ?: return@setEndpointResolver if (expectedOwner.directEndpoint != null)
+                AaWirelessBtServer.Endpoint.Unavailable else null
 
-            // Reserve the phone-local endpoint without waiting for a phone which
-            // has not yet been instructed to associate. Hints are for the bounded
-            // asynchronous identity worker, never authority to dial a target.
             val selectedLocalIpv4 = localIpv4Address(apInterface)
-                ?: return@setEndpointResolver null
+                ?: return@setEndpointResolver if (expectedOwner.directEndpoint != null)
+                    AaWirelessBtServer.Endpoint.Unavailable else null
             selectedWppInterfaceIpv4 = selectedLocalIpv4
+            if (expectedOwner.directEndpoint != null) {
+                fun current() = isCurrentSessionOwner(expectedOwner) &&
+                    phoneClaimStillOwned(phoneBtAddress, claimGeneration)
+                if (!current()) return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
+                val bound = sessionAdmission.directEndpointFor(expectedOwner, selectedLocalIpv4, phoneBtAddress)
+                    ?: return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
+                if (!current()) return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
+                return@setEndpointResolver AaWirelessBtServer.Endpoint.CarDirect(selectedLocalIpv4, bound.port) {
+                    current() && localIpv4Address(apInterface) == selectedLocalIpv4
+                }
+            }
             // The address this phone used last time goes first.
             //
             // The address history is shared across phones, so with two phones in

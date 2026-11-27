@@ -445,7 +445,13 @@ class AaWirelessBtServer(
         val ip: String
         val port: Int
 
-        data class CarDirect(override val ip: String, override val port: Int) : Endpoint
+        /** Explicit fail-closed resolution; null retains the legacy resolver contract. */
+        data object Unavailable : Endpoint {
+            override val ip: String get() = error("No endpoint")
+            override val port: Int get() = error("No endpoint")
+        }
+        data class CarDirect(override val ip: String, override val port: Int,
+            internal val isCurrent: () -> Boolean = { true }) : Endpoint
         data class PhoneLoopback(
             override val port: Int,
             internal val onAssociationReady: (() -> Unit)? = null,
@@ -512,7 +518,13 @@ class AaWirelessBtServer(
         // only endpoint the car's access point cannot block, because the phone
         // connects to itself.
         val endpoint = endpointResolver?.currentEndpoint(phoneBtAddress, phoneBtName)
+        if (endpoint is Endpoint.Unavailable) {
+            OalLog.i(TAG, "WPP endpoint no longer authorized; no address offered")
+            runCatching { socket.close() }
+            return
+        }
         val creds = when (endpoint) {
+            Endpoint.Unavailable -> return
             is Endpoint.PhoneLoopback -> {
                 OalLog.i(TAG, "Advertising the companion's loopback proxy " +
                         "${endpoint.ip}:${endpoint.port} — the phone connects to itself, " +
@@ -545,6 +557,8 @@ class AaWirelessBtServer(
         }
 
         try {
+            val direct = endpoint as? Endpoint.CarDirect
+            check(direct?.isCurrent?.invoke() != false) { "WPP direct listener retired" }
             val input = DataInputStream(socket.inputStream)
             val output = socket.outputStream
 
@@ -596,6 +610,7 @@ class AaWirelessBtServer(
                 OalLog.w(TAG, "Handshake: could not parse WifiVersionResponse: ${it.message}")
             }
 
+            check(direct?.isCurrent?.invoke() != false) { "WPP direct listener retired before Start" }
             OalLog.i(TAG, "Handshake: sending WifiStartRequest (type $MSG_WIFI_START_REQUEST) -> ${creds.ip}:${creds.port}")
             sendMessage(
                 output,
@@ -641,6 +656,7 @@ class AaWirelessBtServer(
                 return
             }
 
+            check(direct?.isCurrent?.invoke() != false) { "WPP direct listener retired before security info" }
             OalLog.i(TAG, "Handshake: phone requested security info — sending WifiInfoResponse (type 3)")
             sendMessage(
                 output,

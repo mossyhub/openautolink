@@ -85,6 +85,7 @@ object CarPlayAudioDiagnostics {
         "CarPlay network stage=address-selected family=(4|6) mode=(shared|ap); ingress unverified",
         "CarPlay network stage=listener-bound family=(0|4|6) admission=(trusted-controller|manual-peer); ingress unverified",
         "CarPlay network stage=bind-failed type=$failure",
+        "CarPlay network stage=ap-startup outcome=(no-tcp|tcp-observed|rejected|setup-incomplete|runtime-ready)",
         "CarPlay network stage=admission-unavailable reason=(explicit-enrollment-authorization-required|existing-controller-required)",
         "CarPlay network stage=accept-declined reason=peer-interface-scope",
         "CarPlay network stage=control-accepted authentication=pending( acceptedMonoNs=$number)?",
@@ -95,7 +96,7 @@ object CarPlayAudioDiagnostics {
         "CarPlay phone identification accepted",
         "CarPlay receiver MFi authentication accepted · phone AirPlay trust pending",
         "CarPlay endpoint listening · awaiting real phone / render evidence",
-        "CarPlay endpoint reply id=(19980|19981|19982|19983|19984) result=sent",
+        "CarPlay endpoint reply id=(17152|19980|19981|19982|19983|19984) result=sent",
         "CarPlay bootstrap retired · authenticated wireless runtime retained; HFP unchanged",
         "control discovery (started|stopped|failed code=[0-9]{1,10}|stop failed code=[0-9]{1,10})",
         "control (resolution unavailable|operation failed)",
@@ -237,6 +238,7 @@ class CarPlayAudioDiagnosticReporter(
     private var networkCompletions = 0
     private var neighborReceipts = 0
     private var networkFirstFull = false
+    private var apStartupReported = false
     private var displayScaleOffered = false
     private var videoStartupMask = 0
     private val videoTerminals = linkedSetOf<Pair<Int, Long>>() // Eight immutable stream-end slots; never evict startup.
@@ -253,6 +255,14 @@ class CarPlayAudioDiagnosticReporter(
 
     fun record(message: String) {
         val line = CarPlayAudioDiagnostics.sanitize(session, message) ?: return
+        // A noisy startup can fill the ordinary detail budget before its decisive outcome.
+        if (message.startsWith("CarPlay network stage=ap-startup outcome=")) {
+            val admitted = synchronized(this) {
+                if (apStartupReported) false else { apStartupReported = true; true }
+            }
+            if (admitted) runCatching { sink(line) }
+            return
+        }
         val startup = videoStartup.matchEntire(message)
         val videoEnd = videoTerminal.matchEntire(message)
         if (startup != null || videoEnd != null) {

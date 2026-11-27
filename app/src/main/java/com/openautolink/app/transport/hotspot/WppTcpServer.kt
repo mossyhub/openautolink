@@ -63,6 +63,7 @@ class WppTcpServer(
     /** Port to bind. Must match the port advertised in the WifiStartRequest. */
     private val port: Int = DEFAULT_PORT,
     private val admissionCheck: () -> Boolean = { true },
+    private val inboundPeerAllowed: (String) -> Boolean = { true },
 ) {
     companion object {
         private const val TAG = "OAL-WppServer"
@@ -105,6 +106,12 @@ class WppTcpServer(
             lifecycleState = LifecycleState.RUNNING
             acceptJob = scope.launch(Dispatchers.IO) { acceptLoop() }
         }
+    }
+
+    /** Snapshot the current bound socket, not a configured or previously advertised endpoint. */
+    fun liveEndpoint(): InetSocketAddress? = synchronized(lifecycleLock) {
+        if (lifecycleState != LifecycleState.RUNNING || !admissionCheck()) null
+        else serverSocket?.takeUnless { it.isClosed }?.localSocketAddress as? InetSocketAddress
     }
 
     /** Positive readiness signal used to prevent SDP publication before bind. */
@@ -197,6 +204,11 @@ class WppTcpServer(
             val remote = runCatching { socket.remoteSocketAddress?.toString() ?: "?" }
                 .getOrDefault("?")
             val bindAddress = listeningSocket.inetAddress?.hostAddress
+            if (remoteHost != null && !inboundPeerAllowed(remoteHost)) {
+                OalLog.w(TAG, "Rejecting WPP socket outside the approved phone endpoint")
+                runCatching { socket.close() }
+                continue
+            }
             if (remoteHost == null || bindAddress == null ||
                 !WppInterfacePolicy.isPeerOnSelectedSubnet(bindAddress, remoteHost)
             ) {

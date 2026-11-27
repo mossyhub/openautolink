@@ -10,7 +10,10 @@ fun exactCarPlayAddress(expected: InetAddress, actual: InetAddress): Boolean =
         (expected !is Inet6Address || actual is Inet6Address && expected.scopeId == actual.scopeId)
 
 /** Exact per-control-session socket contract. Created before auth, exposed to media only after auth. */
-class CarPlaySocketBinding(val local: InetAddress, val peer: InetAddress) {
+class CarPlaySocketBinding @JvmOverloads constructor(
+    val local: InetAddress, val peer: InetAddress, internal val receiverPorts: ReceiverPorts? = null,
+) {
+    init { require(receiverPorts == null || allowsLocal(receiverPorts.local)) { "Receiver port plan differs from the exact control scope" } }
     fun allowsPeer(candidate: InetAddress): Boolean = exactCarPlayAddress(peer, candidate)
     fun allowsLocal(candidate: InetAddress): Boolean = exactCarPlayAddress(local, candidate)
 }

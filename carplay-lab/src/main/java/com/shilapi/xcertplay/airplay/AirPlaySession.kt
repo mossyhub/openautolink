@@ -3,6 +3,8 @@
 package com.shilapi.xcertplay.airplay
 
 import android.util.Log
+import com.openautolink.carplaylab.network.ReceiverPortBindException
+import com.openautolink.carplaylab.network.ReceiverPortRole
 import com.shilapi.xcertplay.mfi.MfiAuthenticator
 import com.shilapi.xcertplay.transport.BlockingDuplexByteStream
 import java.io.BufferedInputStream
@@ -34,6 +36,7 @@ interface AirPlaySessionListener {
     fun onSessionEnded(session: AirPlaySession) {}
     fun onVideoFrameRendered(session: AirPlaySession) {}
     fun onTransportError(message: String) {}
+    fun onHotspotPortBindFailed(session: AirPlaySession, failure: ReceiverPortBindException) {}
     fun onDeviceInfo(session: AirPlaySession, info: AirPlayDeviceInfo) {}
     fun onHostUiRequested(session: AirPlaySession) {}
     fun onCommand(session: AirPlaySession, type: String, params: Map<String, Any?>) {}
@@ -657,6 +660,9 @@ class AirPlaySession @JvmOverloads constructor(
                     listener.onDebugLog("BENCH_DIAG requestMethod=${request.method.filter { it in 'A'..'Z' }.take(20)} bytes=${request.body.size}")
                     val response = try {
                         handle(request)
+                    } catch (failure: ReceiverPortBindException) {
+                        // Do not keep a partially configured hotspot session or advertise a fallback.
+                        throw failure
                     } catch (error: Exception) {
                         listener.onDebugLog("BENCH_DIAG handleFailureType=${error.javaClass.simpleName} at=${error.stackTrace.firstOrNull()?.lineNumber}")
                         RtspMessage.Response(status = 500)
@@ -690,7 +696,10 @@ class AirPlaySession @JvmOverloads constructor(
             }
         } catch (error: Exception) {
             closeReason = "control I/O failed: ${error.message ?: error.javaClass.simpleName}"
-            if (!closed.get()) listener.onDebugLog("BENCH_DIAG eventReadFailureType=${error.javaClass.simpleName}")
+            if (!closed.get()) {
+                if (error is ReceiverPortBindException) listener.onHotspotPortBindFailed(this, error)
+                listener.onDebugLog("BENCH_DIAG eventReadFailureType=${error.javaClass.simpleName}")
+            }
         } finally {
             Unit
             close()
@@ -989,18 +998,25 @@ class AirPlaySession @JvmOverloads constructor(
 
     private fun openTiming(peerPort: Int): Int {
         val port = ntp.listen()
+        if (closed.get()) { ntp.close(); error("Session closed") }
         if (peerPort > 0) peerAddress?.let { ntp.start(it, peerPort) }
         return port
     }
 
     private fun openKeepAlive(): Int {
-        val socket = DatagramSocket(null)
-        socket.reuseAddress = true
-        socket.bind(InetSocketAddress(socketBinding?.local ?: InetAddress.getByName("::"), 0))
-        keepAliveSocket = socket
-        keepAliveThread = Thread({ runKeepAlive(socket) }, "airplay-keepalive").apply {
-            isDaemon = true
-            start()
+        val socket = socketBinding?.receiverPorts?.openUdp(ReceiverPortRole.KEEPALIVE) ?: DatagramSocket(null).apply {
+            try {
+                reuseAddress = true
+                bind(InetSocketAddress(socketBinding?.local ?: InetAddress.getByName("::"), 0))
+            } catch (failure: Exception) { close(); throw failure }
+        }
+        synchronized(eventTransportLock) {
+            if (closed.get()) { safeClose(socket); error("Session closed") }
+            keepAliveSocket = socket
+            keepAliveThread = Thread({ runKeepAlive(socket) }, "airplay-keepalive").apply {
+                isDaemon = true
+                start()
+            }
         }
         return socket.localPort
     }
@@ -1019,7 +1035,8 @@ class AirPlaySession @JvmOverloads constructor(
     }
 
     private fun openEvent(): Int {
-        val server = ServerSocket(0, 50, socketBinding?.local ?: InetAddress.getByName("::"))
+        val server = socketBinding?.receiverPorts?.openTcp(ReceiverPortRole.EVENT, 50)
+            ?: ServerSocket(0, 50, socketBinding?.local ?: InetAddress.getByName("::"))
         synchronized(eventTransportLock) {
             if (closed.get()) { safeClose(server); error("Session closed") }
             eventServer = server
@@ -1032,10 +1049,12 @@ class AirPlaySession @JvmOverloads constructor(
         videoPlaybackAvailability.setEventReady(false)
         videoPlaybackAvailability.setFeatureEnabled(false)
         ntp.close()
-        safeClose(keepAliveSocket)
-        keepAliveSocket = null
-        keepAliveThread?.interrupt()
-        keepAliveThread = null
+        synchronized(eventTransportLock) {
+            safeClose(keepAliveSocket)
+            keepAliveSocket = null
+            keepAliveThread?.interrupt()
+            keepAliveThread = null
+        }
         cancelPendingIo()
         eventCipher = null
         eventThreads.forEach { it.interrupt() }

@@ -279,6 +279,28 @@ class SettingsViewModel @JvmOverloads constructor(
         safeAreaDraft.compareAndSet(draft, null)
     }
 
+    data class WppDirectDraft(val enabled: Boolean = false, val peer: String = "")
+    private val wppDirectEdit = MutableStateFlow<WppDirectDraft?>(null)
+    val wppDirectDraft = combine(preferences.wppDirectPeerIpv4, wppDirectEdit) { saved, edit ->
+        edit ?: WppDirectDraft(saved.isNotEmpty(), saved)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, WppDirectDraft())
+
+    fun updateWppDirectEnabled(enabled: Boolean) {
+        if (!settingsEditsBlocked) wppDirectEdit.value = wppDirectDraft.value.copy(enabled = enabled)
+    }
+
+    fun updateWppDirectPeer(peer: String) {
+        if (!settingsEditsBlocked && peer.length <= 15) {
+            wppDirectEdit.value = wppDirectDraft.value.copy(peer = peer)
+        }
+    }
+
+    private suspend fun persistWppDirectDraft() {
+        val draft = wppDirectEdit.value ?: return
+        preferences.setWppDirectPeerIpv4(if (draft.enabled) draft.peer.trim() else "")
+        wppDirectEdit.compareAndSet(draft, null)
+    }
+
     private val wiredOnlyEdit = MutableStateFlow<Boolean?>(null)
     private var wiredOnlyChangedBySave = false
     fun consumeWiredOnlySaveChange(): Boolean = wiredOnlyChangedBySave.also { wiredOnlyChangedBySave = false }
@@ -399,6 +421,11 @@ class SettingsViewModel @JvmOverloads constructor(
             receipt.event("blocked", "failed", "loaded=${_clusterLoaded.value} busy=$settingsEditsBlocked")
             return@withContext false
         }
+        val directDraft = wppDirectEdit.value
+        if (directDraft?.enabled == true && com.openautolink.app.transport.WppInterfacePolicy.directPeerIpv4(directDraft.peer.trim()) == null) {
+            _carPlayApplyError.value = "Enter the Android phone’s hotspot IPv4 address in Connection."
+            return@withContext false
+        }
         if (!stageSecondaryPresentationForSave()) return@withContext false
         _clusterSaving.value = true
         var stage = "carplay"
@@ -429,6 +456,8 @@ class SettingsViewModel @JvmOverloads constructor(
                 receipt.event(stage, "unavailable", "acceptedEdits=false")
                 stage = "wired-only"
                 persistWiredOnlyDraft()
+                stage = "wpp-direct"
+                persistWppDirectDraft()
                 stage = "safe-area"
                 persistSafeAreaDraft()
                 receipt.event(stage, "success")
@@ -442,6 +471,8 @@ class SettingsViewModel @JvmOverloads constructor(
             if (layoutSaved) {
                 stage = "wired-only"
                 persistWiredOnlyDraft()
+                stage = "wpp-direct"
+                persistWppDirectDraft()
                 stage = "safe-area"
                 persistSafeAreaDraft()
                 receipt.event(stage, "success")

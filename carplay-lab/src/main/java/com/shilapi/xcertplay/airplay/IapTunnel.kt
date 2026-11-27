@@ -2,6 +2,7 @@
 // Adapted from DiPlay e2fd8eadf5a6b705666f292055e72aa93387533d; see MEDIA-PROVENANCE.md.
 package com.shilapi.xcertplay.airplay
 
+import com.openautolink.carplaylab.network.ReceiverPortRole
 import java.io.Closeable
 import java.io.InputStream
 import java.net.Inet4Address
@@ -77,8 +78,8 @@ class IapTunnel(
         return bound.localPort
     }
 
-    private fun bindAny(): ServerSocket =
-        ServerSocket().apply {
+    private fun bindAny(): ServerSocket = socketBinding?.receiverPorts?.openTcp(ReceiverPortRole.TUNNEL, 50)
+        ?: ServerSocket().apply {
             reuseAddress = true
             bind(InetSocketAddress(bindAddress, 0))
         }

@@ -341,6 +341,21 @@ class AasdkSession(
     /** WPP inbound fallback while no companion-proxy endpoint has been selected. */
     @Volatile
     private var _wppServer: com.openautolink.app.transport.hotspot.WppTcpServer? = null
+    /** Frozen once, before start. Null preserves Companion and all existing recovery. */
+    internal var directWppPeerIpv4: String? = null
+    @Volatile private var directWppInvitedServer: com.openautolink.app.transport.hotspot.WppTcpServer? = null
+
+    internal fun directWppListener(): java.net.InetSocketAddress? {
+        val server = _wppServer ?: return null
+        val endpoint = server.liveEndpoint() ?: return null
+        val peer = directWppPeerIpv4 ?: return null
+        val current = com.openautolink.app.transport.WppInterfacePolicy.liveInterfaceIpv4(wppInterfaceName) ?: return null
+        if (endpoint.address.hostAddress != current.address || current.address == peer ||
+            current.prefixLength !in 1..30 || !com.openautolink.app.transport.WppInterfacePolicy.isPeerOnSelectedSubnet(
+                current.address, peer, current.prefixLength) || _wppServer !== server || !wirelessPermitted()) return null
+        directWppInvitedServer = server
+        return endpoint
+    }
 
     // -- (A) Video frame-flow diagnostic counters --
     // Periodically summarize inbound frame flow into the triaged DiagnosticLog
@@ -473,7 +488,7 @@ class AasdkSession(
         // listening forever showing "searching for phone" while the phone showed
         // "connected". Discovery even found the phone; nothing acted on it,
         // because in WPP mode only the handshake triggers a dial.
-        if (recovery) {
+        if (recovery && directWppPeerIpv4 == null) {
             val known = com.openautolink.app.transport.bluetooth.AaWirelessBtControl
                 .withIdentityValidatedCompanion { address ->
                     OalLog.i(TAG, "WPP recovery with a known companion at $address — dialling " +
@@ -539,7 +554,11 @@ class AasdkSession(
                 }
             },
             bindInterfaceName = wppInterfaceName,
+            port = if (directWppPeerIpv4 == null) com.openautolink.app.transport.hotspot.WppTcpServer.DEFAULT_PORT else 7000,
             admissionCheck = ::wirelessPermitted,
+            inboundPeerAllowed = { address ->
+                directWppPeerIpv4?.let { it == address && directWppInvitedServer === server } ?: true
+            },
         )
         _wppServer = server
         server.start()
@@ -596,7 +615,7 @@ class AasdkSession(
     private var selfInflictedTeardown = false
 
     fun dialCompanion(ip: String) {
-        if (!wirelessPermitted()) return
+        if (directWppPeerIpv4 != null || !wirelessPermitted()) return
         // The ignition-cycle simulation holds the session down deliberately;
         // reconnecting mid-window makes the test meaningless.
         if (com.openautolink.app.transport.bluetooth.AaWirelessBtControl.simulatedIgnitionOff) {

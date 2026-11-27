@@ -34,7 +34,7 @@ data class CarPlaySettings(
     val widthPhysicalMm: Int = 200,
     /** Next-session viewport-based physical-size estimate; false retains exact manual width. */
     val autoScale: Boolean = true,
-    /** AP auto uses scoped IPv6; shared Wi-Fi auto retains IPv4. */
+    /** Auto selects IPv4 unless an explicitly entered hotspot address is IPv6. */
     val networkFamily: String = "auto",
     val localAddress: String = "",
     /** Independent of Android Auto WPP; describes an existing AP, never creates one. */

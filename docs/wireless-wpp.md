@@ -2,7 +2,15 @@
 
 Android Auto 17.4 disabled the exported startup receiver used by older third-party wireless receivers. OpenAutoLink restored cold-start projection by implementing Google's factory Bluetooth Wi-Fi Projection Protocol (WPP) path.
 
-On the validated GM topology, the head unit cannot accept the phone's inbound projection socket directly. OpenAutoLink therefore advertises a loopback proxy owned by the companion app; the companion holds that phone-side endpoint and relays the session to the car. **Wireless WPP requires the companion.**
+With **Companion** selected, OpenAutoLink advertises a phone-local endpoint that Companion relays to the car. This remains the default and is the fallback when the hotspot cannot deliver an inbound connection to the head unit.
+
+## Try without Companion
+
+While parked, pair the phone over Bluetooth and leave **Phone calls** enabled. Join the car hotspot on the phone. In OpenAutoLink, go to **Settings → Connection → Android Auto → Wireless** and check the hotspot name, password, BSSID, and interface. Select **Without Companion**, enter the phone’s IPv4 address shown in its hotspot Wi-Fi details, and tap **Save changes**.
+
+Force stop Companion on the phone to test the direct route. Keep it installed until Android Auto connects and reconnects without it. If the phone’s IPv4 address changes, update it and save again. If the connection still fails, switch back to **Companion**, save, and reopen Companion on the phone.
+
+The requirements and setup below are for the **Companion** route.
 
 ## Requirements
 

@@ -145,6 +145,23 @@ class ReleaseAnnouncementRootTest {
             data.data.first()[androidx.datastore.preferences.core.stringSetPreferencesKey("release_announcements_acknowledged_v1")].orEmpty() }
     }
 
+    @Test fun companionFreePilotOpensConnectionOverlayWithoutChangingSavedTransport() {
+        version = 612
+        val before = runBlocking { preferences.directTransport.first() }
+        mount()
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("releaseAnnouncement").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Wireless Android Auto without Companion").assertExists()
+        compose.onNodeWithTag("releaseAnnouncementOpenSettings").performScrollTo()
+            .assertTextEquals("Open connection settings").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Android Auto connection").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("releaseAnnouncement").assertDoesNotExist()
+        compose.onNodeWithTag("projectionScreen").assertExists()
+        assertEquals(before, runBlocking { preferences.directTransport.first() })
+        compose.onNodeWithText("Without Companion").performScrollTo().performClick()
+        compose.onNodeWithText("Phone’s hotspot IPv4 address").assertExists()
+        assertEquals("", runBlocking { preferences.wppDirectPeerIpv4.first() })
+    }
+
     @Test fun assistantAnnouncementOpensCarPickerWithoutOpeningOalSettings() {
         val launcher = com.openautolink.app.voice.AssistantSettingsLauncher
         mockkObject(launcher)

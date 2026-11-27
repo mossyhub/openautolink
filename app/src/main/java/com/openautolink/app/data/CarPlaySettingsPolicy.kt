@@ -46,7 +46,9 @@ object CarPlaySettingsPolicy {
     /** Scope omission is resolved only by runtime against the actual configured interface. */
     fun configuredEndpoint(value: String, settings: CarPlaySettings): Boolean {
         if (!numericPeer(value, requireLinkLocalScope = false)) return false
-        val ipv6 = settings.networkFamily == "ipv6" || settings.networkFamily == "auto" && !settings.sharedWifiOverride
+        val family = com.openautolink.app.carplay.CarHotspotPorts.family(settings.networkFamily,
+            settings.sharedWifiOverride, settings.localAddress, settings.peerAddress)
+        val ipv6 = family == "ipv6"
         if ((':' in value.substringBefore('%')) != ipv6) return false
         if ('%' in value) {
             val scope = value.substringAfter('%')

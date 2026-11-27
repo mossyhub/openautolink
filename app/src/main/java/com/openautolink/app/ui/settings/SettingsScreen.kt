@@ -511,7 +511,7 @@ private fun ConnectionTab(viewModel: SettingsViewModel, uiState: SettingsUiState
             SettingsHelp(
                 text = when (uiState.directTransport) {
                     AppPreferences.DIRECT_TRANSPORT_USB -> "Android Auto normally connects by USB. Allow USB access when prompted. This choice does not change CarPlay's normal connection."
-                    else -> "Android Auto normally connects wirelessly using the companion app and the car Wi-Fi. Pair your Android phone in the car Bluetooth settings. This choice does not change CarPlay's normal connection."
+                    else -> "Pair your Android phone in the car’s Bluetooth settings and use the car’s Wi-Fi hotspot. Choose whether to connect with or without Companion below. This does not change CarPlay’s connection."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -520,6 +520,22 @@ private fun ConnectionTab(viewModel: SettingsViewModel, uiState: SettingsUiState
         }
 
         if (!wiredOnly && uiState.directTransport == AppPreferences.DIRECT_TRANSPORT_WPP) {
+            val route by viewModel.wppDirectDraft.collectAsStateWithLifecycle()
+            SettingsGroup {
+                Text("Wireless setup", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp))
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !route.enabled, onClick = { viewModel.updateWppDirectEnabled(false) },
+                        label = { Text("Companion") })
+                    FilterChip(selected = route.enabled, onClick = { viewModel.updateWppDirectEnabled(true) },
+                        label = { Text("Without Companion") })
+                }
+                if (route.enabled) {
+                    LocalEchoTextField(value = route.peer, onValueChange = viewModel::updateWppDirectPeer,
+                        label = { Text("Phone’s hotspot IPv4 address") }, singleLine = true,
+                        supportingText = { Text("On the phone, open the car hotspot’s Wi‑Fi details. If its IP changes, update it here and save again.") },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                }
+            }
             val wppConfigBtStatus by viewModel.wppConfigBtStatus.collectAsStateWithLifecycle()
             val appliedWppConfig by viewModel.wppConfigBtAppliedConfig.collectAsStateWithLifecycle()
             Spacer(modifier = Modifier.height(8.dp))

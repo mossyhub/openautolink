@@ -241,6 +241,7 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
          * the head unit.
          */
         val WPP_AP_INTERFACE = stringPreferencesKey("wpp_ap_interface")
+        private val WPP_DIRECT_PEER_IPV4 = stringPreferencesKey("wpp_direct_peer_ipv4")
 
         /**
          * Exact frequency (MHz) of the car's hotspot, e.g. 5805. 0 = auto.
@@ -734,6 +735,15 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
     /** Exact AP frequency in MHz advertised to the phone; 0 = use the default set. */
     val wppChannelMhz: Flow<Int> = dataStore.data.map { prefs ->
         prefs[WPP_CHANNEL_MHZ] ?: 0
+    }
+
+    /** Blank preserves the installed Companion route. Nonblank is a user-approved phone on the selected WLAN. */
+    val wppDirectPeerIpv4: Flow<String> = dataStore.data.map { it[WPP_DIRECT_PEER_IPV4].orEmpty() }
+
+    suspend fun setWppDirectPeerIpv4(peer: String) {
+        val selected = peer.trim()
+        require(selected.isEmpty() || com.openautolink.app.transport.WppInterfacePolicy.directPeerIpv4(selected) != null)
+        dataStore.edit { if (selected.isEmpty()) it.remove(WPP_DIRECT_PEER_IPV4) else it[WPP_DIRECT_PEER_IPV4] = selected }
     }
 
     /** Interface whose IPv4 is advertised to the phone. */

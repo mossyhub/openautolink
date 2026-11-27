@@ -173,15 +173,17 @@ class SessionManager(
         transportMode: String,
         wppInterfaceName: String,
         expectedGeneration: Long,
+        directEndpoint: ((String) -> java.net.InetSocketAddress?)? = null,
     ): com.openautolink.app.transport.bluetooth.WppSessionAdmission.Token? =
         synchronized(transportStartInterruptLock) {
             if (transportStartInterruptGeneration != expectedGeneration) null
-            else installWirelessSessionAdmission(transportMode, wppInterfaceName)
+            else installWirelessSessionAdmission(transportMode, wppInterfaceName, directEndpoint)
         }
 
     private fun installWirelessSessionAdmission(
         transportMode: String,
         wppInterfaceName: String,
+        directEndpoint: ((String) -> java.net.InetSocketAddress?)?,
     ): com.openautolink.app.transport.bluetooth.WppSessionAdmission.Token =
         synchronized(wirelessAdmissionLock) {
             wirelessSessionAdmission?.let {
@@ -190,6 +192,7 @@ class SessionManager(
             AaWirelessBtControl.installSessionOwner(
                 transportMode,
                 wppInterfaceName.takeIf { transportMode == AppPreferences.DIRECT_TRANSPORT_WPP },
+                directEndpoint,
             ).also { token ->
                 wirelessSessionAdmission = token
             }
@@ -2006,6 +2009,14 @@ class SessionManager(
         session.transportMode = directTransport
         session.externalUsbTransport = externalUsbTransport && directTransport == AppPreferences.DIRECT_TRANSPORT_USB
         session.wppInterfaceName = wppInterfaceName
+        if (directTransport == AppPreferences.DIRECT_TRANSPORT_WPP) {
+            val approved = AppPreferences.getInstance(ctx).wppDirectPeerIpv4.first()
+            if (approved.isNotEmpty()) {
+                session.directWppPeerIpv4 = requireNotNull(
+                    com.openautolink.app.transport.WppInterfacePolicy.directPeerIpv4(approved)
+                ) { "Enter the phone’s current hotspot IPv4 address in Connection settings" }
+            }
+        }
         // Effective AA content_insets:
         //  - In `system_ui_visible` mode, the SurfaceView is already inside
         //    the chrome-free area (Compose padding handles it), so AA's
@@ -2174,6 +2185,9 @@ class SessionManager(
             directTransport,
             wppInterfaceName,
             transportStartGeneration,
+            directEndpoint = session.directWppPeerIpv4?.let {
+                { _: String -> session.directWppListener() }
+            },
         ) ?: throw IllegalStateException("Session start interrupted before admission")
         wppRearmSource?.let { source ->
             val ownerInstalled = AaWirelessBtControl.isCurrentSessionOwner(ownerToken)

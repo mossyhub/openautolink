@@ -176,7 +176,11 @@ fun AppNavHost(
                 viewModel = projectionViewModel,
                 announcementStore = announcementStore,
                 announcementVersionCode = announcementVersionCode,
-                onAnnouncementOpenSettings = { announcementSettings = true },
+                onAnnouncementOpenSettings = {
+                    announcementSettings = com.openautolink.app.announcements.ReleaseAnnouncements
+                        .forVersion(announcementVersionCode)?.action ==
+                        com.openautolink.app.announcements.ReleaseAnnouncementAction.SETTINGS
+                },
                 onNavigateToSettings = {
                     // Legacy — no longer used, settings are an overlay now
                 },

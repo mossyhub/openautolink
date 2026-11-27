@@ -3,6 +3,7 @@
 package com.shilapi.xcertplay.airplay
 
 import android.util.Log
+import com.openautolink.carplaylab.network.ReceiverPortRole
 import java.io.Closeable
 import java.io.InputStream
 import java.net.InetAddress
@@ -58,9 +59,12 @@ class ScreenStream(private val key: ByteArray, private val onDiagnostic: (String
 
     fun listen(listener: Listener): Int {
         this.listener = listener
-        val bound = ServerSocket()
-        bound.reuseAddress = true
-        bound.bind(InetSocketAddress(socketBinding?.local ?: InetAddress.getByName("::"), 0))
+        val bound = socketBinding?.receiverPorts?.openTcp(ReceiverPortRole.SCREEN, 50) ?: ServerSocket().apply {
+            try {
+                reuseAddress = true
+                bind(InetSocketAddress(socketBinding?.local ?: InetAddress.getByName("::"), 0))
+            } catch (failure: Exception) { close(); throw failure }
+        }
         server = bound
         thread = Thread({ accept(bound) }, "airplay-screen").apply { isDaemon = true; start() }
         return bound.localPort

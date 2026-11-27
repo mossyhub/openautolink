@@ -46,6 +46,8 @@ struct ClusterVideoOffer {
     int safeLeft=0, safeTop=0, safeRight=0, safeBottom=0;
     int stableLeft=0, stableTop=0, stableRight=0, stableBottom=0;
     int realDensity=0;
+    // Advertised format; the legacy clusterOffer JNI shape leaves these defaults untouched.
+    int codedWidth=1280, codedHeight=720, codecType=3;
     bool valid() const;
 };
 // Separate input services use highest free protocol channels, never main/fixed IDs.
@@ -69,7 +71,8 @@ public:
     static constexpr size_t MAX_FRAME_BYTES=2*1024*1024;
     ClusterVideoHandler(boost::asio::io_service::strand& strand,
         aasdk::channel::mediasink::video::IVideoMediaSinkService::Pointer channel,
-        bool activeSessionIds, int maxUnacked, State state, Frame frame, Diagnostic diagnostic = {});
+        bool activeSessionIds, int maxUnacked, State state, Frame frame, Diagnostic diagnostic = {},
+        int offeredCodec = aap_protobuf::service::media::shared::message::MEDIA_CODEC_VIDEO_H264_BP);
     void start();
     // Revoke decoder admission, but continue consuming optional wire traffic.
     void retire();
@@ -100,6 +103,7 @@ private:
     aasdk::channel::mediasink::video::IVideoMediaSinkService::Pointer channel_;
     const bool activeSessionIds_;
     const int maxUnacked_;
+    const int offeredCodec_;
     State state_;
     Frame frame_;
     uint64_t epoch_=0;
