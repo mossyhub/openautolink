@@ -28,6 +28,13 @@ class OnboardingWizardWiringContractTest {
         assertTrue(wizard.contains("visualTransformation = PasswordVisualTransformation()"))
     }
 
+    @Test fun wirelessCarPlayOnboardingHasNoPhonePicker() {
+        val wizard = source("com/openautolink/app/ui/navigation/OnboardingWizard.kt")
+        assertTrue(wizard.contains("Pair all permitted iPhones"))
+        assertFalse(wizard.contains("oobeCpPhone_"))
+        assertFalse(wizard.contains("copy(phoneAddress = phone.address)"))
+    }
+
     @Test fun fullscreenGmBarSwipeGuidanceIsPresentInWizardAndOrdinaryDisplaySettings() {
         val wizard = source("com/openautolink/app/ui/navigation/OnboardingWizard.kt")
         val settings = source("com/openautolink/app/ui/settings/SettingsScreen.kt")

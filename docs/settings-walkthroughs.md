@@ -28,11 +28,11 @@ Set up or adjust projection while parked. Tap the **floating OAL button** (not t
 
 ## Wireless CarPlay
 
-![Select CarPlay and Wireless and USB, fill the car network and Bluetooth identifier, choose the paired iPhone and save](screenshots/settings/carplay-wireless.gif)
+![Illustrated CarPlay setup: enter the hotspot settings and head unit Bluetooth address, then save](screenshots/settings/carplay-wireless.gif)
 
-1. Pair the iPhone with the vehicle over Bluetooth. Choose **CarPlay** or **Both**, then **Wireless & USB**.
+1. While parked, pair the iPhone in the car’s **Bluetooth settings** and leave Bluetooth and Wi-Fi on. In **Connection**, choose **CarPlay** or **Both**, then **Wireless & USB**.
 2. Under **What you need**, enter the hotspot settings and **Head unit Bluetooth MAC (required)**. Use the car’s real Bluetooth address, not the phone’s address or the hotspot BSSID.
-3. Tap **Select a paired iPhone**, choose the iPhone and **Save changes**. Approve CarPlay on the phone if asked. The iPhone joins the hotspot during the Bluetooth handoff; there’s no need to join it manually. For missing identity or custom networking, see [wireless CarPlay setup and scope](../README.md#wireless-carplay). Selecting an iPhone here does not select an Android Auto phone.
+3. Tap **Save changes** and approve CarPlay on the iPhone if asked. CarPlay sends the hotspot details during setup and normally joins automatically; there’s no iPhone to select in OAL Settings. For missing identity or custom networking, see [wireless CarPlay setup and scope](../README.md#wireless-carplay).
 
 **Which MAC address?** **Car Wi-Fi BSSID** is the hotspot’s Wi-Fi access point MAC, used for Android Auto. **Head unit Bluetooth MAC (required)** is the vehicle infotainment unit’s Bluetooth address, used for wireless CarPlay. If you enable **Both**, fill each into its own field. Use the same car hotspot SSID and passphrase for both. The values in these animations are examples, not values to copy.
 
@@ -40,7 +40,7 @@ Set up or adjust projection while parked. Tap the **floating OAL button** (not t
 
 ![Tap the floating OAL button, choose Switch phone, then select the phone in GM Devices, shown with device names hidden](screenshots/gm-wireless-phone-switch.gif)
 
-While parked, tap the **floating OAL button → Switch phone**. This ends the current projection, then opens the car’s **Phones / Devices** settings. Connect the phone you want and return to OAL if needed. The action is not shown in USB-only mode or during wired projection.
+**Switch phone** is optional, not part of setup. While parked, tap the **floating OAL button → Switch phone** to end the current projection and open the car’s **Phones / Devices** settings. Connect the phone you want and return to OAL if needed. If Android Auto doesn’t start, use **Connect Android Auto** when offered. The action is not shown in USB-only mode or during wired projection. **Reconnect** retries the connection; it does not select a phone.
 
 ## Screen mode and the GM bar
 
@@ -84,7 +84,7 @@ Open **Display → Shared**. New installations start with **System UI visible**;
 
 ![Open Audio for Android Auto assistant mic, CarPlay call setup and mic, or the vehicle Audio shortcut](screenshots/settings/audio-and-calls.gif)
 
-- **Audio setup** groups Android Auto, CarPlay and Shared controls. The protocol columns sit side by side when there’s room and stack on narrower screens or with larger text.
+- **Audio setup** groups Android Auto, CarPlay and Shared controls. Audio controls autosave; **Save changes** also applies pending settings and reconnects wireless projection when safe.
 - **Audio → Android Auto → Assistant microphone:** Leave **Car** on unless you want the phone mic for the assistant. This does not change call routing; Bluetooth **Phone calls** still carries calls.
 - **Audio → CarPlay → CarPlay calls:** For recommended USB CarPlay, select **CarPlay** under **Call handling**, leave **Extra car ringtone** off, and tap **Set up calls**. Allow phone permission and enable **OpenAutoLink** in Android **Calling accounts**. Return and check **Ready**. If Android phone permission is already granted but the calling account is still off, the action says **Continue to calling accounts** instead.
 - **Audio → CarPlay:** Allow microphone access if requested. If reconnect is requested, reconnect after the call ends.
@@ -128,4 +128,4 @@ Under **EV & routing**, review the car’s battery and range. Android Auto share
 
 ### Advanced settings you usually do not need
 
-**Connection → Advanced connection settings** contains network, authentication and optional [CarPlay UI restriction settings](carplay-driving-restriction-policy.md). **Settings → Input** contains custom control mappings. **Always in Park** is off by default; leave it off for ordinary driving. On GM, native vehicle Phone settings are not OAL settings. Use the [call instructions](phone-calls.md) for the distinction.
+**Connection → Advanced connection settings** contains network and authentication settings. **Settings → Input → Driving restrictions** contains the single **Always in Park** control shared by Android Auto and CarPlay; it is off by default, so leave it off for ordinary driving. On GM, native vehicle Phone settings are not OAL settings. Use the [call instructions](phone-calls.md) for the distinction.

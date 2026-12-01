@@ -41,6 +41,7 @@ class OalMediaSessionManager private constructor(private val context: Context) {
 
     companion object {
         private const val TAG = "OalMediaSession"
+        /** Max finite suppression dispositions retained for one exact CarPlay owner. */
         /** Max album art dimension — keeps Binder IPC under transaction limit. */
         private const val MAX_ART_SIZE = 320
 
@@ -297,18 +298,24 @@ class OalMediaSessionManager private constructor(private val context: Context) {
 
     /** Observer must only enqueue bounded work; it runs at original command ingress, before HID mapping. */
     internal fun installCarPlayControls(owner: Any, callback: MediaControlCallback,
-                                       onDiagnostic: (String) -> Unit = {}) = synchronized(sessionLock) {
-        MediaOutcomeSummary.process.admit(owner)
-        val sequence = carPlayControls?.takeIf { it.owner === owner }?.sequence
-            ?: java.util.concurrent.atomic.AtomicLong()
-        if (playingPublicationOwner?.owner !== owner) {
-            playingPublicationOwner = PlayingPublicationOwner(owner,
-                (hostMediaLease?.mode ?: com.openautolink.app.carplay.CarPlayPlayingPublicationExperiment.snapshotMode()) ==
-                    com.openautolink.app.carplay.CarPlayHostMediaMode.SUPPRESS_PLAYING)
+                                       onDiagnostic: (String) -> Unit = {}) {
+        val installed = synchronized(sessionLock) {
+            MediaOutcomeSummary.process.admit(owner)
+            val existing = carPlayControls?.takeIf { it.owner === owner }
+            val sequence = existing?.sequence ?: java.util.concurrent.atomic.AtomicLong()
+            if (playingPublicationOwner?.owner !== owner) {
+                playingPublicationOwner = PlayingPublicationOwner(owner,
+                    (hostMediaLease?.mode ?: com.openautolink.app.carplay.CarPlayPlayingPublicationExperiment.snapshotMode()) ==
+                        com.openautolink.app.carplay.CarPlayHostMediaMode.SUPPRESS_PLAYING)
+            }
+            if (existing == null) { cpReady=false; carPlayOutputBlocked=false }
+            carPlayControls = CarPlayControls(owner, callback, onDiagnostic, sequence)
+            browseChanged()
+            existing == null
         }
-        if (carPlayControls?.owner !== owner) { cpReady=false; carPlayOutputBlocked=false }
-        carPlayControls = CarPlayControls(owner, callback, onDiagnostic, sequence)
-        browseChanged()
+        if (installed) runCatching {
+            onDiagnostic("media stage=media-command-policy applied=forward-native-carplay-play-pause")
+        }
     }
     internal fun retireCarPlayControls(owner: Any) = synchronized(sessionLock) {
         if (carPlayControls?.owner === owner) { terminal(owner); carPlayControls = null; cpReady=false; browseChanged() }
@@ -339,6 +346,7 @@ class OalMediaSessionManager private constructor(private val context: Context) {
                 val controller = runCatching { controllerClass(mediaSession?.currentControllerInfo?.packageName) }
                     .getOrDefault("unknown")
                 val sequence = target.sequence.incrementAndGet()
+                MediaOutcomeSummary.process.record(target.owner, Outcome.CONTROL_RECEIVED)
                 if (command == GmMediaControlPolicy.Command.STOP || command == GmMediaControlPolicy.Command.PAUSE) {
                     synchronized(sessionLock) {
                         // Latch truth now; the receiver revokes intent synchronously and its
@@ -347,7 +355,6 @@ class OalMediaSessionManager private constructor(private val context: Context) {
                         carPlayOutputBlocked=true
                     }
                 }
-                MediaOutcomeSummary.process.record(target.owner, Outcome.CONTROL_RECEIVED)
                 runCatching { target.onDiagnostic("media stage=media-command-ingress command=${command.name} controller=$controller sequence=$sequence elapsedMs=$elapsedMs") }
                 target.callback.onCommand(command)
             }

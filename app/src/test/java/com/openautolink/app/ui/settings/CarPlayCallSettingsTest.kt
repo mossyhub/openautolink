@@ -156,7 +156,7 @@ class CarPlayCallSettingsTest {
         compose.onNodeWithTag("openVehicleAudio").performScrollTo().performClick()
         assertEquals(listOf("audio"), events)
         compose.onAllNodesWithTag("openVehicleAudio").assertCountEquals(1)
-        compose.onNodeWithTag("saveAndConnectButton").assertDoesNotExist()
+        compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")

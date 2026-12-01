@@ -5,9 +5,12 @@ import android.content.Context
 import android.hardware.usb.UsbDevice
 import android.os.Looper
 import android.view.Surface
+import com.openautolink.carplaylab.media.ProjectionReceiver
 import com.openautolink.carplaylab.media.CarPlayDisplayPreferences
+import io.mockk.every
 import io.mockk.mockk
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,11 +26,14 @@ import org.robolectric.annotation.LooperMode
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @LooperMode(LooperMode.Mode.PAUSED)
 class CarPlayRuntimeHostUiTest {
-    private fun runtime(usb: Boolean): CarPlayRuntime = if (usb)
+    private fun runtime(usb: Boolean): CarPlayRuntime = (if (usb)
         OalUsbCarPlayRuntime(mockk<Context>(), mockk<UsbDevice>(relaxed = true),
             CarPlayDisplayPreferences(), mockk<Surface>(), {})
     else OalCarPlayRuntime(mockk<Context>(), CarPlayRuntimeConfig("", "", "", false, "", "", 0,
-        CarPlayDisplayPreferences()), mockk<Surface>(), {})
+        CarPlayDisplayPreferences()), mockk<Surface>(), {})).also { runtime ->
+            val receiver = mockk<ProjectionReceiver>(relaxed = true) { every { runtimeReady } returns true }
+            runtime.javaClass.getDeclaredField("receiver").apply { isAccessible = true }.set(runtime, receiver)
+        }
 
     private fun request(runtime: CarPlayRuntime, isCurrent: () -> Boolean) {
         val method = runtime.javaClass.declaredMethods.singleOrNull { it.name == "requestHostUi" }
@@ -72,6 +78,26 @@ class CarPlayRuntimeHostUiTest {
                 shadowOf(Looper.getMainLooper()).idle()
                 assertEquals(1, host.get().minimizes)
                 runtime.javaClass.getDeclaredMethod("active").apply { isAccessible = true }.invoke(runtime)
+            } finally {
+                CarPlayHostUi.unregister(host.get()); runtime.close(); host.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test fun transportLossBeforeMainDeliveryCannotMinimizeTheHost() {
+        for (usb in listOf(false, true)) {
+            val host = Robolectric.buildActivity(CarPlayHostUiTest.HostActivity::class.java).setup()
+            val runtime = runtime(usb)
+            val ready = AtomicBoolean(true)
+            val receiver = mockk<ProjectionReceiver>(relaxed = true) { every { runtimeReady } answers { ready.get() } }
+            runtime.javaClass.getDeclaredField("receiver").apply { isAccessible = true }.set(runtime, receiver)
+            CarPlayHostUi.register(host.get())
+            try {
+                request(runtime) { true }
+                ready.set(false)
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals("A receiver that lost transport must not send OAL behind the car UI", 0,
+                    host.get().minimizes)
             } finally {
                 CarPlayHostUi.unregister(host.get()); runtime.close(); host.pause().stop().destroy()
             }

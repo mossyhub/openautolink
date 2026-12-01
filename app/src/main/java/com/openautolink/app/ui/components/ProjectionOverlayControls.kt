@@ -56,7 +56,7 @@ fun ProjectionOverlayControls(
     onStats: () -> Unit,
     onReconnect: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    onSwitchPhone: ((stillParked: () -> Boolean, openPhoneSettings: () -> Unit, onFailure: (String) -> Unit) -> Unit)? = null,
+    onSwitchPhone: ((stillParked: () -> Boolean, openPhoneSettings: () -> Boolean, onFailure: (String) -> Unit) -> Unit)? = null,
     onFileLogging: (() -> Unit)? = null,
     onUpload: (() -> Unit)? = null,
     onSimulateIgnition: (() -> Unit)? = null,
@@ -98,8 +98,12 @@ fun ProjectionOverlayControls(
                                 menuOpen = false
                                 phoneSettingsStatus = null
                                 result.message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+                                true
                             }
-                            else -> phoneSettingsStatus = result.message
+                            else -> {
+                                phoneSettingsStatus = result.message
+                                false
+                            }
                         }
                     }, { phoneSettingsStatus = it })
                 }

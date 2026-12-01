@@ -34,17 +34,13 @@ class SaveChangesSettingsTest {
         compose.onNodeWithText("Save & Reconnect").assertDoesNotExist()
     }
 
-    @Test fun guidanceStaysBesideGlobalSaveButNotOnAutosavedAudio() {
+    @Test fun guidanceStaysBesideGlobalSaveIncludingAudio() {
         val vm = SettingsViewModel(RuntimeEnvironment.getApplication())
         compose.setContent { MaterialTheme { SettingsScreen(clusterBindings = clusterSettingsFixture(), viewModel = vm) } }
-        for (tab in listOf("CONNECTION", "VIDEO", "DISPLAY", "INPUT", "EV", "DIAGNOSTICS")) {
+        for (tab in listOf("CONNECTION", "VIDEO", "DISPLAY", "INPUT", "EV", "DIAGNOSTICS", "AUDIO")) {
             compose.onNodeWithTag("settingsTab_$tab").performScrollTo().performClick()
             compose.onNodeWithTag("saveAndConnectButton").assertTextContains("Save changes").assertIsDisplayed()
             compose.onNodeWithText(guidance).assertIsDisplayed()
         }
-        compose.onNodeWithTag("settingsTab_AUDIO").performScrollTo().performClick()
-        compose.onNodeWithText("Save changes").assertDoesNotExist()
-        compose.onNodeWithTag("saveAndConnectButton").assertDoesNotExist()
-        compose.onNodeWithText(guidance).assertDoesNotExist()
     }
 }

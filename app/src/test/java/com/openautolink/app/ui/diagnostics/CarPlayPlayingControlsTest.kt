@@ -90,7 +90,7 @@ class CarPlayPlayingControlsTest {
         try {
             compose.setContent { MaterialTheme { MicrophoneDiagnosticPanel(controller) } }
             compose.onNodeWithTag("cp-playing-arm").performScrollTo().assertIsEnabled()
-            compose.onNodeWithText("CarPlay media experiment").assertExists()
+            compose.onNodeWithText("CarPlay media diagnostics").assertExists()
             compose.onNodeWithTag("cp-playing-status").assertTextContains("OFF", substring=true)
             compose.onNodeWithTag("cp-playing-arm").performScrollTo().assertIsEnabled()
             compose.runOnIdle { eligible=false }

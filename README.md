@@ -81,7 +81,7 @@ In **Both**, choose **Connect automatically** or **Ask which phone to use** unde
 
 With **Connect automatically**, OAL allows both configured phone types to connect wirelessly on a new drive, regardless of which one was projecting when the car turned off. The first eligible connection can take the screen.
 
-**Switch phones while parked:** Tap the **floating OAL button → Switch phone**. This ends the current projection and opens the car’s **Phones / Devices** screen. Connect the phone you want there, then return to OAL if needed. OAL is ready for the next eligible wireless connection; you don’t need to wait for the old phone to leave Wi-Fi. On cars without a supported Phones screen, OAL opens system Bluetooth settings when available. **Switch phone** doesn’t appear in USB-only mode or during wired projection.
+**Optional: switch phones while parked.** Tap the **floating OAL button → Switch phone** to end the current projection and open the car’s **Phones / Devices** screen. Connect the phone you want there, then return to OAL if needed. On cars without a supported Phones screen, OAL opens system Bluetooth settings when available. **Switch phone** doesn’t appear in USB-only mode or during wired projection. **Reconnect** retries the connection; it does not select a phone.
 
 ![Walkthrough: tap the floating OAL button shown at bottom left, tap Switch phone, then choose a phone on the GM Devices screen, shown with device names hidden](docs/screenshots/gm-wireless-phone-switch.gif)
 
@@ -89,10 +89,10 @@ Choose **Android Auto**, **CarPlay**, or **Both**, then tap **Save changes**. On
 
 | Protocol and transport | Setup | Notes |
 |---|---|---|
-| Android Auto, Wireless (WPP) | Bluetooth pairing and a compatible car hotspot | For Android Auto 17.4+. A paired phone can request wireless projection without waiting for GM's connected-phone report. CarPlay's paired-iPhone setting is separate. See the [WPP guide](docs/wireless-wpp.md). |
+| Android Auto, Wireless (WPP) | Bluetooth pairing and a compatible car hotspot | For Android Auto 17.4+. A paired phone can request wireless projection without waiting for GM's connected-phone report. See the [WPP guide](docs/wireless-wpp.md). |
 | Android Auto, USB | Data-capable USB cable | GM shows [two USB access prompts on every connection](#gm-usb-prompts--android-auto-and-carplay), even with the choice saved. |
 | CarPlay, USB | USB cable; leave iPhone unpaired from car Bluetooth | No iPhone companion. Car microphone for calls/Siri; one-time call setup. Requires your authentication files and USB/VPN approval. [GM USB prompts](#gm-usb-prompts--android-auto-and-carplay). |
-| CarPlay, Wireless | Bluetooth and the car Wi-Fi network | No iPhone companion. Ring0 pilot; startup and switching still need vehicle validation. The saved iPhone does not select the Android Auto phone. |
+| CarPlay, Wireless | Bluetooth pairing and the car Wi-Fi network | No iPhone companion. Ring0 pilot; startup and switching still need vehicle validation. |
 
 Check the source revision and release notes for your installed build. USB hot-plug handoff is implemented, but current vehicle validation is still pending.
 
@@ -190,7 +190,7 @@ For Android Auto 17.4 or newer:
 3. Under **What you need → Wireless network**, enter or verify the car hotspot’s **Network name (SSID)**, **Wi-Fi passphrase**, and **Car Wi-Fi BSSID**. The BSSID is the hotspot’s Wi-Fi MAC, not the car’s Bluetooth address. Use six colon-separated hex pairs (for example, `02:11:22:33:44:55`); all-zero and broadcast addresses are invalid. See the [WPP guide](docs/wireless-wpp.md) for help finding the BSSID.
 4. Tap **Save changes** and approve Android Auto on the phone if asked.
 
-Android Auto joins the hotspot automatically during the Bluetooth handoff. You don’t need to join it yourself. Bluetooth **Phone calls** carries cellular call audio separately. The **Audio → Android Auto → Assistant microphone** choice does not change call routing.
+On compatible setups, Android Auto joins the hotspot automatically during the Bluetooth handoff. You don’t need to join it yourself. Bluetooth **Phone calls** carries cellular call audio separately. The **Audio → Android Auto → Assistant microphone** choice does not change call routing.
 
 Wireless projection needs a compatible hotspot that lets the phone reach the car app. If wireless does not start, check the [WPP guide](docs/wireless-wpp.md) or use [USB](#usb).
 
@@ -266,35 +266,23 @@ Keep the vehicle parked while configuring. Disconnect the iPhone from any other 
 
 **Need to keep the iPhone paired?** Select **Call handling → Car Bluetooth** and follow the [Bluetooth calls setup](docs/phone-calls.md#alternative--car-bluetooth-calls). Keep **Phone calls on** and **Media audio off** for the iPhone if you want music and navigation through CarPlay. Bluetooth calls do not require OAL calling-account approval.
 
-OAL remembers trust for multiple iPhones, but only one phone projects at a time. Wireless CarPlay uses its saved paired iPhone; that choice does not select the Android Auto phone. To change the saved CarPlay iPhone, use OAL’s CarPlay settings. **Switch phone** ends the old projection and takes you to the car’s phone picker; it doesn’t change your stored CarPlay setup.
-
 ### Wireless CarPlay
 
 ![Wireless CarPlay: enter the hotspot name and password, then the head unit’s Bluetooth MAC](docs/screenshots/settings/carplay-wireless.gif)
 
-While parked, pair your iPhone in the car’s **Bluetooth settings**. In **Settings → Connection**, choose **CarPlay** or **Both**, then **Wireless & USB**. Under **What you need**, enter the hotspot details and any required receiver Bluetooth address, then choose **Select a paired iPhone** and **Save changes**. Approve CarPlay on the iPhone if asked. **You don’t need to join the hotspot manually:** the iPhone joins the car’s Wi-Fi during the Bluetooth handoff. Use **Advanced connection settings** only for authentication, recovery, or a custom network. The saved iPhone can reconnect without waiting for GM’s connected-phone report.
+While parked, pair your iPhone in the car’s **Bluetooth settings**. In **Settings → Connection**, choose **CarPlay** or **Both**, then **Wireless & USB**. Under **What you need**, enter the hotspot details and any required head unit Bluetooth MAC, then tap **Save changes**. Keep Bluetooth and Wi-Fi on. The iPhone normally joins the hotspot automatically during setup. Approve CarPlay on the iPhone if asked. Use **Advanced connection settings** only for authentication, recovery, or a custom network.
+
+OAL remembers trust for multiple iPhones, but only one phone projects at a time. There’s no iPhone to select in OAL Settings. [**Switch phone**](#connection-choices) is an optional parked action, not a setup step.
 
 **Use Bluetooth for calls only:** In **Settings → Audio**, choose **CarPlay calls → Call handling → Car Bluetooth** and leave **Car hotspot audio → CarPlay audio**. In the vehicle’s Bluetooth profile for the iPhone, keep **Phone calls on** and **Media audio off**; select **OpenAutoLink** in vehicle Audio. This keeps music, navigation and Siri on CarPlay. The separate **Bluetooth media fallback** disables CarPlay audio and its microphone and is not the default. [Watch the audio-routing walkthrough](docs/settings-walkthroughs.md#wireless-carplay-audio).
 
-This Ring0 build is for parked vehicle validation; automatic startup and switching have not been qualified on the Blazer with this build. Use a data cable if wireless is unavailable. See the [network guide](docs/carplay-network-contract.md) for advanced setup.
+Automatic switching and hotspot join can vary by phone and vehicle. If Android Auto doesn’t start after a parked switch, use **Connect Android Auto** when offered. Use a data cable if wireless is unavailable. See the [network guide](docs/carplay-network-contract.md) for advanced setup.
 
-### CarPlay UI restrictions (optional)
+### Driving restrictions
 
-While parked, open **Settings → Connection → Advanced connection settings** and find **CarPlay UI restrictions**.
-**Vehicle-based UI restrictions** is saved independently of Android Auto and defaults **OFF**.
-Enable it to declare keyboard/list restrictions and allow the main-screen UI only with fresh,
-valid vehicle Park information. Missing/stale gear remains restricted. This policy is not yet
-validated on every vehicle, so ordinary builds do not enable it automatically.
+**Always in Park** is the only setting for this behavior. It is under **Settings → Input → Driving restrictions**, applies to both Android Auto and CarPlay, and defaults **OFF**.
 
-**Always in Park** is one shared Android Auto/CarPlay choice in **Settings → Input**, default **OFF**.
-Android Auto immediately reports Park, zero speed, parking brake on and unrestricted driving status;
-CarPlay releases main-screen keyboard/list restrictions even without Park information, enabling the
-required restriction-control capability for that session. Use only while safely parked: this disables
-driving safety restrictions. Actual vehicle data, secondary displays and video permissions are unchanged.
-CarPlay applies the saved shared choice at the next connection; reconnect your phone after changing it.
-The separate vehicle-based CarPlay choice still uses **Save changes**, then reconnect (USB: unplug and reconnect).
-Turning the shared override off preserves that saved vehicle-based choice.
-No special build flag is needed. See the [policy and validation limits](docs/carplay-driving-restriction-policy.md).
+Leave it off for normal operation: OAL forwards real vehicle state. Android Auto retains its normal driving restrictions, and CarPlay unlocks eligible main-screen keyboard/list UI only from fresh, valid Park information. Missing, stale or non-Park gear remains restricted. Turn it on only while safely parked to report synthetic Park state to Android Auto and CarPlay; this disables their driving restrictions. Android Auto applies the change immediately. CarPlay freezes it at the next phone connection, so reconnect after changing it. Actual vehicle data, secondary displays and video permissions are unchanged. See the [policy and validation limits](docs/carplay-driving-restriction-policy.md).
 
 ### Video and display controls
 
@@ -363,7 +351,7 @@ Open **Settings → Audio**. **Android Auto**, **CarPlay**, and **Shared** contr
 
 ### What Save changes does
 
-Connection, Video and Display changes are saved together before any reconnect action. On an **actual USB connection**, saving leaves the current projection running and shows **Saved. Unplug and reconnect USB to apply.** Physically unplug/reconnect to negotiate the saved changes; saving alone does not restart the session. Temporary USB connections follow the same rule even if the saved normal mode is Wireless. Wireless reconnects automatically when safe; during a call, OAL instead shows **Saved. Reconnect after the call to apply.** Audio/call choices remain independently autosaved.
+**Save changes** is available on Audio and the other Settings tabs. It saves pending settings before reconnecting; audio/call choices also autosave as you change them. On an **actual USB connection**, saving leaves the current projection running and shows **Saved. Unplug and reconnect USB to apply.** Physically unplug/reconnect to negotiate the saved changes; saving alone does not restart the session. Temporary USB connections follow the same rule even if the saved normal mode is Wireless. Wireless reconnects automatically when safe; during a call, OAL instead shows **Saved. Reconnect after the call to apply.**
 
 ## Adjust text, icons and UI size
 

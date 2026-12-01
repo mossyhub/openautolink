@@ -104,6 +104,42 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
+      - name: Cache Robolectric SDK jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdks-${{ hashFiles('.github/workflows/ci.yml', '.github/workflows/ci-test-memory.gradle', 'gradle/libs.versions.toml', 'app/src/test/**/*.kt', 'carplay-lab/src/test/**/*.kt') }}
+          restore-keys: |
+            robolectric-sdks-
+
+      - name: Prefetch Robolectric SDK jars
+        env:
+          MAVEN_CENTRAL: https://repo.maven.apache.org/maven2
+        run: |
+          set -euo pipefail
+          repository="$HOME/.m2/repository/org/robolectric/android-all-instrumented"
+          for artifact in \
+            '9-robolectric-4913185-2-i7 dbb1c88987b54cef3132695a1b4d2f4851ba06286a6fa7d15772f98fd1f0cdf7' \
+            '12.1-robolectric-8229987-i7 4bcf8fde62de31d0c6d6b98bd667abc9da526d46848d31284b5238ca6192c3ca' \
+            '13-robolectric-9030017-i7 1c3fd182c03d47626686ca3b39c4ec5bdb0898b1056f4eb8f96f32c6209a5c04' \
+            '14-robolectric-10818077-i7 3fdac2d463f431c6b8d83b9d0ca739e795de75fffedee648c6761bd4bd864701' \
+            '15-robolectric-12650502-i7 33c2d7cc4186d4605269d5d411fa1818972c5b30a9f70bfbbd3d430b076af52f'; do
+            read -r version checksum <<< "$artifact"
+            destination="$repository/$version/android-all-instrumented-$version.jar"
+            if [[ -s "$destination" ]] && echo "$checksum  $destination" | sha256sum --check --status; then
+              continue
+            fi
+            if [[ -e "$destination" ]]; then
+              rm -f -- "$destination"
+            fi
+            mkdir -p "$(dirname "$destination")"
+            curl --fail --location --retry 6 --retry-delay 2 --retry-max-time 180 \
+              --retry-all-errors --output "$destination.part" \
+              "$MAVEN_CENTRAL/org/robolectric/android-all-instrumented/$version/android-all-instrumented-$version.jar"
+            echo "$checksum  $destination.part" | sha256sum --check --status
+            mv "$destination.part" "$destination"
+          done
+
       - name: Run unit tests
         run: |
           chmod +x gradlew

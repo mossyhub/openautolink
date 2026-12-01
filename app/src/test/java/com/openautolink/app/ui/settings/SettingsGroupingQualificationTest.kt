@@ -44,13 +44,13 @@ class SettingsGroupingQualificationTest {
     private var oldProduct = Build.PRODUCT
     private val id = SecondaryOutputId("grouping-driver")
 
-    private fun mount(fontScale: Float = 1f, inventory: Boolean = true, restrictions: Boolean = true) {
+    private fun mount(fontScale: Float = 1f, inventory: Boolean = true) {
         RuntimeEnvironment.setFontScale(fontScale)
         oldProduct = Build.PRODUCT
         ReflectionHelpers.setStaticField(Build::class.java, "PRODUCT", ClusterDisplayProfiles.AEGEAN_ORANGE_239.vehicle.product)
         val app = RuntimeEnvironment.getApplication() as Application
         val prefs = AppPreferences.getInstance(app)
-        runBlocking { prefs.setAlwaysInPark(false); prefs.setCarPlaySettings(CarPlaySettings(enabled = true, drivingRestrictionsEnabled = restrictions)); prefs.setClusterOutputSelection(ClusterOutputSelection(ClusterDisplayMode.MAP_VIDEO)) }
+        runBlocking { prefs.setAlwaysInPark(false); prefs.setCarPlaySettings(CarPlaySettings(enabled = true)); prefs.setClusterOutputSelection(ClusterOutputSelection(ClusterDisplayMode.MAP_VIDEO)) }
         val model = SettingsViewModel(app); vm = model
         val display = SecondaryDisplayDescriptor(id, 2, 1, "Driver display", 2000, 810, 160, SecondaryRoute.PUBLIC_ACTIVITY, SecondaryReason.NONE, "Driver")
         val source = SecondaryDisplaysSource(MutableStateFlow(SecondaryInventorySnapshot(1, listOf(display))),
@@ -111,11 +111,11 @@ class SettingsGroupingQualificationTest {
 
     @Test fun disabledControlsKeepHelpersAndOneTapChangesOnlyOneDraft() {
         try {
-            mount(restrictions = false); tab("CONNECTION")
+            mount(); tab("CONNECTION")
             compose.onNodeWithTag("phoneMode_carPlay").performScrollTo().assertIsDisplayed().performClick()
             compose.onNodeWithTag("advancedConnection").performScrollTo().performClick()
             compose.onNodeWithTag("carPlayAlwaysInPark").assertDoesNotExist()
-            compose.onNodeWithTag("carPlayDrivingRestrictions").performScrollTo().assertIsOff()
+            compose.onNodeWithTag("carPlayDrivingRestrictions").assertDoesNotExist()
             tab("INPUT")
             compose.onNodeWithTag("alwaysInParkToggle").performScrollTo().assertIsOff().performClick()
             val prefs = AppPreferences.getInstance(RuntimeEnvironment.getApplication())
@@ -126,8 +126,8 @@ class SettingsGroupingQualificationTest {
             tab("CONNECTION")
             compose.onNodeWithTag("advancedConnection").performScrollTo().performClick()
             compose.onNodeWithTag("carPlayAlwaysInPark").assertDoesNotExist()
-            compose.onNodeWithTag("carPlayDrivingRestrictions").performScrollTo().assertIsOff()
-            compose.onNodeWithText("Always in Park is shared with Android Auto in Input. CarPlay applies it after reconnecting your phone.").assertExists()
+            compose.onNodeWithTag("carPlayDrivingRestrictions").assertDoesNotExist()
+            compose.onNodeWithText("Always in Park is shared with Android Auto in Input. CarPlay applies it after reconnecting your phone.").assertDoesNotExist()
             tab("AUDIO")
             compose.onNodeWithTag("extraCarRingtone").performScrollTo().assertContentDescriptionEquals("Extra car ringtone")
             compose.onNodeWithTag("extraCarRingtoneHelper").assertExists()
@@ -167,8 +167,7 @@ class SettingsGroupingQualificationTest {
                 assertTrue("$destination lost its control: $box", box.height >= 48f * 1.25f)
                 assertTrue("$destination escaped its readable column: $box", box.width <= 760f * 1.25f + 1)
                 observed.append("$destination/$control=$box\n")
-                if (destination == "AUDIO") compose.onNodeWithTag("saveAndConnectButton").assertDoesNotExist()
-                else compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
+                compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
             }
             assertEquals("Opening settings must not commit a draft", before, snapshot())
             receipt("all-eight-control-bounds", observed.toString())

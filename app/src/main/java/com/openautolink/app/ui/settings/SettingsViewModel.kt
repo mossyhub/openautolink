@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.openautolink.app.carplay.CARPLAY_IAP2_PHONE_UUID
 import com.openautolink.app.data.AppPreferences
 import com.openautolink.app.data.PhoneProjectionMode
 import com.openautolink.app.data.EvReceiverField
@@ -261,9 +262,7 @@ internal fun carPlayEditError(settings: CarPlaySettings): String? {
             "Enter a numeric phone IP matching the family and interface in Connection."
         settings.localAddress.isNotEmpty() && !com.openautolink.app.data.CarPlaySettingsPolicy.configuredEndpoint(settings.localAddress, settings) ->
             "Enter an exact numeric local address matching the family and interface in Connection."
-        listOf(settings.phoneAddress).any {
-            it.isNotEmpty() && (!it.matches(Regex("([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")) || it == "02:00:00:00:00:00")
-        } -> "Choose a paired phone or correct the Bluetooth address in Connection."
+        // A retired picker address is only an ordering hint; candidate admission validates it separately.
         settings.videoError() != null -> settings.videoError()
         settings.widthPhysicalMm !in com.openautolink.carplaylab.media.CarPlayDisplayPreferences.PHYSICAL_WIDTHS_MM ||
             settings.physicalWidthDraft?.let { it != settings.widthPhysicalMm.toString() } == true ->
@@ -443,6 +442,9 @@ class SettingsViewModel @JvmOverloads constructor(
         _clusterSaving.value = true
         var stage = "carplay"
         try {
+            // Audio controls still autosave. The explicit shared Save must not reconnect
+            // ahead of audio writes already submitted from the same settings screen.
+            audioMutation.withLock { }
             val carPlaySaved = persistCarPlaySettings(deferAdmission = true)
             receipt.event(stage, if (carPlaySaved) "success" else "failed")
             if (!carPlaySaved) return@withContext false
@@ -606,13 +608,17 @@ class SettingsViewModel @JvmOverloads constructor(
             if (!carPlaySettings.value.enabled) return@launch
             try {
                 val adapter = getApplication<Application>().getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
-                _carPlayPhones.value = adapter?.bondedDevices.orEmpty().map {
-                    CarPlayPairedPhone(it.address, it.name ?: "Paired phone")
+                _carPlayPhones.value = adapter?.bondedDevices.orEmpty().map { device ->
+                    val cached = device.uuids?.takeIf { it.isNotEmpty() }
+                    CarPlayPairedPhone(device.address, device.name ?: "Paired phone",
+                        cached?.any { parcel ->
+                            parcel.uuid.toString().equals(CARPLAY_IAP2_PHONE_UUID, ignoreCase = true)
+                        })
                 }.sortedWith(compareBy({ it.name }, { it.address }))
                 _carPlaySettingsStatus.value = if (adapter?.isEnabled == true) "" else "Turn on Bluetooth in Android settings"
             } catch (_: SecurityException) {
                 _carPlayPhones.value = emptyList()
-                _carPlaySettingsStatus.value = "Allow Bluetooth access, then refresh paired phones"
+                _carPlaySettingsStatus.value = "Allow Bluetooth access in the system app, then reopen Connection setup"
             }
             _carPlayIdentityReady.value = runCatching {
                 com.shilapi.xcertplay.mfi.LocalMfiAuthenticationClient.load(java.io.File(

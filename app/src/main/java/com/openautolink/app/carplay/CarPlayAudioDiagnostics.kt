@@ -177,6 +177,8 @@ object CarPlayAudioDiagnostics {
         "media stage=microphone-format type=100 audioType=(default|telephony|speechrecognition) codec=OPUS rate=48000 channels=1 spf=(480|960) source=(MIC|VOICE_COMMUNICATION|VOICE_RECOGNITION)",
         "media stage=audio-focus-change change=(-3|-2|-1|1) volumePercent=(0|20|100)",
         "media stage=media-command-ingress command=(PLAY|PAUSE|STOP|NEXT|PREVIOUS) controller=(bluetooth|car-service|system-ui|oem|other|unknown) sequence=$number elapsedMs=$number",
+        "media stage=media-command-policy applied=(block|forward)-native-carplay-play-pause",
+        "media stage=media-command-suppressed command=(PLAY|PAUSE|STOP) controller=(bluetooth|car-service|system-ui|oem|other|unknown) sequence=$number elapsedMs=$number receipt=$number capped=$bool",
         "media stage=media-command-queue index=[0-5] outcome=(accepted|deferred|declined) reason=(admitted|queue-full|stale-owner|invalid-index)",
         "media stage=media-play-disposition result=(granted|retained) transport=permitted output=permitted",
         "media stage=media-play-disposition result=(deferred|interrupted) transport=permitted output=withheld",

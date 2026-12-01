@@ -42,7 +42,7 @@ class AudioLayoutTest {
         assertScope("volumeOffset_Navigation", "audioAndroidAutoPane")
         assertScope("callHandler_CAR_BLUETOOTH", "audioCarPlayPane")
         assertScope("openVehicleAudio", "audioSharedPane")
-        compose.onNodeWithTag("saveAndConnectButton").assertDoesNotExist()
+        compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w440dp-h800dp-port-mdpi")
@@ -59,6 +59,51 @@ class AudioLayoutTest {
             assertScope("callHandler_CAR_BLUETOOTH", "audioCarPlayPane")
             assertScope("openVehicleAudio", "audioSharedPane")
         } finally { RuntimeEnvironment.setFontScale(1f) }
+    }
+
+    @Test fun captureBluetoothFallbackWalkthroughFromRealAudioUi() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = com.openautolink.app.data.AppPreferences.getInstance(app)
+        val wireless = com.openautolink.app.data.CarPlaySettings(enabled = true, connectionMode = "wireless")
+        kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(wireless) }
+        val vm = SettingsViewModel(app)
+        val calls = androidx.compose.runtime.mutableStateOf(CarPlayCallUiState(preferencesLoaded = true))
+        var saves = 0
+        val dir = File("build/settings-audio")
+        dir.mkdirs()
+        val hits = File(dir, "fallback-guide-hits.csv")
+        hits.writeText("scene,left,top,right,bottom\n")
+        compose.setContent { MaterialTheme(colorScheme = darkColorScheme()) {
+            root = LocalView.current.rootView
+            SettingsScreen(clusterBindings = clusterSettingsFixture(), viewModel = vm,
+                onSaveAndConnect = { saves++ }, audioBindings = AudioSettingsBindings(
+                    calls = calls.value,
+                    onCallHandlerChange = { calls.value = calls.value.copy(handler = it) },
+                    onExtraCarRingtoneChange = {}, onSetUpCalls = {}, onOpenCallSettings = {},
+                    onOpenSoundSettings = {}, onOpenVehicleAudio = {}))
+        } }
+        compose.waitUntil(5000) { vm.carPlaySettingsLoaded.value && vm.carPlaySettings.value.connectionMode == "wireless" }
+        fun step(scene: String, tag: String): SemanticsNodeInteraction {
+            val node = compose.onNodeWithTag(tag)
+            if (tag != "saveAndConnectButton") node.performScrollTo()
+            node.assertIsDisplayed()
+            val box = node.fetchSemanticsNode().boundsInRoot
+            hits.appendText("$scene,${box.left},${box.top},${box.right},${box.bottom}\n")
+            capture("fallback-guide-$scene")
+            return node
+        }
+        step("01-audio", "settingsTab_AUDIO").performClick()
+        step("02-media", "hotspotBluetoothAudio").performClick()
+        compose.waitUntil(5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.carPlaySettings.value.hotspotBluetoothAudio
+        }
+        step("03-media-selected", "hotspotBluetoothAudio").assertIsSelected()
+        step("04-calls", "callHandler_CAR_BLUETOOTH").performClick()
+        step("05-calls-selected", "callHandler_CAR_BLUETOOTH").assertIsSelected()
+        compose.onNodeWithTag("hideCarPlayPlayingStatus").assertDoesNotExist()
+        step("06-save", "saveAndConnectButton").assertIsEnabled().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(1, saves) }
     }
 
     private fun show() {

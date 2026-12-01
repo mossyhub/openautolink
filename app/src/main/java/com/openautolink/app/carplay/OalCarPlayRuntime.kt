@@ -35,9 +35,12 @@ import com.shilapi.xcertplay.transport.BluetoothRfcommDuplexStream
 import com.shilapi.xcertplay.transport.Iap2IdentificationClient
 import com.shilapi.xcertplay.transport.Iap2IdentificationConfig
 import com.shilapi.xcertplay.transport.Iap2WirelessIdentification
+import java.io.EOFException
 import java.io.File
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -58,11 +61,12 @@ class CarPlayRuntimeConfig(
     val localAddress: String = "",
     val restrictionPolicy: CarPlayRestrictionPolicy = CarPlayRestrictionPolicy.from(com.openautolink.app.data.CarPlaySettings()),
     val useCarBluetoothAudio: Boolean = false,
+    val phoneCandidates: List<String> = listOf(phoneAddress),
 )
 
 /** Actual OAL Surface adapter for the copied receiver. There is no Activity/Intent bootstrap.
- * Initial experimental admission is an exact, user-selected BONDED phone, not a name heuristic.
- * Phone identity/authentication acceptance is established by the real iAP2 transcript each attempt.
+ * Exact bonded candidates are tried one at a time; a completed iAP2/MFi bootstrap and runtime readiness
+ * establish phone eligibility. Friendly names, bond order and an RFCOMM socket response do not.
  * Uses only the configured interface; ordinary-app vehicle ingress remains unverified.
  */
 class OalCarPlayRuntime internal constructor(
@@ -77,6 +81,7 @@ class OalCarPlayRuntime internal constructor(
     private val clusterSelection: com.openautolink.app.cluster.ClusterOutputSelection? = null,
     private val wirelessStartAdmission: () -> Boolean = { true },
     private val preparedStartupLink: CarPlayStartupLink? = null,
+    private val wirelessPeerStartAdmission: (String) -> Boolean = { true },
 ) : CarPlayRuntime {
     private val displayOfferLease = displayOfferStore.begin()
     private val canceled = AtomicBoolean()
@@ -136,6 +141,15 @@ class OalCarPlayRuntime internal constructor(
         active()
         check(wirelessStartsAllowed()) { "CarPlay wireless admission revoked" }
     }
+    private fun peerStartsAllowed(address: String): Boolean =
+        wirelessStartsAllowed() && wirelessPeerStartAdmission(address) && wirelessStartsAllowed()
+
+    private fun admitPeer(address: String) {
+        admitWireless()
+        check(wirelessPeerStartAdmission(address)) { "CarPlay wireless peer admission revoked" }
+        // Exact-peer qualification may read Android's bond state before returning.
+        admitWireless()
+    }
     private fun <T : AutoCloseable> own(create: () -> T): T = synchronized(resourcesLock) {
         // Creation belongs to the installation boundary: close's canceled snapshot must not
         // race an already-created owner that has not yet reached this list.
@@ -148,7 +162,11 @@ class OalCarPlayRuntime internal constructor(
         resource
     }
     private fun requestHostUi(isCurrent: () -> Boolean) {
-        CarPlayHostUi.request { !canceled.get() && isCurrent() }
+        val exactReceiver = receiver ?: return
+        CarPlayHostUi.request {
+            val published = receiver
+            !canceled.get() && published === exactReceiver && published.runtimeReady && isCurrent()
+        }
     }
 
     /** Real constructor boundary: frozen config and encoded-only listener are installed together. */
@@ -232,6 +250,58 @@ class OalCarPlayRuntime internal constructor(
         lastConnectionStage = stage
         status("CarPlay connection stage=$stage result=started")
     }
+
+    /** One exact retirement receipt, registered before any of the possibly partial constructors. */
+    internal class BluetoothBootstrap(val address: String) : AutoCloseable {
+        var socket: BluetoothSocket? = null
+        var stream: BluetoothRfcommDuplexStream? = null
+        var session: Iap2Session? = null
+        private val socketCloseLock = Any()
+        private var socketClosed = false
+
+        fun closeSocket(): Unit = synchronized(socketCloseLock) {
+            if (!socketClosed) socket?.let { exact ->
+                exact.close()
+                socketClosed = true
+            }
+            Unit
+        }
+
+        override fun close() {
+            var failure: Exception? = null
+            fun attempt(allowHistoricalEof: Boolean = false, action: () -> Unit) {
+                try { action() } catch (error: Exception) {
+                    // The iAP2 link reports a clean wire EOF as the finite "iAP2 link ended" error.
+                    if (allowHistoricalEof && error.suppressed.isEmpty() && (error is EOFException ||
+                            (error is IOException && error.message == "iAP2 link ended"))) return
+                    val prior = failure
+                    if (prior == null) failure = error else if (prior !== error) prior.addSuppressed(error)
+                }
+            }
+            // Explicit socket acknowledgement is independent of facade worker termination.
+            // Facades may themselves close the socket; they cannot certify its exact close for us.
+            attempt { closeSocket() }
+            attempt(allowHistoricalEof = true) { session?.close() }
+            attempt { stream?.close() }
+            attempt { check(session?.awaitClosed(5_000) != false) { "Bootstrap worker still alive" } }
+            attempt { check(stream?.awaitClosed(5_000) != false) { "RFCOMM reader still alive" } }
+            failure?.let { throw it }
+        }
+    }
+
+    private fun retireBootstrap(bootstrap: BluetoothBootstrap) = synchronized(closeLock) {
+        if (synchronized(resourcesLock) { resources.any { it === bootstrap } }) {
+            bootstrap.close()
+            synchronized(resourcesLock) { resources.removeAll { it === bootstrap } }
+        }
+    }
+
+    private fun installBootstrapPart(address: String, install: () -> Unit) = synchronized(resourcesLock) {
+        // Store the returned part before observing cancellation after construction.
+        admitPeer(address)
+        install()
+        admitPeer(address)
+    }
     override fun run() {
         try { runConnection() }
         catch (failure: Exception) {
@@ -247,29 +317,113 @@ class OalCarPlayRuntime internal constructor(
             status("CarPlay connection stage=$lastConnectionStage result=failed type=$type reason=$reason")
             throw failure
         } finally {
-            preparedStartupLink?.close()
-            recordApStartupOutcome()
-            displayOfferStore.retire(displayOfferLease)
+            try { preparedStartupLink?.requireRetired() } finally {
+                recordApStartupOutcome()
+                displayOfferStore.retire(displayOfferLease)
+            }
         }
     }
 
     @Suppress("MissingPermission")
-    private fun openBootstrapRfcomm(adapter: BluetoothAdapter, device: BluetoothDevice): BluetoothSocket {
-        val prepared = preparedStartupLink
-        if (prepared == null) adapter.cancelDiscovery()
-        connectionStage("rfcomm")
-        if (prepared != null) {
-            admitWireless()
-            // Transfer and installation share the runtime's existing resource fence. A supplied
-            // stale receipt must fail this attempt; falling back would redial after revocation.
-            return own { checkNotNull(prepared.take(device)) { "Prepared CarPlay startup link unavailable" } }
+    private fun openBootstrapRfcomm(adapter: BluetoothAdapter, bootstrap: BluetoothBootstrap) {
+        val address = bootstrap.address
+        admitPeer(address)
+        val device = adapter.getRemoteDevice(address).also {
+            check(it.address == address && it.bondState == BluetoothDevice.BOND_BONDED) {
+                "CarPlay candidate is no longer bonded"
+            }
         }
-        val socket = own { device.createRfcommSocketToServiceRecord(UUID.fromString(IAP2_PHONE_UUID)) }
-        val timeout = deadlines.schedule({ runCatching { socket.close() } }, 20, TimeUnit.SECONDS)
-        status("CarPlay RFCOMM connecting · timeout 20s")
+        val prepared = preparedStartupLink
+        connectionStage("rfcomm")
+        if (prepared?.peerAddress == address) {
+            installBootstrapPart(address) {
+                bootstrap.socket = checkNotNull(prepared.take(device) { peerStartsAllowed(address) }) {
+                    "Prepared CarPlay startup link unavailable"
+                }
+            }
+            return
+        }
+        admitPeer(address)
+        adapter.cancelDiscovery()
+        installBootstrapPart(address) {
+            bootstrap.socket = device.createRfcommSocketToServiceRecord(UUID.fromString(IAP2_PHONE_UUID))
+        }
+        val socket = checkNotNull(bootstrap.socket)
+        val finished = AtomicBoolean()
+        val timeout = deadlines.schedule({
+            if (finished.compareAndSet(false, true)) runCatching { bootstrap.closeSocket() }
+        }, 10, TimeUnit.SECONDS)
+        try {
+            status("CarPlay RFCOMM candidate connecting · timeout 10s")
+            admitPeer(address)
+            socket.connect()
+            if (!finished.compareAndSet(false, true)) throw SocketTimeoutException("CarPlay RFCOMM connect timed out")
+            admitPeer(address)
+        } finally {
+            finished.set(true)
+            timeout.cancel(false)
+        }
+    }
+
+    internal fun openAuthenticatedBootstrap(
+        adapter: BluetoothAdapter,
+        candidates: List<String>,
+        withinBudget: () -> Boolean,
+        onRejected: (Exception) -> Unit = {},
+        authenticate: (String, Iap2Session) -> Unit,
+    ): BluetoothBootstrap? {
         admitWireless()
-        try { socket.connect() } finally { timeout.cancel(false) }
-        return socket
+        check(CarPlayStartupLink.retirePending()) { "Prepared CarPlay startup link retirement unacknowledged" }
+        val prepared = preparedStartupLink
+        var authenticated: BluetoothBootstrap? = null
+        var accepted: BluetoothBootstrap? = null
+        try {
+            accepted = kotlinx.coroutines.runBlocking {
+                com.openautolink.app.data.CarPlayPhoneSelectionPolicy.firstUsable(
+                    candidates, { wirelessStartsAllowed() && withinBudget() },
+                ) { address ->
+                    if (prepared != null && (prepared.peerAddress != address || !peerStartsAllowed(address))) prepared.requireRetired()
+                    if (!peerStartsAllowed(address)) return@firstUsable null
+                    val candidate = own { BluetoothBootstrap(address) }
+                    try {
+                        openBootstrapRfcomm(adapter, candidate)
+                        status("CarPlay RFCOMM connected · CarPlay identification pending")
+                        installBootstrapPart(address) {
+                            candidate.stream = BluetoothRfcommDuplexStream(checkNotNull(candidate.socket)) { }
+                        }
+                        installBootstrapPart(address) {
+                            candidate.session = Iap2Session.openWireless(checkNotNull(candidate.stream))
+                        }
+                        authenticate(address, checkNotNull(candidate.session))
+                        admitPeer(address)
+                        candidate.also { authenticated = it }
+                    } catch (failure: Throwable) {
+                        try {
+                            retireBootstrap(candidate)
+                            if (prepared?.peerAddress == address && failure !is CarPlayStartupLink.UnacknowledgedRetirement) {
+                                prepared.requireRetired()
+                            }
+                        } catch (retirement: Exception) {
+                            if (failure !is Exception) {
+                                if (failure !== retirement) failure.addSuppressed(retirement)
+                                throw failure
+                            }
+                            throw IllegalStateException("CarPlay Bluetooth candidate retirement unacknowledged", retirement)
+                                .apply { if (failure !== retirement) addSuppressed(failure) }
+                        }
+                        if (failure !is Exception || failure is CarPlayStartupLink.UnacknowledgedRetirement) throw failure
+                        admitWireless() // Supersession is terminal, but does not excuse cleanup.
+                        onRejected(failure)
+                        status("CarPlay phone candidate rejected type=${failure.javaClass.simpleName}; trying next")
+                        null
+                    }
+                }
+            }
+            return accepted
+        } finally {
+            // firstUsable can discard a finished result on its final budget/attempt fence.
+            if (accepted == null) authenticated?.let(::retireBootstrap)
+        }
     }
 
     @Suppress("MissingPermission", "DEPRECATION")
@@ -281,16 +435,12 @@ class OalCarPlayRuntime internal constructor(
         connectionStage("bluetooth")
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: error("Bluetooth unavailable")
         check(adapter.isEnabled)
-        connectionStage("selected-bond")
-        val device = if (preparedStartupLink != null) {
-            adapter.getRemoteDevice(config.phoneAddress).also {
-                check(it.address == config.phoneAddress) { "Explicit selected bonded phone required" }
-            }
-        } else {
-            adapter.bondedDevices.singleOrNull { it.address == config.phoneAddress }
-                ?: error("Explicit selected bonded phone required")
-        }
-        check(device.bondState == BluetoothDevice.BOND_BONDED)
+        connectionStage("candidate-plan")
+        val candidates = (listOfNotNull(preparedStartupLink?.peerAddress) + config.phoneCandidates)
+            .mapNotNull(com.openautolink.app.data.CarPlayPhoneSelectionPolicy::canonical).distinct()
+        check(candidates.isNotEmpty()) { "No eligible bonded CarPlay candidate" }
+        check(candidates.any(::peerStartsAllowed)) { "No admitted CarPlay Bluetooth peer" }
+        status("CarPlay phone candidates=${candidates.size}; trying sequentially")
         connectionStage("receiver-identity")
         require(config.receiverAddress.matches(Regex("[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}")))
         require(config.receiverAddress !in setOf("02:00:00:00:00:00", "00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF"))
@@ -356,9 +506,11 @@ class OalCarPlayRuntime internal constructor(
         // First-use only: preserve existing credentials; bundled input still requires real crypto validation.
         connectionStage("identity-provisioning")
         val bundledNames by lazy { context.assets.list("offline-mfi").orEmpty().toSet() }
-        val provisioning = com.openautolink.app.ui.settings.CarPlayMfiAssetBootstrap(context.noBackupFilesDir) { path ->
+        val provisioner = com.openautolink.app.ui.settings.CarPlayMfiAssetBootstrap(context.noBackupFilesDir) { path ->
             if (path.substringAfterLast('/') in bundledNames) context.assets.open(path) else null
-        }.install()
+        }
+        check(candidates.any(::peerStartsAllowed)) { "No admitted CarPlay Bluetooth peer" }
+        val provisioning = provisioner.install()
         check(provisioning != com.openautolink.app.ui.settings.CarPlayMfiAssetBootstrap.Result.INVALID_BUNDLE &&
             provisioning != com.openautolink.app.ui.settings.CarPlayMfiAssetBootstrap.Result.INVALID_EXISTING) {
             "CarPlay authentication identity provisioning failed"
@@ -371,37 +523,47 @@ class OalCarPlayRuntime internal constructor(
             externalAccessoryProtocol = "com.openautolink.carplaylab",
         )
         admitWireless()
-        val socket = openBootstrapRfcomm(adapter, device)
-        status("CarPlay RFCOMM connected · authentication pending")
-        admitWireless()
-        val bootstrapStream = own { BluetoothRfcommDuplexStream(socket) { } }
-        admitWireless()
-        val bootstrap = own { Iap2Session.openWireless(bootstrapStream) }
-        connectionStage("bootstrap-identification")
-        try { Iap2IdentificationClient(bootstrap, com.openautolink.carplaylab.metadata.CarPlayMetadataIdentification::bootstrap).identify(identification, 30_000) }
-        catch (failure: Exception) { throw CarPlayConnectionFailure(CarPlayFailureKind.BOOTSTRAP_IDENTIFICATION, network.manualPeer != null, failure) }
-        admitWireless()
-        status("CarPlay phone identification accepted")
-        connectionStage("bootstrap-authentication")
-        try { Iap2MfiAuthenticationClient(auth).run(bootstrap, 30_000) { } }
-        catch (failure: Exception) { throw CarPlayConnectionFailure(CarPlayFailureKind.BOOTSTRAP_AUTHENTICATION, network.manualPeer != null, failure) }
-        admitWireless()
-        status("CarPlay receiver MFi authentication accepted · phone AirPlay trust pending")
+        val startedAt = SystemClock.elapsedRealtime()
+        var lastCandidateFailure: Exception? = null
+        val authenticated = openAuthenticatedBootstrap(adapter, candidates,
+            { SystemClock.elapsedRealtime() - startedAt < 90_000L }, { lastCandidateFailure = it },
+        ) { address, session ->
+            connectionStage("bootstrap-identification")
+            admitPeer(address)
+            Iap2IdentificationClient(session,
+                com.openautolink.carplaylab.metadata.CarPlayMetadataIdentification::bootstrap)
+                .identify(identification, 20_000)
+            admitPeer(address)
+            status("CarPlay phone identification accepted")
+            connectionStage("bootstrap-authentication")
+            admitPeer(address)
+            Iap2MfiAuthenticationClient(auth).run(session, 20_000) { }
+            admitPeer(address)
+            status("CarPlay receiver MFi authentication accepted · phone AirPlay trust pending")
+        } ?: throw CarPlayConnectionFailure(CarPlayFailureKind.BOOTSTRAP_IDENTIFICATION,
+            network.manualPeer != null, lastCandidateFailure)
+        val bootstrap = checkNotNull(authenticated.session)
+        val selectedPhoneAddress = authenticated.address
+        fun admitSelectedPeer() = admitPeer(selectedPhoneAddress)
+        fun selectedPeerStartsAllowed() = peerStartsAllowed(selectedPhoneAddress)
+        admitSelectedPeer()
         val useCarBluetoothAudio = config.useCarBluetoothAudio && hotspotPorts != null
         if (useCarBluetoothAudio) {
             val lease = checkNotNull(attemptContext?.hostMedia) { "Car Bluetooth audio needs an owned attempt" }
             check(com.openautolink.app.media.OalMediaSessionManager.getInstance(context).useCarBluetoothAudio(lease) {
-                wirelessStartsAllowed()
+                selectedPeerStartsAllowed()
             }) { "Car Bluetooth audio media owner no longer current" }
             status("CarPlay network stage=hotspot-audio route=car-bluetooth")
         }
-        val projection = createClusterReceiver { clusterConfiguration, clusterListener -> ProjectionReceiver(context, config.receiverAddress, surface, auth, config.display,
+        val projection = createClusterReceiver { clusterConfiguration, clusterListener ->
+            admitSelectedPeer()
+            ProjectionReceiver(context, config.receiverAddress, surface, auth, config.display,
             clusterVideoConfiguration = clusterConfiguration,
             clusterVideoListener = clusterListener,
             disableCarPlayAudio = useCarBluetoothAudio,
             captureAdmission = { !useCarBluetoothAudio && !canceled.get() && attemptContext?.captureAdmission?.invoke() == true },
             trustedOnly = true, runtimeCarDataFactory = { session, send, receipt ->
-                admitWireless()
+                admitSelectedPeer()
                 // Freeze truthful implemented capability flags per actual Wi-Fi link, not Bluetooth.
                 val qualifiedGps = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
                     runCatching { context.getSystemService(LocationManager::class.java)?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true }.getOrDefault(false)
@@ -413,7 +575,7 @@ class OalCarPlayRuntime internal constructor(
                     restrictionPolicy = config.restrictionPolicy,
                     sendLimitedUI = session::setLimitedUIIfEventReady, evCapture = CarPlayEvLogCapture.Link())
             }, runtimeMetadataFactory = { session, receipt -> own {
-                admitWireless()
+                admitSelectedPeer()
                 val metadata = OalCarPlayMetadataLink(SystemClock::elapsedRealtime, receipt,
                     OalCarPlayMetadataHost(context.applicationContext, receipt = receipt, attemptContext = attemptContext,
                         clusterSelection = clusterSelection) { index ->
@@ -437,22 +599,22 @@ class OalCarPlayRuntime internal constructor(
         attemptContext?.onInputAdvertised?.invoke(projection.inputAdvertised)
         attemptContext?.onCaptureRetirement?.invoke(projection::retireMicrophoneCapture)
         // Log the actual decoder-qualified offer, not an earlier requested preset or coded viewport.
-        admitWireless()
+        admitSelectedPeer()
 
         projection.setRuntimeIdentification(identification)
-        admitWireless()
+        admitSelectedPeer()
         com.openautolink.carplaylab.metadata.CarPlayMetadataIdentification.bootstrapSubscriptions(Iap2ControlMessages.subscriptions())
-            .forEach { admitWireless(); bootstrap.send(it, 5000) }
+            .forEach { admitSelectedPeer(); bootstrap.send(it, 5000) }
         connectionStage("enrollment")
         // Start the listener immediately so stored PairVerify trust can reconnect without
         // waiting for another BT-side phone-selection receipt. Keep new PairSetup closed
         // until this exact MFi-qualified bootstrap carries a real phone request.
-        admitWireless()
+        admitSelectedPeer()
         projection.prepareWirelessListener()
         connectionStage("listener")
         // Shared IPv4 uses the same selected local address for receiver, offer and activation.
         try {
-            admitWireless()
+            admitSelectedPeer()
             when {
                 hotspotPorts != null -> projection.startOnCarHotspot(network, hotspotPorts)
                 config.sharedWifiOverride && network.local is Inet4Address -> projection.startSharedIpv4(network)
@@ -472,8 +634,9 @@ class OalCarPlayRuntime internal constructor(
             network.advertisedAddresses,
             projection.port, projection.pairingId, projection.publicKeyHex)
         val enrollmentGate = com.openautolink.carplaylab.network.WirelessEnrollmentConsentGate()
+        admitSelectedPeer()
         projection.setRuntimeReply { frame ->
-            if (wirelessStartsAllowed() && enrollmentGate.mayReplyTo(frame)) offer.replyTo(frame) else null
+            if (selectedPeerStartsAllowed() && enrollmentGate.mayReplyTo(frame)) offer.replyTo(frame) else null
         }
         val reply = offer.newReplyChannel()
         // Service requests already queued by the phone are handled by the live
@@ -483,11 +646,11 @@ class OalCarPlayRuntime internal constructor(
             // Explicit numeric-peer recovery has already bound the socket and completed
             // the selected Bluetooth/MFi bootstrap. It needs one bounded PairSetup grant
             // before activation, but this is not consent to reply with Wi-Fi credentials.
-            admitWireless()
+            admitSelectedPeer()
             projection.authorizeControllerEnrollment(120_000)
             status("carplay-enrollment stage=authorized windowMs=120000 boundary=explicit-manual-peer")
             val activation = own { PhoneActivation(context, checkNotNull(peer.hostAddress), config.receiverAddress, binding, ::status) }
-            admitWireless()
+            admitSelectedPeer()
             activation.start()
         } ?: status("CarPlay network stage=activation-skipped reason=trusted-control-peer-pending; phone initiation unverified")
         status("CarPlay endpoint listening · awaiting real phone / render evidence")
@@ -495,17 +658,14 @@ class OalCarPlayRuntime internal constructor(
         val readyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120)
         var handoff = false
         var wasReady = false
-        fun retireBootstrap() {
-            runCatching { bootstrap.close() } // Historical EOF can be rethrown after worker completion.
-            socket.close()
-            check(bootstrap.awaitClosed(5_000) && bootstrapStream.awaitClosed(5_000)) {
-                "Bootstrap retirement unacknowledged"
-            }
+        fun handOffBootstrap() {
+            retireBootstrap(authenticated)
             handoff = true
             status("CarPlay bootstrap retired · authenticated wireless runtime retained; HFP unchanged")
         }
         while (!canceled.get()) {
             active()
+            if (!wasReady) admitSelectedPeer()
             projection.hotspotPortFailure?.let { failure ->
                 hotspotPortStatus(failure.diagnostic)
                 throw CarPlayConnectionFailure(CarPlayFailureKind.RUNTIME_TRANSPORT, network.manualPeer != null, failure)
@@ -526,26 +686,26 @@ class OalCarPlayRuntime internal constructor(
             if (!wasReady && System.nanoTime() > readyDeadline)
                 throw CarPlayConnectionFailure(CarPlayFailureKind.RUNTIME_STARTUP_TIMEOUT, network.manualPeer != null)
             if (!handoff && projection.runtimeReady && projection.bluetoothHandoffRequested) {
-                retireBootstrap()
+                handOffBootstrap()
             }
             if (handoff) { Thread.sleep(100); continue }
             val frame = try { bootstrap.recv(1000) } catch (failure: java.io.IOException) {
                 if (!projection.runtimeReady) throw failure
-                retireBootstrap()
+                handOffBootstrap()
                 continue
             }
-            if (frame != null && wirelessStartsAllowed()) {
+            if (frame != null && selectedPeerStartsAllowed()) {
                 if (enrollmentGate.observe(frame) && network.manualPeer == null) {
-                    admitWireless()
+                    admitSelectedPeer()
                     projection.authorizeControllerEnrollment(120_000)
                     status("carplay-enrollment stage=authorized windowMs=120000 boundary=selected-bootstrap-request")
                 }
                 val response = if (enrollmentGate.mayReplyTo(frame)) reply(frame) else null
-                if (response != null && wirelessStartsAllowed()) { bootstrap.send(response, 5000); status("CarPlay endpoint reply id=${frame.messageId} result=sent") }
+                if (response != null && selectedPeerStartsAllowed()) { bootstrap.send(response, 5000); status("CarPlay endpoint reply id=${frame.messageId} result=sent") }
             }
             if (bootstrap.isClosed) {
                 check(projection.runtimeReady) { "Bootstrap closed before wireless authentication" }
-                retireBootstrap()
+                handOffBootstrap()
             }
         }
     }
@@ -581,7 +741,8 @@ class OalCarPlayRuntime internal constructor(
     override fun requestVoiceAssistant(): Boolean = !canceled.get() && receiver?.requestVoiceAssistant() == true
     override fun close() = synchronized(closeLock) {
         cancel()
-        preparedStartupLink?.close()
+        var failure: Exception? = null
+        try { preparedStartupLink?.requireRetired() } catch (error: Exception) { failure = error }
         clusterOutput?.awaitRetirement()
         val retiring = synchronized(resourcesLock) { resources.toList().asReversed() }
         val closeFailures = java.util.IdentityHashMap<AutoCloseable, Exception>()
@@ -589,19 +750,9 @@ class OalCarPlayRuntime internal constructor(
         retiring.forEach { resource ->
             try { resource.close() } catch (error: Exception) { closeFailures[resource] = error }
         }
-        var failure: Exception? = null
         retiring.forEach { resource ->
             try {
                 when (resource) {
-                    // These facades can rethrow a historical EOF after their workers retired.
-                    is Iap2Session -> {
-                        check(resource.awaitClosed(5_000)) { "Bootstrap worker still alive" }
-                        closeFailures.remove(resource)
-                    }
-                    is BluetoothRfcommDuplexStream -> {
-                        check(resource.awaitClosed(5_000)) { "RFCOMM reader still alive" }
-                        closeFailures.remove(resource)
-                    }
                     // Pairing ownership persists until all receiver control work terminates.
                     is ProjectionReceiver -> check(resource.awaitClosed(10_000)) { "Receiver retirement timed out" }
                 }
