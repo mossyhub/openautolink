@@ -34,6 +34,8 @@ Set up or adjust projection while parked. Tap the **floating OAL button** (not t
 2. Under **What you need**, enter the hotspot settings and **Head unit Bluetooth MAC (required)**. Use the car’s real Bluetooth address, not the phone’s address or the hotspot BSSID.
 3. Tap **Select a paired iPhone**, choose the iPhone and **Save changes**. Approve CarPlay on the phone if asked. The iPhone joins the hotspot during the Bluetooth handoff; there’s no need to join it manually. For missing identity or custom networking, see [wireless CarPlay setup and scope](../README.md#wireless-carplay). Selecting an iPhone here does not select an Android Auto phone.
 
+**Which MAC address?** **Car Wi-Fi BSSID** is the hotspot’s Wi-Fi access point MAC, used for Android Auto. **Head unit Bluetooth MAC (required)** is the vehicle infotainment unit’s Bluetooth address, used for wireless CarPlay. If you enable **Both**, fill each into its own field. Use the same car hotspot SSID and passphrase for both. The values in these animations are examples, not values to copy.
+
 ## Switch phones
 
 ![Tap the floating OAL button, choose Switch phone, then select the phone in GM Devices, shown with device names hidden](screenshots/gm-wireless-phone-switch.gif)
