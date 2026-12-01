@@ -63,7 +63,9 @@ class ManualBluetoothSettingsUiTest {
         every { vm.carPlayCredentialImportStatus } returns MutableStateFlow("")
         every { vm.pendingCarPlayPassword() } returns null
         compose.setContent { MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) { CarPlaySettingsSection(vm) } } }
-        compose.onNodeWithTag("carPlayPhone").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("carPlayBluetoothSettings").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("carPlayPhone").assertDoesNotExist()
+        compose.onNodeWithTag("hideCarPlayPlayingStatus").assertDoesNotExist()
         compose.onNodeWithTag("hotspotBluetoothAudio").assertDoesNotExist()
         compose.onNodeWithTag("hotspotCarPlayAudio").assertDoesNotExist()
         verify(exactly = 0) { vm.updateCarPlayDraft(any()) }

@@ -93,11 +93,10 @@ Normal phone pause→play recovery makes one bounded MEDIA focus attempt per fre
 
 ## CarPlay keeps pausing
 
-- **Wireless CarPlay on the car hotspot:** If music keeps pausing, choose **Settings → Audio → CarPlay → Car hotspot audio → Bluetooth media fallback** and **CarPlay calls → Call handling → Car Bluetooth**. Enable **Media audio** and **Phone calls** for the iPhone, select **Bluetooth** in vehicle Audio, and reconnect CarPlay while parked. [Watch the setup animation](settings-walkthroughs.md#wireless-carplay-audio).
-- **What changes with Bluetooth fallback:** CarPlay stays on screen, but sound plays through your car’s Bluetooth instead. Music and navigation share the same volume control. For separate volume controls, use [wired USB CarPlay](../README.md#usb-1) with the iPhone unpaired from the car’s Bluetooth.
-- If pauses continue, [upload logs](settings-walkthroughs.md#troubleshooting-settings) and note the approximate time, connection mode, and selected vehicle Audio source.
-
-**This is the current workaround.** OAL is still testing ways to keep wireless CarPlay audio playing without losing separate music and navigation volume. Check the [release notes](https://github.com/mossyhub/openautolink/releases) and this guide when you update; the recommended setup may change.
+- **Wireless CarPlay on the car hotspot:** If music keeps pausing, choose **Settings → Audio → CarPlay → Car hotspot audio → Bluetooth media fallback** and **CarPlay calls → Call handling → Car Bluetooth**. Enable **Media audio** and **Phone calls** for the iPhone, select **Bluetooth** in vehicle Audio, then tap **Save changes** in OAL and let CarPlay reconnect while parked. [Watch the setup animation](settings-walkthroughs.md#wireless-carplay-audio).
+- **What changes:** CarPlay stays on screen, but CarPlay audio and the microphone are off. The vehicle handles sound and calls over Bluetooth. For separate CarPlay audio channels, use [wired USB CarPlay](../README.md#usb-1) with the iPhone unpaired from the vehicle’s Bluetooth.
+- If you only want Bluetooth calls and playback is stable, leave **CarPlay audio** selected instead. Bluetooth media fallback is not required for Bluetooth calls.
+- If pauses continue, [upload logs](settings-walkthroughs.md#troubleshooting-settings) and note the approximate time, connection mode, and selected vehicle Audio source. The workaround does not fix the pauses on the CarPlay audio route.
 
 ## USB settings saved but the display did not change
 

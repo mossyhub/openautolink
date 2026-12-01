@@ -3,12 +3,56 @@ package com.openautolink.app.data
 import java.net.Inet6Address
 import java.net.InetAddress
 
-/** Android's bond list is display-only; only the exact saved address is selected. */
-data class CarPlayPairedPhone(val address: String, val name: String)
+/** Android's bond list is not a phone selector; eligibility requires exact runtime receipts. */
+data class CarPlayPairedPhone(val address: String, val name: String, val offersIap2: Boolean? = false)
+
+internal object CarPlayPhoneSelectionPolicy {
+    private val addressFormat = Regex("[0-9A-F]{2}(?::[0-9A-F]{2}){5}")
+
+    internal fun canonical(raw: String): String? = raw.trim().uppercase(java.util.Locale.ROOT).takeIf {
+        addressFormat.matches(it) && it !in setOf("00:00:00:00:00:00", "02:00:00:00:00:00", "FF:FF:FF:FF:FF:FF")
+    }
+
+    /** Cached SDP and the legacy saved address only rank bonded candidates; neither proves identity.
+     * A nonempty UUID cache can be incomplete, so absence of iAP2 comes last, not never.
+     * Only the bounded exact iAP2 probe can qualify a candidate, one at a time.
+     */
+    fun ordered(legacySaved: String, phones: List<CarPlayPairedPhone>): List<String> {
+        val byAddress = phones.mapNotNull { phone -> canonical(phone.address)?.let { it to phone } }
+            .groupBy({ it.first }, { it.second })
+        val hint = canonical(legacySaved)?.takeIf { it in byAddress }
+        return byAddress.keys.sortedWith(compareBy<String> { address ->
+            val entries = byAddress.getValue(address)
+            when {
+                address == hint -> 0
+                entries.any { it.offersIap2 == true } -> 1
+                entries.any { it.offersIap2 == null } -> 2
+                else -> 3
+            }
+        }.thenBy { it })
+    }
+
+    /** No parallel dialing: a non-null result must be the candidate's completed CarPlay handshake. */
+    suspend fun <T> firstUsable(
+        addresses: List<String>,
+        isCurrent: () -> Boolean,
+        attempt: suspend (String) -> T?,
+    ): T? {
+        for (raw in addresses) {
+            val address = canonical(raw) ?: continue
+            if (!isCurrent()) return null
+            val result = attempt(address)
+            if (!isCurrent()) return null
+            if (result != null) return result
+        }
+        return null
+    }
+}
 
 object CarPlaySettingsPolicy {
     /** Pure immutable mapping; the runtime still owns real interface and persisted-trust admission. */
-    fun runtimeConfig(settings: CarPlaySettings, display: com.openautolink.carplaylab.media.CarPlayDisplayPreferences):
+    fun runtimeConfig(settings: CarPlaySettings, display: com.openautolink.carplaylab.media.CarPlayDisplayPreferences,
+        phoneCandidates: List<String> = listOf(settings.phoneAddress)):
         com.openautolink.app.carplay.CarPlayRuntimeConfig {
         require(settings.enabled) { "CarPlay disabled before bootstrap" }
         return com.openautolink.app.carplay.CarPlayRuntimeConfig(
@@ -18,6 +62,7 @@ object CarPlaySettingsPolicy {
             localAddress = settings.localAddress,
             restrictionPolicy = com.openautolink.app.carplay.CarPlayRestrictionPolicy.from(settings),
             useCarBluetoothAudio = settings.useCarBluetoothAudio,
+            phoneCandidates = phoneCandidates,
         )
     }
 
@@ -27,9 +72,9 @@ object CarPlaySettingsPolicy {
     fun requiredAction(settings: CarPlaySettings, phones: List<CarPlayPairedPhone>, identityReady: Boolean,
         passwordSaved: Boolean): String = when {
         !settings.enabled -> "CarPlay is off"
-        selectedPhone(settings.phoneAddress, phones) == null -> "Select a paired phone"
         !identityReady -> "Provision authentication identity on this head unit"
-        settings.sharedWifiOverride && settings.peerAddress.isEmpty() -> "Enter the selected phone's numeric IP address"
+        phones.isEmpty() -> "Pair an iPhone in the vehicle Bluetooth settings"
+        settings.sharedWifiOverride && settings.peerAddress.isEmpty() -> "Enter the phone's numeric IP address"
         settings.peerAddress.isNotEmpty() && !configuredEndpoint(settings.peerAddress, settings) ->
             "Enter a numeric phone IP matching the selected family and interface"
         settings.interfaceName.isBlank() -> "Choose the network interface"

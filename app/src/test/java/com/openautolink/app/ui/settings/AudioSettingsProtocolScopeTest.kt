@@ -81,7 +81,7 @@ class AudioSettingsProtocolScopeTest {
         compose.waitUntil(5000) { vm.carPlaySettingsLoaded.value && vm.carPlaySettings.value.connectionMode == "wireless" }
         compose.runOnIdle { vm.updateCarPlayDraft { it.copy(widthDraft = "invalid") } }
         compose.onNodeWithTag("settingsTab_AUDIO").performScrollTo().performClick()
-        compose.onNodeWithTag("saveAndConnectButton").assertDoesNotExist()
+        compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
         compose.onNodeWithTag("hotspotCarPlayAudio").performScrollTo().assertIsDisplayed().assertIsSelected()
         compose.onNodeWithTag("hotspotBluetoothAudio").performScrollTo().performClick()
         fun waitFor(predicate: () -> Boolean) = compose.waitUntil(5000) {
@@ -102,12 +102,39 @@ class AudioSettingsProtocolScopeTest {
         compose.onNodeWithTag("hotspotBluetoothAudio").assertDoesNotExist()
     }
 
-    @Test fun audioAutosavesWithoutReconnectButOtherPagesRetainTheirTransaction() {
-        val vm = SettingsViewModel(RuntimeEnvironment.getApplication())
+    @Test fun retiredPlayingStatusControlIsAbsentButAudioSaveAndHotspotRoutingRemain() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = com.openautolink.app.data.AppPreferences.getInstance(app)
+        val saved = com.openautolink.app.data.CarPlaySettings(enabled = true, connectionMode = "usb")
+        kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(saved) }
+        val vm = SettingsViewModel(app)
         compose.setContent { MaterialTheme { SettingsScreen(clusterBindings = clusterSettingsFixture(), viewModel = vm) } }
+        fun waitFor(predicate: () -> Boolean) = compose.waitUntil(5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            predicate()
+        }
+        waitFor { vm.carPlaySettingsLoaded.value && vm.carPlaySettings.value.connectionMode == "usb" }
+        compose.onNodeWithTag("settingsTab_AUDIO").performScrollTo().performClick()
+        compose.onNodeWithTag("hideCarPlayPlayingStatus").assertDoesNotExist()
+        compose.onNodeWithText("Hide CarPlay playing status").assertDoesNotExist()
+        compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
+        kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(saved.copy(connectionMode = "wireless")) }
+        waitFor { vm.carPlaySettings.value.connectionMode == "wireless" }
+        compose.onNodeWithTag("hotspotCarPlayAudio").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("hotspotBluetoothAudio").assertExists()
+        compose.onNodeWithTag("hideCarPlayPlayingStatus").assertDoesNotExist()
+    }
+
+    @Test fun audioOffersTheSameExplicitSaveActionAsOtherTabs() {
+        val vm = SettingsViewModel(RuntimeEnvironment.getApplication())
+        var saves = 0
+        compose.setContent { MaterialTheme { SettingsScreen(clusterBindings = clusterSettingsFixture(), viewModel = vm,
+            onSaveAndConnect = { saves++ }) } }
+        compose.waitUntil(5000) { vm.carPlaySettingsLoaded.value && vm.clusterLoaded.value }
         compose.onNodeWithTag("saveAndConnectButton").assertExists()
         compose.onNodeWithTag("settingsTab_AUDIO").performScrollTo().performClick()
-        compose.onNodeWithTag("saveAndConnectButton").assertDoesNotExist()
+        compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed().assertIsEnabled().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(1, saves) }
         compose.onNodeWithText("Android Auto", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("Assistant microphone").assertExists()
         compose.onAllNodesWithText("CarPlay", useUnmergedTree = true).assertCountEquals(2)

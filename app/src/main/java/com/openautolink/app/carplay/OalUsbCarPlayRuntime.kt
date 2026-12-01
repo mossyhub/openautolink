@@ -119,7 +119,11 @@ class OalUsbCarPlayRuntime(
         resource
     }
     private fun requestHostUi(isCurrent: () -> Boolean) {
-        CarPlayHostUi.request { !canceled.get() && isCurrent() }
+        val exactReceiver = receiver ?: return
+        CarPlayHostUi.request {
+            val published = receiver
+            !canceled.get() && published === exactReceiver && published.runtimeReady && isCurrent()
+        }
     }
 
     /** Real constructor boundary: frozen config and encoded-only listener are installed together. */
@@ -552,12 +556,13 @@ class OalUsbCarPlayRuntime(
         }, false)
         /** Rejection-only preflight. A real permission-await denial is left to the runtime's
          * exact, single-use consent check; this query never grants retry authority or clears a fence. */
-        internal fun blockedAttachmentFailure(context: Context, device: UsbDevice): CarPlayFailureUi? {
+        internal fun blockedAttachmentFailure(context: Context, device: UsbDevice,
+            explicitPermissionRetry: Boolean = true): CarPlayFailureUi? {
             val usb = context.getSystemService(UsbManager::class.java) ?: return null
             val target = topology(device)
             val attached = usb.deviceList.values.map(::topology).toSet()
             if (target !in attached) return null
-            val reason = retryFence.blocked(target, attached, explicitPermissionRetry = true) ?: return null
+            val reason = retryFence.blocked(target, attached, explicitPermissionRetry = explicitPermissionRetry) ?: return null
             val failure = failureUi(reason)
             return CarPlayFailureUi(failure.kind, failure.manualPeer, failure.userGuidance)
         }

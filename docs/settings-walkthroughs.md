@@ -28,17 +28,15 @@ Set up or adjust projection while parked. Tap the **floating OAL button** (not t
 
 ## Wireless CarPlay
 
-![Select CarPlay and Wireless and USB, fill the car network and Bluetooth identifier, choose the paired iPhone and save](screenshots/settings/carplay-wireless.gif)
-
-1. Pair the iPhone with the vehicle and join its hotspot on the iPhone. Choose **CarPlay** or **Both**, then **Wireless & USB**.
+1. While parked, pair the iPhone in the car’s **Bluetooth settings** and leave Bluetooth and Wi-Fi on. In **Connection**, choose **CarPlay** or **Both**, then **Wireless & USB**.
 2. Under **What you need**, enter the hotspot settings and **Head unit Bluetooth MAC (required)**. Use the car’s real Bluetooth address, not the phone’s address or the hotspot BSSID.
-3. Tap **Select a paired iPhone**, choose the iPhone and **Save changes**. Approve CarPlay on the phone if asked. For missing identity or custom networking, see [wireless CarPlay setup and scope](../README.md#wireless-carplay). Selecting an iPhone here does not select an Android Auto phone.
+3. Tap **Save changes** and approve CarPlay on the iPhone if asked. CarPlay sends the hotspot details during setup; there’s no iPhone to select in OAL Settings. For missing identity or custom networking, see [wireless CarPlay setup and scope](../README.md#wireless-carplay).
 
 ## Switch phones
 
 ![Tap the floating OAL button, choose Switch phone, then select the phone in GM Devices, shown with device names hidden](screenshots/gm-wireless-phone-switch.gif)
 
-While parked, tap the **floating OAL button → Switch phone**. This ends the current projection, then opens the car’s **Phones / Devices** settings. Connect the phone you want and return to OAL if needed. The action is not shown in USB-only mode or during wired projection.
+**Switch phone** is optional, not part of setup. While parked, tap the **floating OAL button → Switch phone** to end the current projection and open the car’s **Phones / Devices** settings. Connect the phone you want and return to OAL if needed. If Android Auto doesn’t start, use **Connect Android Auto** when offered. The action is not shown in USB-only mode or during wired projection. **Reconnect** retries the connection; it does not select a phone.
 
 ## Screen mode and the GM bar
 
@@ -82,7 +80,7 @@ Open **Display → Shared**. New installations start with **System UI visible**;
 
 ![Open Audio for Android Auto assistant mic, CarPlay call setup and mic, or the vehicle Audio shortcut](screenshots/settings/audio-and-calls.gif)
 
-- **Audio setup** groups Android Auto, CarPlay and Shared controls. The protocol columns sit side by side when there’s room and stack on narrower screens or with larger text.
+- **Audio setup** groups Android Auto, CarPlay and Shared controls. Audio controls autosave; **Save changes** also applies pending settings and reconnects wireless projection when safe.
 - **Audio → Android Auto → Assistant microphone:** Leave **Car** on unless you want the phone mic for the assistant. This does not change call routing; Bluetooth **Phone calls** still carries calls.
 - **Audio → CarPlay → CarPlay calls:** For recommended USB CarPlay, select **CarPlay** under **Call handling**, leave **Extra car ringtone** off, and tap **Set up calls**. Allow phone permission and enable **OpenAutoLink** in Android **Calling accounts**. Return and check **Ready**. If Android phone permission is already granted but the calling account is still off, the action says **Continue to calling accounts** instead.
 - **Audio → CarPlay:** Allow microphone access if requested. If reconnect is requested, reconnect after the call ends.
@@ -90,18 +88,18 @@ Open **Display → Shared**. New installations start with **System UI visible**;
 
 ## Wireless CarPlay audio
 
-> [!WARNING]
-> If music keeps pausing on wireless CarPlay, use Bluetooth for both media and calls on the car hotspot, or switch to USB CarPlay.
+If music keeps pausing on wireless CarPlay, try Bluetooth for media and calls on the car hotspot, or switch to USB CarPlay. This does not fix pauses on the CarPlay audio route.
 
 ![Illustrated walkthrough: choose Bluetooth media fallback and Car Bluetooth, or switch to USB CarPlay](screenshots/settings/wireless-carplay-audio.gif)
 
 1. While parked, open **Settings → Audio → CarPlay**. Under **Car hotspot audio**, select **Bluetooth media fallback**.
-2. Under **CarPlay calls → Call handling**, select **Car Bluetooth**. These two choices save automatically.
-3. In the car’s Bluetooth settings for the iPhone, enable **Media audio** and **Phone calls**. Select **Bluetooth** in the vehicle’s **Audio** app and reconnect CarPlay to apply the new media route.
+2. Under **CarPlay calls → Call handling**, select **Car Bluetooth**.
+3. In the vehicle’s Bluetooth settings for the iPhone, enable **Media audio** and **Phone calls**. Select **Bluetooth** in the vehicle’s **Audio** app.
+4. Return to OAL, tap **Save changes**, and let CarPlay reconnect. The audio route takes effect on the next connection.
 
-**CarPlay stays on screen, but sound plays through your car’s Bluetooth instead.** With both Bluetooth options selected, the car handles music and calls. Music and navigation share the same volume control. For separate volume controls, follow the [wired USB CarPlay setup](../README.md#usb-1) and leave the iPhone unpaired from the car’s Bluetooth. **Settings → Connection → USB only → Save changes** also prevents OAL from starting wireless projection.
+CarPlay stays on screen, but the car handles sound and calls over Bluetooth. **CarPlay audio and its microphone are off.** For separate audio channels, follow the [wired USB CarPlay setup](../README.md#usb-1) and leave the iPhone unpaired from the vehicle’s Bluetooth. **Settings → Connection → USB only → Save changes** also prevents OAL from starting wireless projection.
 
-**This is the current workaround.** OAL is still testing ways to keep wireless CarPlay audio playing without losing separate music and navigation volume. Check the [release notes](https://github.com/mossyhub/openautolink/releases) and this guide when you update; the recommended setup may change.
+If playback is stable and you only want the car to handle calls, choose **Car Bluetooth** for calls but keep **CarPlay audio** for sound. Leave **Phone calls** on and **Media audio** off for the iPhone in the vehicle, then select **OpenAutoLink** in vehicle Audio.
 
 ## Driver display
 
@@ -133,4 +131,4 @@ Under **EV & routing**, review the car’s battery and range. Android Auto share
 
 ### Advanced settings you usually do not need
 
-**Connection → Advanced connection settings** contains network, authentication and optional [CarPlay UI restriction settings](carplay-driving-restriction-policy.md). **Settings → Input** contains custom control mappings. **Always in Park** is off by default; leave it off for ordinary driving. On GM, native vehicle Phone settings are not OAL settings. Use the [call instructions](phone-calls.md) for the distinction.
+**Connection → Advanced connection settings** contains network and authentication settings. **Settings → Input → Driving restrictions** contains the single **Always in Park** control shared by Android Auto and CarPlay; it is off by default, so leave it off for ordinary driving. On GM, native vehicle Phone settings are not OAL settings. Use the [call instructions](phone-calls.md) for the distinction.

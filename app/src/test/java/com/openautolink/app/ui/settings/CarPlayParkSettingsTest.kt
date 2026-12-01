@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.openautolink.app.data.AppPreferences
 import com.openautolink.app.data.CarPlaySettings
+import com.openautolink.app.carplay.CarPlayRestrictionPolicy
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -16,10 +17,8 @@ class CarPlayParkSettingsTest {
         for (record in listOf(null, "{}", "{\"future\":true}", "{", "{\"alwaysInPark\":\"true\"}",
             "{\"alwaysInPark\":1}", "{\"alwaysInPark\":null}")) {
             assertFalse(record, CarPlaySettings.decode(record).alwaysInPark)
-            assertFalse(record, CarPlaySettings.decode(record).drivingRestrictionsEnabled)
         }
-        assertTrue(CarPlaySettings.decode(CarPlaySettings.encode(CarPlaySettings(alwaysInPark=true,
-            drivingRestrictionsEnabled=true))).alwaysInPark)
+        assertTrue(CarPlaySettings.decode(CarPlaySettings.encode(CarPlaySettings(alwaysInPark=true))).alwaysInPark)
     }
     @Test fun draftSavePreservesSharedChoiceAndDoesNotMutateRunningSnapshot() = runTest {
         val directory=File("build/tmp/carplay-park-${java.util.UUID.randomUUID()}").apply {mkdirs()}
@@ -28,7 +27,7 @@ class CarPlayParkSettingsTest {
                 prefs.setAlwaysInPark(false)
                 val running=prefs.carPlaySettings.first()
                 val draft=CarPlaySettingsDraft()
-                draft.update {it.copy(drivingRestrictionsEnabled=true,alwaysInPark=true)}
+                draft.update {it.copy(alwaysInPark=true)}
                 assertFalse(prefs.carPlaySettings.first().alwaysInPark)
                 val events=mutableListOf<String>()
                 applySettingsAndRestart({draft.commit { merge, _ ->
@@ -41,7 +40,7 @@ class CarPlayParkSettingsTest {
             }
             open(directory) {prefs ->
                 val saved=prefs.carPlaySettings.first()
-                assertFalse(saved.alwaysInPark);assertTrue(saved.drivingRestrictionsEnabled)
+                assertFalse(saved.alwaysInPark);assertTrue(CarPlayRestrictionPolicy.from(saved).enabled)
                 assertFalse(prefs.alwaysInPark.first())
                 prefs.setAlwaysInPark(true)
                 val draft=CarPlaySettingsDraft();draft.update {it.copy(alwaysInPark=false)}
@@ -50,7 +49,7 @@ class CarPlayParkSettingsTest {
             }
             open(directory) {prefs ->
                 assertTrue(prefs.carPlaySettings.first().alwaysInPark)
-                assertTrue(prefs.carPlaySettings.first().drivingRestrictionsEnabled)
+                assertTrue(CarPlayRestrictionPolicy.from(prefs.carPlaySettings.first()).enabled)
                 assertTrue(prefs.alwaysInPark.first())
             }
         } finally {directory.deleteRecursively()}

@@ -75,7 +75,7 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         val ask = row[ASK_AT_STARTUP] ?: false
         val cp = if (ask && aa && !wired) CarPlaySettings.decode(row[CARPLAY_SETTINGS]) else null
         val bothWireless = cp?.enabled == true && cp.connectionMode == "wireless" &&
-            cp.phoneAddress.isNotBlank() && row[DIRECT_TRANSPORT] != DIRECT_TRANSPORT_USB
+            row[DIRECT_TRANSPORT] != DIRECT_TRANSPORT_USB
         projectionConnectionPolicy.observe(wired, aa, askAtStartup = ask, askForWirelessProtocol = bothWireless)
     }
 

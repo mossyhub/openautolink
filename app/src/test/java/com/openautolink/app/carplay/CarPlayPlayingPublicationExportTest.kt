@@ -52,7 +52,10 @@ class CarPlayPlayingPublicationExportTest {
             host.publish(com.openautolink.carplaylab.metadata.CarPlayMediaMetadata(playing=true,title="secret"),null,null)
         } finally { host.close();manager.release();CarPlayPlayingPublicationExperiment.disarm();io.mockk.unmockkAll() }
         reporter.record(marker+" title=secret")
-        assertEquals(listOf("CARPLAY_AUDIO session=7 $marker"),lines)
+        assertEquals(listOf(
+            "CARPLAY_AUDIO session=7 media stage=media-command-policy applied=forward-native-carplay-play-pause",
+            "CARPLAY_AUDIO session=7 $marker",
+        ),lines)
         val directory=File(app.getExternalFilesDir(null),"openautolink/logs").apply { mkdirs() }
         directory.listFiles().orEmpty().forEach { it.delete() }
         val file=File(directory,"oal_audio.log").apply { writeText(lines.joinToString("\n",postfix="\n")) }

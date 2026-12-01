@@ -11,10 +11,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun CarPlayPlayingPublicationControls(controller: MicrophoneDiagnosticController) {
     HorizontalDivider()
-    Text("CarPlay media experiment", style = MaterialTheme.typography.titleLarge)
+    Text("CarPlay media diagnostics", style = MaterialTheme.typography.titleLarge)
     val status = controller.playingStatus
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Media experiment")
+        Text("Diagnostic override")
         Switch(checked = status.armed, enabled = status.armed || controller.canArmPlaying,
             onCheckedChange = { if (it) controller.armPlaying() else controller.disarmPlaying() },
             modifier = Modifier.testTag("cp-media-enabled"))

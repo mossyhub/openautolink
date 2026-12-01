@@ -18,8 +18,6 @@ data class CarPlaySettings(
     val enabled: Boolean = true,
     /** Independent normal CarPlay transport. Missing/invalid values are wired, never wireless opt-in. */
     val connectionMode: String = "usb",
-    /** Explicit next-session ordinary CarPlay limited-UI capability; no shipping build opt-in needed. */
-    val drivingRestrictionsEnabled: Boolean = false,
     /** Shared parked-use choice overlaid by AppPreferences; legacy JSON field retained for compatibility. */
     val alwaysInPark: Boolean = false,
     val phoneAddress: String = "",
@@ -162,10 +160,8 @@ data class CarPlaySettings(
             record?.let { runCatching {
                 val fields = json.parseToJsonElement(it).jsonObject
                 // Serializer accepts quoted Boolean literals; safety choices require actual JSON Booleans.
-                for (key in listOf("alwaysInPark", "drivingRestrictionsEnabled")) {
-                    fields[key]?.let { value ->
-                        require(value is JsonPrimitive && !value.isString && value.booleanOrNull != null)
-                    }
+                fields["alwaysInPark"]?.let { value ->
+                    require(value is JsonPrimitive && !value.isString && value.booleanOrNull != null)
                 }
                 // Only stored corruption falls back. Preserve the rest of the record even when this
                 // optional field has a wrong JSON type; interactive drafts never enter this path.
