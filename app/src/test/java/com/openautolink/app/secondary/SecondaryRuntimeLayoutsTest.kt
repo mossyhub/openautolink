@@ -50,6 +50,21 @@ class SecondaryRuntimeLayoutsTest {
         assertEquals(com.openautolink.app.cluster.PixelInsets.ZERO, mapping.phoneSafeInsets)
     }
 
+    @Test fun androidAutoDirectionsAreaAtTheDisplayEdgeIsTrimmedToTheFittedVideo() {
+        // 1280x720 has no even-pixel crop with this panel's exact shape, so the fitted video
+        // stops 1.2 px short of the top and bottom edges.
+        val panel = PixelSize(3904, 1320)
+        val wide = descriptor.copy(width = 3904, height = 1320, densityDpi = 360)
+        val atEdges = SecondaryLayoutPreference(SecondaryLayoutScope(id, "vehicle", "build", 3904, 1320, 360),
+            SecondaryLayoutBox(0.0, 0.0, 1.0, 1.0), SecondaryLayoutBox(0.25, 0.25, 0.75, 0.75),
+            directSafe = SecondaryLayoutBox(0.0, 0.0, 1.0, 1.0))
+        val target = SecondaryRuntimeLayouts.target(wide, atEdges, panel, panel.bounds, "vehicle", "build", safeOnly = true)
+        assertEquals(panel.bounds, target.safe) // the saved area itself is kept as drawn
+        val mapping = SecondaryVideoMapping.androidAuto(target)
+        assertEquals(PixelRect(0, 2, 3904, 1318), mapping.destinationPixels)
+        assertEquals(com.openautolink.app.cluster.PixelInsets(0, 1, 0, 1), mapping.phoneSafeInsets)
+    }
+
     @Test fun knownWorkingCustomCarPlayIsPreservedWithoutChangingPreference() {
         val layout = benchLayout(120, 600)
         val target = benchTarget(layout)
