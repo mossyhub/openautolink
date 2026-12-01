@@ -39,10 +39,10 @@ GUIDES = {
         S('Connection', 'Apply the setup', 'Save changes', 0, 'Save and approve Android Auto on the phone if asked. Use a data cable if your car hotspot does not support wireless projection.'),
     )),
     'carplay-wireless': ('Wireless CarPlay', (
-        S('Connection', 'Phones', 'Android Auto|CarPlay|Both', 1, 'While parked, pair the iPhone with the car and join the vehicle hotspot on the iPhone.'),
+        S('Connection', 'Phones', 'Android Auto|CarPlay|Both', 1, 'While parked, pair the iPhone with the car over Bluetooth. No manual Wi-Fi join is needed.'),
         S('Connection', 'How to connect', 'Wireless & USB|USB only', 0, 'Select CarPlay or Both, then Wireless & USB.'),
         S('Connection', 'What you need', 'Wireless network|Head unit Bluetooth MAC (required)|Select a paired iPhone', 2, 'Enter the hotspot details and the car’s Bluetooth MAC, not the Wi-Fi BSSID. Choose the iPhone from the paired list.'),
-        S('Connection', 'Apply the setup', 'Save changes', 0, 'Save and approve the CarPlay prompt on the iPhone if asked. This does not select an Android Auto phone.'),
+        S('Connection', 'Apply the setup', 'Save changes', 0, 'Save and approve CarPlay if asked. The iPhone joins the car hotspot during the Bluetooth handoff.'),
     )),
     'display-mode': ('Screen mode and the GM bar', (
         S('Display', 'Shared', 'System UI visible|Fullscreen', 0, 'New installations start with System UI visible. Existing saved choices take priority.'),

@@ -24,15 +24,15 @@ Set up or adjust projection while parked. Tap the **floating OAL button** (not t
 
 1. With Android Auto 17.4 or newer, pair the phone in the vehicle and keep Bluetooth **Phone calls** on. In OAL **Connection**, choose **Android Auto** or **Both** and **Wireless & USB**.
 2. Under **What you need → Wireless network**, enter **Network name (SSID)**, **Wi-Fi passphrase** and **Car Wi-Fi BSSID**. The BSSID is the hotspot’s Wi-Fi MAC, not the car’s Bluetooth MAC.
-3. Tap **Save changes**. If wireless does not start, see the [WPP guide](wireless-wpp.md) for hotspot compatibility, upgrade instructions and USB recovery.
+3. Tap **Save changes**. Android Auto joins the hotspot during the Bluetooth handoff; there’s no need to join it manually. If wireless does not start, see the [WPP guide](wireless-wpp.md) for hotspot compatibility, upgrade instructions and USB recovery.
 
 ## Wireless CarPlay
 
 ![Select CarPlay and Wireless and USB, fill the car network and Bluetooth identifier, choose the paired iPhone and save](screenshots/settings/carplay-wireless.gif)
 
-1. Pair the iPhone with the vehicle and join its hotspot on the iPhone. Choose **CarPlay** or **Both**, then **Wireless & USB**.
+1. Pair the iPhone with the vehicle over Bluetooth. Choose **CarPlay** or **Both**, then **Wireless & USB**.
 2. Under **What you need**, enter the hotspot settings and **Head unit Bluetooth MAC (required)**. Use the car’s real Bluetooth address, not the phone’s address or the hotspot BSSID.
-3. Tap **Select a paired iPhone**, choose the iPhone and **Save changes**. Approve CarPlay on the phone if asked. For missing identity or custom networking, see [wireless CarPlay setup and scope](../README.md#wireless-carplay). Selecting an iPhone here does not select an Android Auto phone.
+3. Tap **Select a paired iPhone**, choose the iPhone and **Save changes**. Approve CarPlay on the phone if asked. The iPhone joins the hotspot during the Bluetooth handoff; there’s no need to join it manually. For missing identity or custom networking, see [wireless CarPlay setup and scope](../README.md#wireless-carplay). Selecting an iPhone here does not select an Android Auto phone.
 
 ## Switch phones
 
