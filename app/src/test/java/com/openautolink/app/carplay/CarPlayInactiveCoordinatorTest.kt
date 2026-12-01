@@ -98,6 +98,7 @@ class CarPlayInactiveCoordinatorTest {
         io.mockk.every { com.openautolink.app.data.AppPreferences.getInstance(any()) } returns prefs
         io.mockk.every { prefs.clusterNavigation } returns kotlinx.coroutines.flow.flowOf(false)
         io.mockk.every { prefs.distanceUnits } returns kotlinx.coroutines.flow.flowOf("auto")
+        io.mockk.every { prefs.effectiveCarPlaySettings } returns kotlinx.coroutines.flow.flowOf(com.openautolink.app.data.CarPlaySettings())
         val closeAllowed=AtomicBoolean();val releaseAllowed=AtomicBoolean()
         val started=CountDownLatch(1);val stop=CountDownLatch(1);val hostClosed=CountDownLatch(1)
         val retired=CountDownLatch(1);val returned=CountDownLatch(1)

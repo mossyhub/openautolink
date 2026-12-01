@@ -42,7 +42,7 @@ class AudioLayoutTest {
         assertScope("volumeOffset_Navigation", "audioAndroidAutoPane")
         assertScope("callHandler_CAR_BLUETOOTH", "audioCarPlayPane")
         assertScope("openVehicleAudio", "audioSharedPane")
-        compose.onNodeWithTag("saveAndConnectButton").assertDoesNotExist()
+        compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w440dp-h800dp-port-mdpi")

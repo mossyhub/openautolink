@@ -167,8 +167,7 @@ class SettingsGroupingQualificationTest {
                 assertTrue("$destination lost its control: $box", box.height >= 48f * 1.25f)
                 assertTrue("$destination escaped its readable column: $box", box.width <= 760f * 1.25f + 1)
                 observed.append("$destination/$control=$box\n")
-                if (destination == "AUDIO") compose.onNodeWithTag("saveAndConnectButton").assertDoesNotExist()
-                else compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
+                compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
             }
             assertEquals("Opening settings must not commit a draft", before, snapshot())
             receipt("all-eight-control-bounds", observed.toString())
