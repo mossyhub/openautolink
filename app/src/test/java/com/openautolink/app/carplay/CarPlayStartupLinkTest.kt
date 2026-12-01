@@ -177,11 +177,11 @@ class CarPlayStartupLinkTest {
             every { f.socket.close() } throws IOException("fixture close failure")
             link.close()
             assertFalse(CarPlayStartupLink.retirePending())
-            every { f.socket.close() } just Runs
+            every { f.socket.close() } answers { Unit }
             assertTrue(CarPlayStartupLink.retirePending())
             assertTrue(CarPlayStartupLink.retirePending())
         } finally {
-            every { f.socket.close() } just Runs
+            every { f.socket.close() } answers { Unit }
             link.close()
         }
     }
