@@ -102,11 +102,11 @@ class AudioSettingsProtocolScopeTest {
         compose.onNodeWithTag("hotspotBluetoothAudio").assertDoesNotExist()
     }
 
-    @Test fun hidePlayingStatusDefaultsOnAndAutosavesOffAcrossBothCarPlayTransports() {
+    @Test fun retiredPlayingStatusControlIsAbsentButAudioSaveAndHotspotRoutingRemain() {
         val app = RuntimeEnvironment.getApplication()
         val prefs = com.openautolink.app.data.AppPreferences.getInstance(app)
-        val usb = com.openautolink.app.data.CarPlaySettings(enabled = true, connectionMode = "usb")
-        kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(usb) }
+        val saved = com.openautolink.app.data.CarPlaySettings(enabled = true, connectionMode = "usb")
+        kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(saved) }
         val vm = SettingsViewModel(app)
         compose.setContent { MaterialTheme { SettingsScreen(clusterBindings = clusterSettingsFixture(), viewModel = vm) } }
         fun waitFor(predicate: () -> Boolean) = compose.waitUntil(5000) {
@@ -115,17 +115,14 @@ class AudioSettingsProtocolScopeTest {
         }
         waitFor { vm.carPlaySettingsLoaded.value && vm.carPlaySettings.value.connectionMode == "usb" }
         compose.onNodeWithTag("settingsTab_AUDIO").performScrollTo().performClick()
-        compose.onNodeWithText("Block native CarPlay Play/Pause").assertDoesNotExist()
-        val toggle = compose.onNodeWithTag("hideCarPlayPlayingStatus")
-        toggle.performScrollTo().assertIsOn().performClick()
-        waitFor { !kotlinx.coroutines.runBlocking { prefs.carPlaySettings.first().hideCarPlayPlayingStatus } }
-        toggle.assertIsOff()
-        kotlinx.coroutines.runBlocking { prefs.updateCarPlaySettings(transform = { it.copy(connectionMode = "wireless") }) }
+        compose.onNodeWithTag("hideCarPlayPlayingStatus").assertDoesNotExist()
+        compose.onNodeWithText("Hide CarPlay playing status").assertDoesNotExist()
+        compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
+        kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(saved.copy(connectionMode = "wireless")) }
         waitFor { vm.carPlaySettings.value.connectionMode == "wireless" }
-        toggle.performScrollTo().assertIsOff()
-        kotlinx.coroutines.runBlocking { prefs.updateCarPlaySettings(transform = { it.copy(hotspotBluetoothAudio = true) }) }
-        waitFor { vm.carPlaySettings.value.hotspotBluetoothAudio }
-        toggle.performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("hotspotCarPlayAudio").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("hotspotBluetoothAudio").assertExists()
+        compose.onNodeWithTag("hideCarPlayPlayingStatus").assertDoesNotExist()
     }
 
     @Test fun audioOffersTheSameExplicitSaveActionAsOtherTabs() {

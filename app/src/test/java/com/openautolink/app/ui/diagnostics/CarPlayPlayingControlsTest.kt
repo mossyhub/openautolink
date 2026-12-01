@@ -91,7 +91,7 @@ class CarPlayPlayingControlsTest {
             compose.setContent { MaterialTheme { MicrophoneDiagnosticPanel(controller) } }
             compose.onNodeWithTag("cp-playing-arm").performScrollTo().assertIsEnabled()
             compose.onNodeWithText("CarPlay media diagnostics").assertExists()
-            compose.onNodeWithTag("cp-playing-status").assertTextContains("Uses the Audio setting", substring=true)
+            compose.onNodeWithTag("cp-playing-status").assertTextContains("OFF", substring=true)
             compose.onNodeWithTag("cp-playing-arm").performScrollTo().assertIsEnabled()
             compose.runOnIdle { eligible=false }
             compose.onNodeWithTag("cp-playing-arm").performClick()
@@ -111,7 +111,7 @@ class CarPlayPlayingControlsTest {
             compose.onNodeWithTag("cp-playing-arm").performScrollTo().assertIsNotEnabled()
             compose.onNodeWithTag("cp-playing-reason").assertTextContains("Unavailable", substring=true)
             compose.onNodeWithTag("cp-playing-disarm").performScrollTo().performClick()
-            compose.onNodeWithTag("cp-playing-status").assertTextContains("Uses the Audio setting", substring=true)
+            compose.onNodeWithTag("cp-playing-status").assertTextContains("OFF", substring=true)
         } finally { CarPlayPlayingPublicationExperiment.disarm() }
     }
 }

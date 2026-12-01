@@ -93,7 +93,7 @@ Normal phone pause→play recovery makes one bounded MEDIA focus attempt per fre
 
 ## CarPlay keeps pausing
 
-- **Paired wireless CarPlay:** for Bluetooth calls and projected sound, leave **Audio → CarPlay → Car hotspot audio → CarPlay audio** and select **OpenAutoLink** in vehicle Audio. If the car allows separate Bluetooth profiles, keep **Phone calls on / Media audio off** for the iPhone. Pauses can still come and go on some setups. **Hide CarPlay playing status** changes what the car sees, not how sound is routed, and does not reliably prevent pauses.
+- **Paired wireless CarPlay:** for Bluetooth calls and projected sound, leave **Audio → CarPlay → Car hotspot audio → CarPlay audio** and select **OpenAutoLink** in vehicle Audio. If the car allows separate Bluetooth profiles, keep **Phone calls on / Media audio off** for the iPhone. Pauses can still come and go on some setups.
 - **Unpaired USB CarPlay:** if the iPhone is still connected over Bluetooth, disconnect that pairing when using CarPlay for calls.
 - If pauses continue, [upload logs](settings-walkthroughs.md#troubleshooting-settings) and note the approximate time and selected vehicle Audio source. Do not select **Bluetooth media fallback** merely to use Bluetooth for calls: it turns CarPlay audio and the microphone off.
 

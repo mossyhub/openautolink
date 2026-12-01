@@ -19,7 +19,7 @@ internal fun CarPlayPlayingPublicationControls(controller: MicrophoneDiagnosticC
             onCheckedChange = { if (it) controller.armPlaying() else controller.disarmPlaying() },
             modifier = Modifier.testTag("cp-media-enabled"))
     }
-    Text(if (status.armed) "On · ${status.mode} · until Off or app restart" else "Uses the Audio setting",
+    Text(if (status.armed) "On · ${status.mode} · until Off or app restart" else "OFF · normal publication",
         Modifier.testTag("cp-playing-status"), style = MaterialTheme.typography.titleMedium)
     Text("Apply on reconnect. Active owners keep their original mode. Suppress Playing publishes None; INACTIVE also withholds title/art. Native source controls may change; audio and Bluetooth are unchanged.",
         style = MaterialTheme.typography.bodySmall)
@@ -37,6 +37,6 @@ internal fun CarPlayPlayingPublicationControls(controller: MicrophoneDiagnosticC
     }
     OutlinedButton(controller::disarmPlaying,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("cp-playing-disarm")) {
-        Text("Use Audio setting · next connection")
+        Text("Off · future owners only")
     }
 }
