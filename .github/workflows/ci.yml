@@ -104,6 +104,36 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
+      - name: Cache Robolectric SDK jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdks-${{ hashFiles('gradle/libs.versions.toml', 'app/src/test/**/*.kt', 'carplay-lab/src/test/**/*.kt') }}
+          restore-keys: |
+            robolectric-sdks-
+
+      - name: Prefetch Robolectric SDK jars
+        env:
+          MAVEN_CENTRAL: https://repo.maven.apache.org/maven2
+        run: |
+          set -euo pipefail
+          repository="$HOME/.m2/repository/org/robolectric/android-all-instrumented"
+          for version in \
+            12.1-robolectric-8229987-i7 \
+            13-robolectric-9030017-i7 \
+            14-robolectric-10818077-i7 \
+            15-robolectric-12650502-i7; do
+            destination="$repository/$version/android-all-instrumented-$version.jar"
+            if [[ -s "$destination" ]]; then
+              continue
+            fi
+            mkdir -p "$(dirname "$destination")"
+            curl --fail --location --retry 6 --retry-delay 2 --retry-max-time 180 \
+              --retry-all-errors --output "$destination.part" \
+              "$MAVEN_CENTRAL/org/robolectric/android-all-instrumented/$version/android-all-instrumented-$version.jar"
+            mv "$destination.part" "$destination"
+          done
+
       - name: Run unit tests
         run: |
           chmod +x gradlew

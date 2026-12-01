@@ -2,6 +2,8 @@
 // This init script is never passed to signed/public artifact producers.
 allprojects {
     tasks.withType(Test).configureEach {
+        systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+        systemProperty 'robolectric.dependency.repo.id', 'central'
         maxHeapSize = '1024m'
         maxParallelForks = 1
         // Bound cumulative Robolectric/MockK retention without raising the heap,

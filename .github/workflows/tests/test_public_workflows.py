@@ -69,6 +69,15 @@ class PublicWorkflowContracts(unittest.TestCase):
         for setting in ("maxHeapSize = '1024m'", 'maxParallelForks = 1', 'forkEvery = 40',
                         "jvmArgs '-XX:ActiveProcessorCount=2'", 'tasks.withType(Test).configureEach'):
             self.assertIn(setting, budget)
+        self.assertIn('robolectric.dependency.repo.url', budget)
+        self.assertIn('https://repo.maven.apache.org/maven2', budget)
+        self.assertIn('~/.m2/repository/org/robolectric', CI)
+        prefetch = run_block(CI, 'Prefetch Robolectric SDK jars')
+        for version in ('12.1-robolectric-8229987-i7', '13-robolectric-9030017-i7',
+                        '14-robolectric-10818077-i7', '15-robolectric-12650502-i7'):
+            self.assertIn(version, prefetch)
+        self.assertIn('--retry-all-errors', prefetch)
+        self.assertNotIn('repo1.maven.org', CI)
         self.assertNotIn('--init-script .github/workflows/ci-test-memory.gradle', RELEASE)
         self.assertNotIn('continue-on-error', CI)
 
