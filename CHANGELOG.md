@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.628 — Restore normal CarPlay media status
+
+- Removed **Hide CarPlay playing status** and its saved override. CarPlay reports Playing normally again; audio routing, Bluetooth fallback, and media commands are unchanged. This does not resolve intermittent playback pauses.
+
 ## 0.1.626 — Easier switching between CarPlay and Android Auto
 
 - Pair iPhones in the car’s Bluetooth settings once. OpenAutoLink no longer asks you to pick an iPhone in its own settings. **Switch phone** still opens the vehicle’s phone list while parked.

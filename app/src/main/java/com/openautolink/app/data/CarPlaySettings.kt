@@ -70,8 +70,6 @@ data class CarPlaySettings(
     val evConnectorChoice: String = "auto",
     val evConnectorDcKw: String = "",
     val evConnectorAcKw: String = "",
-    /** Suppress Android's Playing publication for the next CarPlay-audio owner. */
-    val hideCarPlayPlayingStatus: Boolean = true,
     /** Ring0 comparison. Only the next wireless car-hotspot connection may use it. */
     val hotspotBluetoothAudio: Boolean = false,
 ) {
@@ -188,8 +186,6 @@ data class CarPlaySettings(
                     put("evDataEnabled", JsonPrimitive(evDataEnabled))
                     put("hotspotBluetoothAudio", JsonPrimitive((fields["hotspotBluetoothAudio"] as? JsonPrimitive)
                         ?.takeUnless { it.isString }?.booleanOrNull == true))
-                    put("hideCarPlayPlayingStatus", JsonPrimitive((fields["hideCarPlayPlayingStatus"] as? JsonPrimitive)
-                        ?.takeUnless { it.isString }?.booleanOrNull ?: true))
                     put("evAverageDcChargeKw", JsonPrimitive(average))
                     fun optionalText(name: String) = (fields[name] as? JsonPrimitive)
                         ?.takeIf { field -> field.isString }?.content.orEmpty()

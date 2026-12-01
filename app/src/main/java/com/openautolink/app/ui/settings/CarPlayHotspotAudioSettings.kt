@@ -41,18 +41,4 @@ internal fun CarPlayHotspotAudioSettings(viewModel: SettingsViewModel) {
         }
     }
 
-    AudioSectionTitle("CarPlay media status")
-    SettingsGroup {
-        SettingsToggleRow(label = "Hide CarPlay playing status",
-            checked = settings.hideCarPlayPlayingStatus,
-            onCheckedChange = viewModel::updateHideCarPlayPlayingStatus,
-            enabled = !saving && (wiredOnly || !settings.useCarBluetoothAudio),
-            controlModifier = Modifier.testTag("hideCarPlayPlayingStatus")) {
-            Text("CarPlay audio · Applies on the next connection",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        SettingsHelp("Keeps the car from seeing CarPlay’s Playing status. Audio and media commands are unchanged. " +
-            "Turn this off if the car won’t select the OpenAutoLink audio source.")
-    }
 }

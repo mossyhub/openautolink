@@ -7,13 +7,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CarPlaySettingsTransactionTest {
-    @Test fun playingStatusDefaultsHiddenAndExplicitOffRoundTrips() {
-        assertTrue(CarPlaySettings().hideCarPlayPlayingStatus)
-        assertTrue(CarPlaySettings.decode("{}").hideCarPlayPlayingStatus)
-        assertTrue(CarPlaySettings.decode("""{"blockNativeCarPlayPlayPause":false}""").hideCarPlayPlayingStatus)
-        assertTrue(CarPlaySettings.decode("""{"hideCarPlayPlayingStatus":"false"}""").hideCarPlayPlayingStatus)
-        assertFalse(CarPlaySettings.decode("""{"hideCarPlayPlayingStatus":false}""").hideCarPlayPlayingStatus)
-        assertFalse(CarPlaySettings.decode(CarPlaySettings.encode(CarPlaySettings(hideCarPlayPlayingStatus = false))).hideCarPlayPlayingStatus)
+    @Test fun retiredPlayingStatusKeyIsIgnoredWithoutLosingOtherSettings() {
+        for (old in listOf("true", "false", "null", "\"true\"")) {
+            val decoded = CarPlaySettings.decode(
+                """{"connectionMode":"wireless","hotspotBluetoothAudio":true,"hideCarPlayPlayingStatus":$old}""")
+            assertEquals("wireless", decoded.connectionMode)
+            assertTrue(decoded.hotspotBluetoothAudio)
+            assertFalse(CarPlaySettings.encode(decoded).contains("\"hideCarPlayPlayingStatus\""))
+        }
     }
 
     @Test fun projectedAudioRemainsDefaultAndTheBluetoothMediaFallbackIsCarHotspotOnly() {

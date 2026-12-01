@@ -1122,12 +1122,6 @@ class SettingsViewModel @JvmOverloads constructor(
         saveAudio { preferences.setMicSource(source) }
     }
 
-    fun updateHideCarPlayPlayingStatus(enabled: Boolean) {
-        saveAudio {
-            preferences.updateCarPlaySettings(transform = { it.copy(hideCarPlayPlayingStatus = enabled) })
-        }
-    }
-
     fun updateCarPlayHotspotAudio(bluetoothMedia: Boolean) {
         saveAudio {
             preferences.updateCarPlaySettings(transform = { it.copy(hotspotBluetoothAudio = bluetoothMedia) })

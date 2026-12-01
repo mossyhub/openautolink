@@ -324,7 +324,6 @@ Open **Settings → Audio**. **Android Auto**, **CarPlay**, and **Shared** contr
 | **Android Auto → Assistant microphone → Car / Phone** | Assistant input only. Car is the default; saved Phone choices are kept. Applies to the next microphone stream. Calls use Car Bluetooth. |
 | **CarPlay → Calls and Siri → Car microphone** | Normal CarPlay microphone input. Allow microphone access if prompted. |
 | **CarPlay → Car hotspot audio → CarPlay audio / Bluetooth media fallback** | Car-hotspot CarPlay only. CarPlay audio is the default and keeps separate audio channels. The fallback turns CarPlay audio and its microphone off. Applies on the next CarPlay connection. |
-| **CarPlay → Hide CarPlay playing status** | On by default with CarPlay audio. Changes the Playing status reported to the vehicle at the next connection, not sound routing or media commands. Turn it off if the car won’t select the OpenAutoLink audio source. It is not a fix for repeated pauses. |
 | **CarPlay → CarPlay calls → Call handling → CarPlay / Car Bluetooth** | Calls only. Use CarPlay for unpaired USB; use Car Bluetooth when the paired iPhone routes calls through the vehicle. It does not change music or navigation routing. |
 | **CarPlay calls → Extra car ringtone** | Adds a vehicle ringtone alongside CarPlay. Off by default. |
 | **Android Auto · Volume offsets** (**Media**, **Navigation**, **Assistant / Speech**) | Separate Android Auto volume adjustments; 0 is the default. Applies at the next Android Auto connection, not to CarPlay. |

@@ -41,29 +41,25 @@ class CarPlayPlayingSuppressionTest {
         return OalCarPlayMetadataHost(app, lines::add) { sent.add(it); true }.also { assertTrue(it.start()) }
     }
     @After fun cleanup() { disarmIfImplemented(); OalMediaSessionManager.instanceOrNull()?.release(); unmockkAll() }
-    @Test fun savedPlayingStatusIsAppliedToTheNextLeaseAndDoesNotMutateTheActiveLease() {
+    @Test fun retiredPlayingStatusPreferenceNeverSuppressesTheNextNormalCarPlayOwner() {
         val prefs = AppPreferences.getInstance(app)
         val original = kotlinx.coroutines.runBlocking { prefs.effectiveCarPlaySettings.first() }
-        val next = com.openautolink.app.data.CarPlaySettings.decode("""{"hideCarPlayPlayingStatus":true}""")
         val source = CarPlayHostMediaLeaseSource.forContext(app)
-        val first = CarPlayHostMediaLease(CarPlayHostMediaMode.NORMAL)
         try {
-            kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(next) }
-            source.begin(first)
-            assertEquals(CarPlayHostMediaMode.SUPPRESS_PLAYING, first.mode)
-            val explicitlyOff = com.openautolink.app.data.CarPlaySettings.decode("""{"hideCarPlayPlayingStatus":false}""")
-            kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(explicitlyOff) }
-            assertEquals("Changing preferences cannot modify an active lease", CarPlayHostMediaMode.SUPPRESS_PLAYING, first.mode)
-            source.finish(first)
-            val second = CarPlayHostMediaLease(CarPlayHostMediaMode.NORMAL)
-            try {
-                source.begin(second)
-                assertEquals(CarPlayHostMediaMode.NORMAL, second.mode)
-            } finally { source.finish(second) }
-        } finally {
-            source.finish(first)
-            kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(original) }
-        }
+            for (transport in listOf("usb", "wireless")) {
+                for (retired in listOf("true", "false", "null")) {
+                    val saved = com.openautolink.app.data.CarPlaySettings.decode(
+                        """{"connectionMode":"$transport","hideCarPlayPlayingStatus":$retired}""")
+                    kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(saved) }
+                    val lease = CarPlayHostMediaLease(CarPlayHostMediaMode.NORMAL)
+                    try {
+                        source.begin(lease)
+                        assertEquals("Retired preference must not suppress the $transport owner: $retired",
+                            CarPlayHostMediaMode.NORMAL, lease.mode)
+                    } finally { source.finish(lease) }
+                }
+            }
+        } finally { kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(original) } }
     }
 
     @Test fun armedActualHostSuppressesEveryPlayingPublicationWithoutChangingPhoneTruthOrSessionIdentity() {
