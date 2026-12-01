@@ -268,6 +268,8 @@ OAL remembers trust for multiple iPhones, but only one phone projects at a time.
 
 ### Wireless CarPlay
 
+**Wireless CarPlay works on compatible setups, but support is still early and you may hit hiccups.** If you run into major issues, switch to [wired USB CarPlay](#usb-1) for now and check the [release notes](https://github.com/mossyhub/openautolink/releases) in future versions as wireless support improves.
+
 While parked, pair your iPhone in the car’s **Bluetooth settings**, then join the car hotspot on the iPhone. In **Settings → Connection**, choose **CarPlay** or **Both**, then **Wireless & USB**. Under **What you need**, enter the hotspot details and any required receiver Bluetooth address, then choose **Select a paired iPhone** and **Save changes**. Approve CarPlay on the iPhone if asked. Use **Advanced connection settings** only for authentication, recovery, or a custom network. The saved iPhone can reconnect without waiting for GM’s connected-phone report.
 
 > [!WARNING]
