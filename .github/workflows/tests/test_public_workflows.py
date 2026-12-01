@@ -69,6 +69,34 @@ class PublicWorkflowContracts(unittest.TestCase):
         for setting in ("maxHeapSize = '1024m'", 'maxParallelForks = 1', 'forkEvery = 40',
                         "jvmArgs '-XX:ActiveProcessorCount=2'", 'tasks.withType(Test).configureEach'):
             self.assertIn(setting, budget)
+        self.assertIn('robolectric.dependency.repo.url', budget)
+        self.assertIn('https://repo.maven.apache.org/maven2', budget)
+        self.assertIn('~/.m2/repository/org/robolectric', CI)
+        self.assertIn(".github/workflows/ci.yml'", CI)
+        self.assertIn(".github/workflows/ci-test-memory.gradle'", CI)
+        prefetch = run_block(CI, 'Prefetch Robolectric SDK jars')
+        sdk_artifacts = {
+            28: '9-robolectric-4913185-2-i7',
+            32: '12.1-robolectric-8229987-i7',
+            33: '13-robolectric-9030017-i7',
+            34: '14-robolectric-10818077-i7',
+            35: '15-robolectric-12650502-i7',
+        }
+        pinned = dict(re.findall(r"'([^']+-robolectric-[^']+-i7) ([0-9a-f]{64})'", prefetch))
+        self.assertEqual(set(pinned), set(sdk_artifacts.values()))
+        explicit_sdks = set()
+        for module in ('app', 'carplay-lab'):
+            for source in (WORKFLOWS.parents[1] / module / 'src' / 'test').rglob('*.kt'):
+                text = source.read_text()
+                for body in re.findall(r'@(?:org\.robolectric\.annotation\.)?Config\s*\((.*?)\)', text, re.S):
+                    for values in re.findall(r'\bsdk\s*=\s*\[([^\]]*)\]', body, re.S):
+                        explicit_sdks.update(int(value) for value in re.findall(r'\b\d+\b', values))
+        self.assertEqual(explicit_sdks, set(sdk_artifacts))
+        for version in sdk_artifacts.values():
+            self.assertIn(version, prefetch)
+        self.assertIn('sha256sum --check --status', prefetch)
+        self.assertIn('--retry-all-errors', prefetch)
+        self.assertNotIn('repo1.maven.org', CI)
         self.assertNotIn('--init-script .github/workflows/ci-test-memory.gradle', RELEASE)
         self.assertNotIn('continue-on-error', CI)
 

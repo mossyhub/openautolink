@@ -13,6 +13,7 @@ import com.openautolink.app.transport.bluetooth.AaWirelessBtServer
 import io.mockk.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -28,11 +29,17 @@ class WiredOnlyOwnerAdmissionTest {
     @get:Rule val temp = org.junit.rules.TemporaryFolder()
     private val job = SupervisorJob()
     private val scope = CoroutineScope(job + Dispatchers.IO)
+    private val ownedPreferences = mutableListOf<AppPreferences>()
+    private fun own(preferences: AppPreferences): AppPreferences = preferences.also(ownedPreferences::add)
     private suspend fun setup(): AppPreferences {
         val store = PreferenceDataStoreFactory.create(scope = scope,
             produceFile = { java.io.File(temp.root, "wired.preferences_pb") })
-        val preferences = AppPreferences::class.java.getDeclaredConstructor(DataStore::class.java)
-            .apply { isAccessible = true }.newInstance(store)
+        val preferences = own(AppPreferences::class.java.getDeclaredConstructor(DataStore::class.java)
+            .apply { isAccessible = true }.newInstance(store))
+        val initial = awaitWhileServicingMain(scope.async {
+            withTimeout(5_000) { preferences.projectionConnectionPolicy.state.first { it.loaded } }
+        })
+        assertFalse("A fresh preference store must publish wireless policy before Save", initial.wiredOnly)
         saveWhileServicingMain(preferences, true)
         mockkObject(AppPreferences.Companion)
         every { AppPreferences.getInstance(any()) } returns preferences
@@ -42,13 +49,13 @@ class WiredOnlyOwnerAdmissionTest {
     private suspend fun saveWhileServicingMain(preferences: AppPreferences, enabled: Boolean) {
         awaitWhileServicingMain(scope.async { preferences.setWiredOnly(enabled) })
     }
-    private suspend fun awaitWhileServicingMain(write: Deferred<Unit>) {
+    private suspend fun <T> awaitWhileServicingMain(write: Deferred<T>): T {
         val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
         while (!write.isCompleted && System.nanoTime() < deadline) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            Thread.sleep(2)
+            delay(2)
         }
-        write.await() // Preserve the actual producer exception; never substitute a loaded policy.
+        return write.await() // Preserve the actual producer exception; never substitute a loaded policy.
     }
 
     @Test fun mainDependentPolicyPublicationCompletesTheSamePendingDurableSave() = runBlocking {
@@ -66,8 +73,8 @@ class WiredOnlyOwnerAdmissionTest {
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
                 store.updateData(transform).also { durable.countDown() }
         }
-        val preferences = AppPreferences::class.java.getDeclaredConstructor(DataStore::class.java)
-            .apply { isAccessible = true }.newInstance(mainBound)
+        val preferences = own(AppPreferences::class.java.getDeclaredConstructor(DataStore::class.java)
+            .apply { isAccessible = true }.newInstance(mainBound))
         val write = scope.async { preferences.setWiredOnly(true) }
         assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
         assertTrue(durable.await(2, java.util.concurrent.TimeUnit.SECONDS))
@@ -82,7 +89,18 @@ class WiredOnlyOwnerAdmissionTest {
         assertTrue(preferences.projectionConnectionPolicy.state.value.wiredOnly)
     }
 
-    @After fun close() = runBlocking { job.cancelAndJoin(); unmockkAll() }
+    @After fun close() = runBlocking {
+        try {
+            for (preferences in ownedPreferences) {
+                val owner = AppPreferences::class.java.getDeclaredField("connectionPolicyScope")
+                    .apply { isAccessible = true }.get(preferences) as CoroutineScope
+                owner.coroutineContext[Job]?.cancelAndJoin()
+            }
+            job.cancelAndJoin()
+        } finally {
+            unmockkAll()
+        }
+    }
 
     @Test fun actualAaSessionAndManagerRejectWirelessStartAndRecovery() = runBlocking {
         setup()
