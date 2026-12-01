@@ -18,7 +18,7 @@ data class ReleaseAnnouncement(
     val acknowledgementKey: String get() = "$versionCode:$id"
 }
 
-enum class ReleaseAnnouncementAction { SETTINGS, ASSISTANT_SETTINGS }
+enum class ReleaseAnnouncementAction { SETTINGS, ASSISTANT_SETTINGS, CONNECTION_SETTINGS }
 
 internal object ReleaseAnnouncements {
     // Opt-IN release authoring: add an exact code + unique ID only for a significant feature

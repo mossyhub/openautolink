@@ -16,6 +16,9 @@ import com.shilapi.xcertplay.transport.*
 import io.mockk.*
 import java.net.NetworkInterface
 import java.net.Inet4Address
+import java.io.ByteArrayOutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -40,6 +43,15 @@ class WirelessRuntimePolicyFixture(context: Context) : AutoCloseable {
         val adapter = mockk<BluetoothAdapter>(relaxed = true)
         val manager = mockk<BluetoothManager>()
         val socket = mockk<BluetoothSocket>(relaxed = true)
+        val readerInput = PipedInputStream()
+        val readerRelease = PipedOutputStream(readerInput)
+        val writerOutput = ByteArrayOutputStream()
+        every { socket.inputStream } returns readerInput
+        every { socket.outputStream } returns writerOutput
+        every { socket.close() } answers {
+            runCatching { readerRelease.close() }
+            runCatching { readerInput.close() }
+        }
         val channel = mockk<Iap2Session>(relaxed = true)
         val ctx = mockk<Context>(relaxed = true)
         every { ctx.noBackupFilesDir } returns context.noBackupFilesDir
@@ -79,6 +91,7 @@ class WirelessRuntimePolicyFixture(context: Context) : AutoCloseable {
         every { receiver.publicKeyHex } returns "00".repeat(32)
         every { receiver.setRuntimeReply(any()) } just Runs
         every { receiver.runtimeFailureStage } returns null
+        every { receiver.hotspotPortFailure } returns null
         every { receiver.runtimeReady } answers { iterations.incrementAndGet(); true }
         every { receiver.bluetoothHandoffRequested } returns false
         every { receiver.close() } just Runs

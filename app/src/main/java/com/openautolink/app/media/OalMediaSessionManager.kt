@@ -194,6 +194,26 @@ class OalMediaSessionManager private constructor(private val context: Context) {
         synchronized(sessionLock) { hostMediaLease === lease && hostMediaApplied }
     private fun inactive() = hostMediaLease?.mode == com.openautolink.app.carplay.CarPlayHostMediaMode.INACTIVE
 
+    /** Park this app's media source only for the exact admitted Bluetooth-audio attempt.
+     * Do not touch the vehicle's A2DP/HFP profiles; normal retirement restores participation. */
+    internal fun useCarBluetoothAudio(lease: com.openautolink.app.carplay.CarPlayHostMediaLease,
+        current: () -> Boolean): Boolean = synchronized(sessionLock) {
+        if (hostMediaLease !== lease || !hostMediaApplied || !current()) return@synchronized false
+        if (lease.carBluetoothAudio) return@synchronized true
+        // Retain the flag even if a platform operation fails, so finish retries exact cleanup.
+        lease.carBluetoothAudio = true
+        try {
+            setHostActive(checkNotNull(mediaSession), false)
+            clearHostToIdle()
+            browseChanged()
+            lease.record("apply", "false", "ok")
+            current()
+        } catch (failure: Exception) {
+            lease.record("failed", "unknown", "failed")
+            throw failure
+        }
+    }
+
     /** Exclusion is installed before fallible platform effects and retained on failure. */
     fun beginCarPlayHostMedia(lease: com.openautolink.app.carplay.CarPlayHostMediaLease) = synchronized(sessionLock) {
         check(hostMediaLease == null || hostMediaLease === lease)

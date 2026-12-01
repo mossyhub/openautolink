@@ -10,7 +10,10 @@ fun exactCarPlayAddress(expected: InetAddress, actual: InetAddress): Boolean =
         (expected !is Inet6Address || actual is Inet6Address && expected.scopeId == actual.scopeId)
 
 /** Exact per-control-session socket contract. Created before auth, exposed to media only after auth. */
-class CarPlaySocketBinding(val local: InetAddress, val peer: InetAddress) {
+class CarPlaySocketBinding @JvmOverloads constructor(
+    val local: InetAddress, val peer: InetAddress, internal val receiverPorts: ReceiverPorts? = null,
+) {
+    init { require(receiverPorts == null || allowsLocal(receiverPorts.local)) { "Receiver port plan differs from the exact control scope" } }
     fun allowsPeer(candidate: InetAddress): Boolean = exactCarPlayAddress(peer, candidate)
     fun allowsLocal(candidate: InetAddress): Boolean = exactCarPlayAddress(local, candidate)
 }
@@ -23,16 +26,27 @@ class CarPlaySocketBinding(val local: InetAddress, val peer: InetAddress) {
  */
 class CarPlayPeerAdmission(private val selection: CarPlayNetworkSelection, trustedControllers: Set<String>,
     private val trustedOnly: Boolean = false,
-    private val enrollmentWindowMillis: Long = 0,
+    enrollmentWindowMillis: Long = 0,
     private val nanoTime: () -> Long = System::nanoTime,
+    private val deferEnrollmentAuthorization: Boolean = false,
 ) {
     private val trusted = trustedControllers.toSet()
-    private val enrollmentStartedNanos = nanoTime()
+    private var enrollmentWindowMillis = enrollmentWindowMillis
+    private var enrollmentStartedNanos = nanoTime()
+    private var enrollmentAuthorized = enrollmentWindowMillis > 0 && !deferEnrollmentAuthorization
     private val firstEnrollment = enrollmentWindowMillis > 0 && trusted.isEmpty()
     private fun enrollmentOpen(): Boolean {
         val elapsed = nanoTime() - enrollmentStartedNanos
-        return enrollmentWindowMillis > 0 && enrolledController == null &&
+        return enrollmentAuthorized && enrollmentWindowMillis > 0 && enrolledController == null &&
             elapsed >= 0 && elapsed < enrollmentWindowMillis * 1_000_000
+    }
+    /** Called only after the selected bootstrap receives a recognized phone request. */
+    @Synchronized fun authorizeEnrollment(windowMillis: Long) {
+        check(!retired)
+        require(windowMillis in 1..120_000)
+        enrollmentWindowMillis = windowMillis
+        enrollmentStartedNanos = nanoTime()
+        enrollmentAuthorized = true
     }
     private var enrolledController: String? = null
     @Synchronized fun allowsPairSetup(token: Any): Boolean {
@@ -68,16 +82,19 @@ class CarPlayPeerAdmission(private val selection: CarPlayNetworkSelection, trust
         }
         require(selection.manualPeer != null || trusted.isNotEmpty() || enrollmentWindowMillis > 0) { "Existing trusted controller required for unknown AP peer" }
     }
+    /** Check before the receiver allocates a control session or spends its accept budget.
+     * claim rechecks the same predicate before assigning the exact token. */
+    @Synchronized fun canClaim(peer: InetAddress, local: InetAddress): Boolean =
+        !retired && owner == null && attempts < 32 &&
+            (!firstEnrollment || enrolledController != null || enrollmentOpen()) &&
+            exactCarPlayAddress(selection.local, local) &&
+            (selection.local is Inet6Address) == (peer is Inet6Address) &&
+            !peer.isAnyLocalAddress && !peer.isMulticastAddress &&
+            (!selection.local.isLinkLocalAddress || peer is Inet6Address && peer.isLinkLocalAddress && peer.scopeId == selection.interfaceIndex) &&
+            selection.manualPeer?.let { exactCarPlayAddress(it, peer) } != false
+
     @Synchronized fun claim(token: Any, peer: InetAddress, local: InetAddress): Boolean {
-        val elapsed = nanoTime() - enrollmentStartedNanos
-        if (retired || owner != null || attempts >= 32 ||
-            firstEnrollment && enrolledController == null &&
-                (elapsed < 0 || elapsed >= enrollmentWindowMillis * 1_000_000) ||
-            !exactCarPlayAddress(selection.local, local) ||
-            (selection.local is Inet6Address) != (peer is Inet6Address) ||
-            peer.isAnyLocalAddress || peer.isMulticastAddress ||
-            selection.local.isLinkLocalAddress && (!peer.isLinkLocalAddress || peer !is Inet6Address || peer.scopeId != selection.interfaceIndex) ||
-            selection.manualPeer?.let { !exactCarPlayAddress(it, peer) } == true) return false
+        if (!canClaim(peer, local)) return false
         owner = token; binding = CarPlaySocketBinding(selection.local, peer); authenticated = false; attempts++
         return true
     }

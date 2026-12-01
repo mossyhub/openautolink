@@ -32,6 +32,27 @@ class CarPlayInactivePublicationTest {
         } finally { worker.shutdownNow() }
     }
 
+    @Test fun carBluetoothRouteBelongsOnlyToExactAttemptAndRestoresNativeMediaOnRetirement() {
+        val manager = OalMediaSessionManager.getInstance(app).also { it.initialize() }
+        val normal = com.openautolink.app.carplay.CarPlayHostMediaMode.NORMAL
+        val lease = com.openautolink.app.carplay.CarPlayHostMediaLease(normal)
+        val stale = com.openautolink.app.carplay.CarPlayHostMediaLease(normal)
+        val session = manager.javaClass.getDeclaredField("mediaSession").apply { isAccessible = true }.get(manager) as MediaSessionCompat
+        manager.beginCarPlayHostMedia(lease)
+        try {
+            assertFalse(manager.useCarBluetoothAudio(stale) { true })
+            assertFalse(manager.useCarBluetoothAudio(lease) { false })
+            assertTrue(session.isActive)
+            assertTrue(manager.useCarBluetoothAudio(lease) { true })
+            assertFalse(session.isActive)
+            assertEquals(com.openautolink.app.carplay.CarPlayHostMediaMode.INACTIVE, lease.mode)
+            manager.finishCarPlayHostMedia(stale)
+            assertFalse(session.isActive)
+        } finally { manager.finishCarPlayHostMedia(lease) }
+        assertTrue(session.isActive)
+        assertFalse(manager.useCarBluetoothAudio(lease) { true })
+    }
+
     @Test fun inactiveLeaseWithholdsActualHostMediaAndArtButKeepsNavigationAndAllCommands() {
         val manager=OalMediaSessionManager.getInstance(app).also { it.initialize() }
         val session=manager.javaClass.getDeclaredField("mediaSession").apply { isAccessible=true }.get(manager) as MediaSessionCompat

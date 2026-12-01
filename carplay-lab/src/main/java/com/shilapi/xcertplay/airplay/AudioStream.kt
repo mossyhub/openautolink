@@ -2,6 +2,7 @@
 // Adapted from DiPlay e2fd8eadf5a6b705666f292055e72aa93387533d; see MEDIA-PROVENANCE.md.
 package com.shilapi.xcertplay.airplay
 
+import com.openautolink.carplaylab.network.ReceiverPortRole
 import java.io.Closeable
 import java.io.IOException
 import java.net.DatagramPacket
@@ -65,7 +66,7 @@ class AudioStream(
     private var started = false
 
     fun listen(listener: Listener): Pair<Int, Int> {
-        val data = bindAnyPort()
+        val data = bindPort(ReceiverPortRole.AUDIO_DATA)
         // Keep short Wi-Fi bursts in the kernel while decrypting or scheduling pauses
         // the receive thread. The platform may cap this request; log the actual size.
         val originalBufferBytes = runCatching { data.receiveBufferSize }.getOrDefault(0)
@@ -73,7 +74,8 @@ class AudioStream(
             runCatching { data.receiveBufferSize = AUDIO_RECEIVE_BUFFER_BYTES }
         }
         Unit
-        val control = bindAnyPort()
+        val control = try { bindPort(ReceiverPortRole.AUDIO_CONTROL) }
+        catch (failure: Exception) { data.close(); throw failure }
         dataSocket = data
         controlSocket = control
         dataThread = Thread({ runData(data, listener) }, "airplay-audio-rx").apply {
@@ -187,13 +189,14 @@ class AudioStream(
         }
     }
 
-    private fun bindAnyPort(): DatagramSocket {
-        val socket = DatagramSocket(null)
-        // Each live data/control socket must exclusively reserve its UDP endpoint.
-        socket.reuseAddress = false
-        socket.bind(InetSocketAddress(socketBinding?.local ?: InetAddress.getByName("::"), 0))
-        return socket
-    }
+    private fun bindPort(role: ReceiverPortRole): DatagramSocket = socketBinding?.receiverPorts?.openUdp(role)
+        ?: DatagramSocket(null).apply {
+            try {
+                // Each live data/control socket must exclusively reserve its UDP endpoint.
+                reuseAddress = false
+                bind(InetSocketAddress(socketBinding?.local ?: InetAddress.getByName("::"), 0))
+            } catch (failure: Exception) { close(); throw failure }
+        }
 
     private fun readU32Be(source: ByteArray, offset: Int): Int =
         ((source[offset].toInt() and 0xff) shl 24) or

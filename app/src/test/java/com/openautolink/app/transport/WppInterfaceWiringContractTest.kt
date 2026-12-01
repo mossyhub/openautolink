@@ -30,7 +30,7 @@ class WppInterfaceWiringContractTest {
     }
 
     @Test
-    fun `WPP idle sweep is forced to configured interface`() {
+    fun `direct WPP starts no legacy phone discovery or idle sweep`() {
         val projection = source(
             "app/src/main/java/com/openautolink/app/ui/projection/ProjectionViewModel.kt",
         )
@@ -42,9 +42,15 @@ class WppInterfaceWiringContractTest {
             "app/src/main/java/com/openautolink/app/session/SessionManager.kt",
         )
 
-        assertTrue(projection.contains("phoneDiscovery.startSweep(forcedInterfaceName = wppInterface)"))
-        assertTrue(projection.contains("phoneDiscovery.udpBroadcastOnInterface(wppInterface"))
-        assertFalse(projection.contains("preferences.wppApInterface,\n            ) { transport, interfaceName ->"))
+        assertFalse(projection.contains("phoneDiscovery.udpBroadcastOnInterface("))
+        assertFalse(projection.contains("dialCompanionNow("))
+        val startup = projection.substringAfter("// Only the legacy outbound LAN transport uses phone discovery.")
+            .substringBefore("// WPP: prepare inbound transport")
+        assertTrue(startup.contains("transport == AppPreferences.DIRECT_TRANSPORT_HOTSPOT"))
+        assertTrue(startup.contains("if (discover) phoneDiscovery.start() else phoneDiscovery.stop()"))
+        assertTrue(projection.contains("if (transportNow != AppPreferences.DIRECT_TRANSPORT_HOTSPOT) continue"))
+        assertTrue(projection.contains("if (transport != AppPreferences.DIRECT_TRANSPORT_HOTSPOT) return@launch"))
+        assertTrue(projection.contains("if (selectedTransport != AppPreferences.DIRECT_TRANSPORT_HOTSPOT) return"))
         assertTrue(manager.contains("wppInterfaceName.takeIf { directTransport == AppPreferences.DIRECT_TRANSPORT_WPP }"))
 
         assertTrue(discovery.contains("private var interfaceConstraint"))
@@ -140,8 +146,9 @@ class WppInterfaceWiringContractTest {
         val manager = source(
             "app/src/main/java/com/openautolink/app/session/SessionManager.kt",
         )
-        val stopBlock = manager.substringAfter("suspend fun stop()")
-            .substringBefore("private suspend fun stopWhileLifecycleLocked")
+        assertTrue(manager.contains("suspend fun stop() = stopWithClusterHostRetention(false)"))
+        val stopBlock = manager.substringAfter("private suspend fun stopWithClusterHostRetention(")
+            .substringBefore("private suspend fun stopAfterGracefulShutdown")
         val reconnectBlock = manager.substringAfter("suspend fun reconnect(")
             .substringBefore("private suspend fun doReconnectAfterCancel")
 
@@ -214,12 +221,13 @@ class WppInterfaceWiringContractTest {
             "app/src/main/java/com/openautolink/app/ui/settings/SettingsScreen.kt",
         )
         val wppBlock = settings
-            .substringAfter("if (uiState.directTransport == AppPreferences.DIRECT_TRANSPORT_WPP)")
-            .substringBefore("SectionHeader(\"Connection Mode\")")
+            .substringAfter("private fun AndroidAutoInterfaceSetting(")
+            .substringBefore("\n@Composable")
 
-        assertTrue(wppBlock.contains("WPP network interface"))
-        assertTrue(wppBlock.contains("listCarHotspotInterfaces()"))
-        assertFalse(wppBlock.contains("onValueChange = { viewModel.updateWppApInterface(it) }"))
+        assertTrue(wppBlock.contains("Choose network interface"))
+        assertTrue(wppBlock.contains("interfaces = viewModel.listCarHotspotInterfaces()"))
+        assertTrue(wppBlock.contains("viewModel.updateWppApInterface(name)"))
+        assertFalse(wppBlock.contains("LocalEchoTextField"))
     }
 
     @Test

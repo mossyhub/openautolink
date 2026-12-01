@@ -42,15 +42,7 @@ Follow the [build guide](build-aab.md), [Play installation guide](install-gm.md)
 
 ## Phone compatibility
 
-The phone requires:
-
-- Android with Android Auto;
-- Bluetooth and Wi-Fi;
-- the OpenAutoLink Companion for wireless operation;
-- permission to run the companion in the background;
-- a usable route to the vehicle access point.
-
-Android Auto 17.4 and newer requires [Wireless WPP](wireless-wpp.md). Phone vendor Wi-Fi and battery-management policies can change connection behavior even when the vehicle is unchanged.
+For [wireless WPP](wireless-wpp.md), use Android Auto 17.4 or newer, pair the phone over Bluetooth, and enable the vehicle hotspot. The hotspot must let the phone reach the car app; support varies with the vehicle and phone. No separate OpenAutoLink phone app is needed. If wireless is unavailable, try [USB Android Auto](../README.md#usb).
 
 ## Feature matrix
 
@@ -76,11 +68,11 @@ Include:
 - AAOS version and available radio/head-unit information;
 - Android Auto version;
 - phone make, model, and Android version;
-- OpenAutoLink car and companion versions;
+- OpenAutoLink car app version;
 - selected transport;
 - whether a frame rendered and for how long;
 - touch, audio, microphone/call, cluster, EV-data, and reconnect results separately;
-- car and companion logs from the same attempt when possible.
+- car app logs from the same attempt when possible.
 
 Do not post Wi-Fi passwords, invitation tokens, Play credentials, or signing material.
 

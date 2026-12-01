@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.620 — Wireless CarPlay, direct Android Auto, sharper driver displays
+
+- Connect a paired iPhone wirelessly on compatible car hotspots. Public GitHub builds still require your own compatible, authorized CarPlay authentication pair.
+- Android Auto connects directly on compatible wireless setups. After updating the car app, **uninstall OpenAutoLink Companion from your Android phone**; keep Android Auto installed and Bluetooth paired. USB remains available.
+- Android Auto driver-display video defaults to **1080p** when the hardware supports it and **720p** otherwise. Choose a resolution per display; existing explicit choices are preserved. Driver-display video stays off by default.
+- Use one Connection screen to choose which phones and transports can connect. **Switch phone** ends wireless projection and opens the car’s phone picker while parked. Audio settings separate Android Auto, CarPlay, and shared controls, with Bluetooth calls distinct from projected sound.
+- Existing screen-mode choices take priority when upgrading. Fresh installations start with the system UI visible.
+
+Thanks to **@TristonFelix** for the Blazer hotspot findings and wireless CarPlay work ([#245](https://github.com/mossyhub/openautolink/pull/245)), and **@kh-badep** for selectable Android Auto driver-display resolution and testing it on a Cadillac Vistiq ([#247](https://github.com/mossyhub/openautolink/pull/247)).
+
 ## 0.1.604 — CarPlay EV diagnostics
 
 - With file logging on, manual log uploads include the prepared CarPlay EV connector offer and values from completed local status writes, without GPS or destination details in the new EV records. Routing behavior is unchanged.

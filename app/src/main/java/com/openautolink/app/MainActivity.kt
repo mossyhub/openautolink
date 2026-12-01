@@ -124,7 +124,10 @@ class MainActivity : ComponentActivity() {
             OpenAutoLinkTheme {
                 AppNavHost(clusterPreviewFactory = { context, projectionIdle ->
                     com.openautolink.app.cluster.ClusterCalibrationPreview.forProduction(context, projectionIdle)
-                }, announcementStore = prefs.releaseAnnouncements)
+                }, announcementStore = prefs.releaseAnnouncements,
+                    // Existing installations predate the lifecycle marker; absence is not proof
+                    // of a fresh install. Keep admission closed until migration is qualified.
+                    explicitFreshInstallAdmission = false)
             }
         }
 

@@ -24,18 +24,22 @@ import java.nio.file.attribute.BasicFileAttributes
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32], manifest = Config.NONE)
 class ProjectionReceiverSharedIpv4Test {
-    @Test fun storedControllerSharedIpv4SetupRequiresPairVerifyAndNeverWritesTrust() = runReconnect()
+    @Test fun storedControllerSharedIpv4SetupRequiresPairVerifyAndNeverWritesTrust() = runReconnect(checkStartup = true)
+    @Test fun inboundTcpFromNonselectedPeerIsObservedAndRejected() = runReconnect(checkStartup = true, rejectPeer = true)
     @Test fun sharedIpv4RejectsReplacementKey() = runReconnect(replacement = true)
     @Test fun sharedIpv4RejectsUnrelatedController() = runReconnect(unrelated = true)
     @Test fun sharedIpv4RetirementRejectsPendingM5() = runReconnect(retireBeforeM5 = true)
     @Test fun sharedIpv4RejectsInvalidExistingSignature() = runReconnect(invalidSignature = true)
     @Test fun manualSharedIpv4FirstEnrollmentIsBoundedAndRequiresPairVerify() = runReconnect(firstEnrollment = true)
+    @Test fun deferredListenerRejectsPreConsentSocketsWithoutSpendingTheReceiverBudget() =
+        runReconnect(firstEnrollment = true, deferFirstEnrollment = true)
     @Test fun eachAcceptedControlGetsItsOwnClaimAndOldTokenCannotAuthorizeSuccessor() = runReconnect(reconnect = true)
     @Test fun secondPhoneCanEnrollThroughRealReceiverWithoutReplacingFirstPhone() = runReconnect(additionalEnrollment = true)
 
     private fun runReconnect(replacement: Boolean = false, unrelated: Boolean = false,
         invalidSignature: Boolean = false, retireBeforeM5: Boolean = false,
-        firstEnrollment: Boolean = false, reconnect: Boolean = false, additionalEnrollment: Boolean = false) {
+        firstEnrollment: Boolean = false, reconnect: Boolean = false, additionalEnrollment: Boolean = false,
+        checkStartup: Boolean = false, rejectPeer: Boolean = false, deferFirstEnrollment: Boolean = false) {
         // Use a real unicast host endpoint: the production policy deliberately rejects loopback.
         val ip = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp }
             .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>()
@@ -85,8 +89,36 @@ class ProjectionReceiverSharedIpv4Test {
                 receiver.setRuntimeIdentification(Iap2IdentificationConfig(name = "test", modelIdentifier = "test",
                     manufacturer = "test", serialNumber = "test", firmwareVersion = "test", hardwareVersion = "test",
                     wireless = Iap2WirelessIdentification("02:00:00:00:00:01", "test")))
-                if (firstEnrollment || additionalEnrollment) receiver.authorizeControllerEnrollment(120_000)
-                receiver.startSharedIpv4(CarPlayNetworkSelection(ip, NetworkInterface.getByInetAddress(ip).index, peer))
+                if (deferFirstEnrollment) receiver.prepareWirelessListener()
+                else if (firstEnrollment || additionalEnrollment) receiver.authorizeControllerEnrollment(120_000)
+                fun assertStartup(expected: String) {
+                    val expectedGetter = ProjectionReceiver::class.java.methods.singleOrNull { it.name == "getWirelessStartupOutcome" }
+                    assertNotNull("Receiver must expose real socket startup evidence", expectedGetter)
+                    assertEquals(expected, expectedGetter!!.invoke(receiver))
+                }
+                val selectedPeer = if (rejectPeer) InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 1)) else peer
+                receiver.startSharedIpv4(CarPlayNetworkSelection(ip, NetworkInterface.getByInetAddress(ip).index, selectedPeer))
+                if (checkStartup) assertStartup("no-tcp")
+                if (deferFirstEnrollment) {
+                    repeat(33) {
+                        Socket().use { client ->
+                            client.soTimeout = 5_000
+                            client.bind(InetSocketAddress(ip, 0)); client.connect(InetSocketAddress(ip, receiver.port))
+                            assertEquals("Pre-consent socket must close before obtaining a control owner", -1, client.getInputStream().read())
+                        }
+                    }
+                    receiver.authorizeControllerEnrollment(120_000)
+                }
+                if (rejectPeer) {
+                    assertNotEquals(selectedPeer, peer)
+                    Socket().use { client ->
+                        client.soTimeout = 5000
+                        client.bind(InetSocketAddress(ip, 0)); client.connect(InetSocketAddress(ip, receiver.port))
+                        assertEquals(-1, client.getInputStream().read())
+                    }
+                    assertStartup("rejected")
+                    return
+                }
                 @Suppress("UNCHECKED_CAST")
                 fun session(): AirPlaySession = (ProjectionReceiver::class.java.getDeclaredField("allSessions")
                     .apply { isAccessible = true }.get(receiver) as Set<AirPlaySession>).single { !it.isClosed }
@@ -135,18 +167,23 @@ class ProjectionReceiverSharedIpv4Test {
                         val m1 = tlv(0 to byteArrayOf(0), 6 to byteArrayOf(1))
                         assertEquals(6, m1.size)
                         val m2 = setup(m1)
+                        if (checkStartup) assertStartup("setup-incomplete")
                         assertEquals(2, m2.getValue(6).single().toInt())
                         assertNotNull(admission())
                         val accepted = session()
                         assertTrue(admission()!!.allowsPairSetup(accepted))
                         assertFalse(admission()!!.allowsPairSetup(Any()))
-                        assertNull(ProjectionReceiver::class.java.getDeclaredField("network")
-                            .apply { isAccessible = true }.get(receiver)) // No scoped auxiliary transport.
-                        assertNull(AirPlaySession::class.java.getDeclaredField("socketBinding")
-                            .apply { isAccessible = true }.get(accepted))
+                        val selectedNetwork = ProjectionReceiver::class.java.getDeclaredField("network")
+                            .apply { isAccessible = true }.get(receiver) as CarPlayNetworkSelection
+                        assertEquals(ip, selectedNetwork.local)
+                        assertEquals(peer, selectedNetwork.manualPeer)
+                        val binding = AirPlaySession::class.java.getDeclaredField("socketBinding")
+                            .apply { isAccessible = true }.get(accepted) as CarPlaySocketBinding
+                        assertTrue(binding.allowsLocal(ip))
+                        assertTrue(binding.allowsPeer(peer))
                         val listener = ProjectionReceiver::class.java.getDeclaredField("server")
                             .apply { isAccessible = true }.get(receiver) as ServerSocket
-                        assertTrue(listener.inetAddress.isAnyLocalAddress)
+                        assertEquals(ip, listener.inetAddress)
                         assertFalse(session().controlAuthenticated)
                         assertNull(admission()?.authenticatedBinding(session()))
                         assertEquals(403, exchange("RECORD", "/stream", ByteArray(0)).first)

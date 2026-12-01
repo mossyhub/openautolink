@@ -7,8 +7,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -73,8 +79,10 @@ internal fun rememberProductionProjectionReconnectAction(
     projectionViewModel: ProjectionViewModel,
 ): () -> Unit = {
     com.openautolink.app.ui.settings.SettingsSaveTransaction.next().event("reconnect_dispatch", "requested", "source=menu commitsDraft=false")
-    if (projectionViewModel.carPlayState.value.selected) projectionViewModel.reconnectCarPlay()
-    else projectionViewModel.reconnectAndroidAutoWithLiveHost(settingsViewModel::saveAndReconnect)
+    if (!projectionViewModel.reconnectGmSelectedPhone()) {
+        if (projectionViewModel.carPlayState.value.selected) projectionViewModel.reconnectCarPlay()
+        else projectionViewModel.reconnectAndroidAutoWithLiveHost(settingsViewModel::saveAndReconnect)
+    }
 }
 
 /** Production route: initialize the real binding only after the retained projection VM exists.
@@ -87,6 +95,8 @@ fun AppNavHost(
         com.openautolink.app.secondary.SecondaryOutputStatus>>? = null,
     announcementStore: com.openautolink.app.announcements.ReleaseAnnouncementStore? = null,
     announcementVersionCode: Int = com.openautolink.app.BuildConfig.VERSION_CODE,
+    /** Only an established installation-lifecycle owner may authorize the wizard. */
+    explicitFreshInstallAdmission: Boolean = false,
 ) {
     val projectionViewModel: ProjectionViewModel = viewModel()
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -111,7 +121,8 @@ fun AppNavHost(
     // Optional cluster loading must never replace the real projection/navigation tree.
     AppNavHost(clusterBindings = bindings, navController = navController,
         clusterInitializationError = initializationError, secondarySource = secondarySource,
-        announcementStore = announcementStore, announcementVersionCode = announcementVersionCode)
+        announcementStore = announcementStore, announcementVersionCode = announcementVersionCode,
+        explicitFreshInstallAdmission = explicitFreshInstallAdmission)
 }
 
 @Composable
@@ -122,12 +133,32 @@ fun AppNavHost(
     secondarySource: com.openautolink.app.ui.settings.SecondaryDisplaysSource? = null,
     announcementStore: com.openautolink.app.announcements.ReleaseAnnouncementStore? = null,
     announcementVersionCode: Int = com.openautolink.app.BuildConfig.VERSION_CODE,
+    /** Must be supplied only by the explicit install-age/migration owner; never infer from a missing preference. */
+    explicitFreshInstallAdmission: Boolean = false,
 ) {
     // Share ViewModels across screens
     val settingsViewModel: SettingsViewModel = viewModel()
     val projectionViewModel: ProjectionViewModel = viewModel()
     val audioBindings = com.openautolink.app.ui.settings.rememberProductionAudioBindings(projectionViewModel::reconnectCarPlay)
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val onboardingPrefs = remember(appContext) { appContext.getSharedPreferences("oobe_state", android.content.Context.MODE_PRIVATE) }
+    var showOnboarding by remember {
+        mutableStateOf(OnboardingInstallPolicy.shouldShow(explicitFreshInstallAdmission, onboardingPrefs.getBoolean("complete", false)))
+    }
+    var onboardingEditor by remember { mutableStateOf<String?>(null) }
+    val inventory = secondarySource?.inventory?.collectAsStateWithLifecycle()?.value
+    val secondaryPrefs = settingsViewModel.secondaryPreferences.collectAsStateWithLifecycle().value
+    val onboardingProjectionState by projectionViewModel.uiState.collectAsStateWithLifecycle()
+    val onboardingCarPlayState by projectionViewModel.carPlayState.collectAsStateWithLifecycle()
+    val onboardingIdle = onboardingProjectionState.sessionState == SessionState.IDLE && !onboardingCarPlayState.selected && !onboardingCarPlayState.busy
+    val onboardingDisplay = inventory?.displays?.firstOrNull { it.reason == com.openautolink.app.secondary.SecondaryReason.NONE }
+    val completeOnboarding = rememberProductionSettingsSaveAction(
+        settingsViewModel, projectionViewModel, clusterBindings?.commitLayoutDraft,
+        onBack = {
+            onboardingPrefs.edit().putBoolean("complete", true).apply()
+            showOnboarding = false
+        },
+    )
     val mediaActivity = androidx.compose.ui.platform.LocalContext.current as androidx.activity.ComponentActivity
     val mediaDiagnosticsViewModel = remember(mediaActivity) {
         androidx.lifecycle.ViewModelProvider(mediaActivity)[com.openautolink.app.ui.diagnostics.MediaDiagnosticsViewModel::class.java]
@@ -168,7 +199,41 @@ fun AppNavHost(
         navController = navController,
         startDestination = AppDestinations.PROJECTION
     ) {
-        composable(AppDestinations.PROJECTION) {
+            composable(AppDestinations.PROJECTION) {
+            if (showOnboarding) {
+                val showScreen = onboardingEditor == null
+                Box(Modifier.fillMaxSize()) {
+                    if (showScreen) {
+                        OnboardingWizard(
+                            viewModel = settingsViewModel,
+                            onDone = completeOnboarding,
+                            onOpenDirectionsEditor = { onboardingEditor = "directions" },
+                            onOpenMainControlEditor = { onboardingEditor = "main" },
+                        )
+                    } else if (onboardingEditor == "main") {
+                        com.openautolink.app.ui.settings.AndroidAutoControlAreaEditor(settingsViewModel) { onboardingEditor = null }
+                    } else {
+                        val display = onboardingDisplay
+                        val pref = display?.let { secondaryPrefs?.outputs?.get(it.id)?.layout }
+                        if (display != null && secondarySource != null) {
+                            com.openautolink.app.ui.settings.SecondaryOutputLayoutEditor(
+                                display, display, pref, enabled = onboardingIdle,
+                                onStage = { layout -> settingsViewModel.updateSecondaryOutput(display.id) { it.copy(layout = layout) } },
+                                onBack = { onboardingEditor = null }, projectionIdle = { onboardingIdle }, safeOnly = true,
+                                previewContext = com.openautolink.app.ui.settings.DirectionsPreviewContext(
+                                    if (onboardingCarPlayState.selected) ClusterProjectionProtocol.CARPLAY else ClusterProjectionProtocol.ANDROID_AUTO,
+                                    currentConnection = !onboardingIdle),
+                            )
+                        } else {
+                            Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
+                                Text("Connect a driver display before editing its Directions area.")
+                                TextButton(onClick = { onboardingEditor = null }) { Text("Back to setup") }
+                            }
+                        }
+                    }
+                }
+                return@composable
+            }
             val reconnectProjection = rememberProductionProjectionReconnectAction(settingsViewModel, projectionViewModel)
 
             var announcementSettings by remember { mutableStateOf(false) }
@@ -176,7 +241,11 @@ fun AppNavHost(
                 viewModel = projectionViewModel,
                 announcementStore = announcementStore,
                 announcementVersionCode = announcementVersionCode,
-                onAnnouncementOpenSettings = { announcementSettings = true },
+                onAnnouncementOpenSettings = {
+                    announcementSettings = com.openautolink.app.announcements.ReleaseAnnouncements
+                        .forVersion(announcementVersionCode)?.action ==
+                        com.openautolink.app.announcements.ReleaseAnnouncementAction.SETTINGS
+                },
                 onNavigateToSettings = {
                     // Legacy — no longer used, settings are an overlay now
                 },
@@ -220,7 +289,7 @@ fun AppNavHost(
                     clusterBindings = clusterBindings,
                     clusterInitializationError = clusterInitializationError,
                         secondarySource = secondarySource,
-                    viewModel = settingsViewModel,
+                        viewModel = settingsViewModel,
                     audioBindings = audioBindings,
                     sessionState = projectionUiState.sessionState,
                     activeProtocolStatus = activeProtocolStatus,

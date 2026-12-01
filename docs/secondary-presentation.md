@@ -1,10 +1,12 @@
 # Driver-display settings
 
-Open **Settings → Secondary Displays**. **Driver-display video** applies to both Android Auto and CarPlay; it does not change the main infotainment display.
+Open **Settings → Secondary displays**. **Driver-display video** applies to both Android Auto and CarPlay; it does not change the main infotainment display.
 
 **Driver-display maps are disabled by default.** On GM vehicles, you must choose either driver-display maps or native navigation icons and HUD guidance—not both. GM's privileged navigation/display restrictions prevent OAL from keeping both active together; this trade-off is why the feature ships turned off.
 
 ## Enable it
+
+[Watch the driver-display setup animation](settings-walkthroughs.md#driver-display).
 
 1. Turn on **Driver-display video**.
 2. Select **Save changes**.
@@ -45,6 +47,18 @@ With video on, choose the phone-facing role:
 
 **Android Auto density does not affect CarPlay.** The default is **149 DPI** for Android Auto secondary displays, with physical display metadata preserved. Existing installations move to the new density once; subsequent density edits or choosing Automatic persist normally. The **Custom Android Auto density** slider covers **80–320 DPI** for the selected driver display only; it does not change the main feed. Lower DPI requests smaller phone-rendered text and cards, not a change to the map's camera zoom. Select **Save changes** and reconnect to apply (wireless reconnects automatically when safe; unplug/reconnect USB). Turn the control off to restore **Automatic · 149 DPI**.
 
+#### Higher-resolution Android Auto video
+
+Android Auto supplies the driver-display video in one of a few fixed sizes. OAL shows the centred band that matches the display's shape and stretches it to fill the display. With **Driver-display video** enabled and no saved resolution for the selected display, OAL starts with **1080p · H.265**, falling back to **720p · H.264** if 1080p does not qualify on the head unit. An explicitly saved resolution, including 720p, takes priority over the new default. If **Driver-display video** is off, it stays off. This change does not affect CarPlay or Android Auto’s main screen.
+
+Under **Android Auto video resolution**, choose **720p · H.264**, **1080p · H.265**, **1440p · H.265** or **4K · H.265** for the selected display. The multiplier beside each choice, such as **(1.5x)**, is how far that size is stretched to fill this display. Closer to **1.0x** is sharper; larger sizes ask more of the phone and the car's video decoder.
+
+- **Text and cards keep their size.** OAL scales the density it reports to the phone with the video size, so the density control above means the same at every size.
+- **Unsupported sizes step down.** If the car reports no H.265 decoder for the chosen size, OAL advertises the next smaller one.
+- The separate legacy compatibility offer remains **720p · H.264**.
+
+Select **Save changes** and reconnect to apply; for USB, unplug and reconnect after saving. If the driver display stutters or stays blank, choose a smaller size. A reported decoder is not proof that a particular phone and vehicle will accept a size.
+
 ### Apple CarPlay
 
 Choose **CarPlay display view** for the selected driver display:
@@ -66,6 +80,8 @@ CarPlay uses **Automatic (H.264 + qualified HEVC)** by default for both the main
 See the [Android Auto and CarPlay photos](../README.md#driver-display-maps--oal-01575).
 
 ## Directions area
+
+[Watch the Directions area animation](settings-walkthroughs.md#directions-area).
 
 **We strongly recommend trying the Directions area editor.** The default may not fit your car’s screen shape or layout. The green box sets where the navigation app can draw its directions card. One **Directions area** editor serves Android Auto and CarPlay. Video still fills the whole available drawable; the editor never resizes the full video. The editor header identifies the protocol used for the preview. A connection already selected takes precedence; otherwise it uses the configured next connection, which a later USB choice can override.
 

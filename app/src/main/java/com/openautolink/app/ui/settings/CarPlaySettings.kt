@@ -8,12 +8,14 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import com.openautolink.app.ui.components.OalAlertDialog
 
 import androidx.compose.material3.DropdownMenu
@@ -37,11 +39,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openautolink.app.data.CarPlaySettings
 import com.openautolink.app.data.CarPlaySettingsPolicy
+import com.openautolink.app.data.CarPlayReceiverAddressPolicy
 import com.openautolink.carplaylab.media.CarPlayDisplayPolicy
 import com.openautolink.carplaylab.media.CarPlayDisplayPreferences
 import com.openautolink.carplaylab.media.CarPlayResolution
@@ -61,93 +67,258 @@ internal object CarPlaySettingsUiPolicy {
     }
 }
 
-/** Real OAL settings content; no BenchActivity, protocol startup, or secret instance-state storage. */
+/** Standalone form for callers that explicitly own protocol-scoped Wi-Fi drafts. */
 @Composable
 fun CarPlaySettingsSection(viewModel: SettingsViewModel) {
     val wiredOnly by viewModel.wiredOnly.collectAsStateWithLifecycle()
     val settings by viewModel.carPlaySettings.collectAsStateWithLifecycle()
-    val phones by viewModel.carPlayPhones.collectAsStateWithLifecycle()
-    val identityReady by viewModel.carPlayIdentityReady.collectAsStateWithLifecycle()
-    val passwordSaved by viewModel.carPlayPasswordSaved.collectAsStateWithLifecycle()
-    val status by viewModel.carPlaySettingsStatus.collectAsStateWithLifecycle()
     val saving by viewModel.carPlaySettingsSaving.collectAsStateWithLifecycle()
     val loaded by viewModel.carPlaySettingsLoaded.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    val enabled = loaded && !saving
+    val wireless = !wiredOnly && settings.connectionMode == "wireless"
+    SettingsToggleRow(label = "CarPlay", checked = settings.enabled,
+        onCheckedChange = viewModel::updateCarPlayEnabled, enabled = enabled,
+        controlModifier = Modifier.testTag("carPlayEnabled")) {
+        Text("CarPlay", style = MaterialTheme.typography.titleLarge)
+        Text("Enable iPhone projection", style = MaterialTheme.typography.bodyMedium)
+    }
+    Text("CarPlay connection", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val wiredMode = if (wiredOnly) "usb" else settings.connectionMode
+        listOf("usb" to "USB", "wireless" to "Wireless").forEach { (mode, label) ->
+            FilterChip(selected = wiredMode == mode, enabled = enabled && !wiredOnly,
+                onClick = { viewModel.updateCarPlayDraft { it.copy(connectionMode = mode) } },
+                label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp).testTag("carPlayConnection_$mode"))
+        }
+    }
+    SettingsHelp("Selecting a connection does not enable CarPlay. Wireless CarPlay is unverified in the car.")
+    if (!settings.enabled) return
+    if (wireless) ConnectionBluetoothSettings(enabled, tag = "carPlayBluetoothSettings")
+    CarPlayConnectionEssentials(viewModel, settings, wireless, enabled)
+    CarPlayConnectionAdvanced(viewModel, settings, wireless, enabled, showScopedNetworkCredentials = true)
+}
+
+@Composable
+internal fun CarPlayConnectionEssentials(
+    viewModel: SettingsViewModel,
+    draft: CarPlaySettings,
+    wireless: Boolean,
+    enabled: Boolean,
+) {
+    if (!wireless) return
+    val phones by viewModel.carPlayPhones.collectAsStateWithLifecycle()
+    val identityReady by viewModel.carPlayIdentityReady.collectAsStateWithLifecycle()
+    val status by viewModel.carPlaySettingsStatus.collectAsStateWithLifecycle()
+    val bundledIdentityAvailable = bundledCarPlayIdentityAvailable()
     val bluetoothPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         viewModel.refreshCarPlaySetup()
     }
+    var phoneMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(viewModel) { viewModel.refreshCarPlaySetup() }
 
-    SettingsToggleRow(
-        label = "CarPlay",
-        checked = settings.enabled,
-        onCheckedChange = viewModel::updateCarPlayEnabled,
-        enabled = !saving && loaded,
-        controlModifier = Modifier.testTag("carPlayEnabled"),
-    ) {
-            Text("CarPlay", style = MaterialTheme.typography.titleLarge)
-            Text("Enable iPhone projection", style = MaterialTheme.typography.bodyMedium)
-
-    }
-    SettingsGroup {
-        Text("CarPlay connection", style = MaterialTheme.typography.titleMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("usb" to "USB", "wireless" to "Wireless").forEach { (mode, label) ->
-                FilterChip(selected = settings.connectionMode == mode, enabled = !saving && loaded && !wiredOnly,
-                    onClick = { viewModel.updateCarPlayDraft { it.copy(connectionMode = mode) } },
-                    label = { Text(label) }, modifier = Modifier.testTag("carPlayConnection_$mode"))
+    HorizontalDivider()
+    Text("CarPlay", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    CarPlayReceiverAddress(viewModel, draft, wireless = true, enabled = enabled)
+    if (draft.sharedWifiOverride) CarPlayPhoneIp(viewModel, draft, enabled)
+    Text("Paired iPhone", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    SettingsHelp("Choose the iPhone you already paired. No extra OAL pairing is needed.")
+    val selected = CarPlaySettingsPolicy.selectedPhone(draft.phoneAddress, phones)
+    val duplicateNames = remember(phones) { phones.groupingBy { it.name }.eachCount() }
+    Box {
+        OutlinedButton(onClick = { phoneMenu = true }, enabled = enabled,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("carPlayPhone")) {
+            Text(selected?.let { it.name.ifBlank { it.address } } ?: "Select a paired iPhone")
+        }
+        DropdownMenu(expanded = phoneMenu, onDismissRequest = { phoneMenu = false }) {
+            DropdownMenuItem(text = { Text("No phone selected") }, enabled = enabled, onClick = {
+                viewModel.updateCarPlayDraft { it.copy(phoneAddress = "") }
+                phoneMenu = false
+            }, modifier = Modifier.heightIn(min = 48.dp))
+            phones.forEach { phone ->
+                val name = phone.name.ifBlank { phone.address }
+                val label = if (phone.name.isNotBlank() && (duplicateNames[phone.name] ?: 0) > 1) "$name · ${phone.address}" else name
+                DropdownMenuItem(text = { Text(label) }, enabled = enabled, onClick = {
+                    viewModel.updateCarPlayDraft { it.copy(phoneAddress = phone.address) }
+                    phoneMenu = false
+                }, modifier = Modifier.heightIn(min = 48.dp))
             }
         }
-        SettingsHelp("CarPlay's normal connection is independent of Android Auto. USB uses the local USB bridge and requires USB/VPN consent; iPhone may ask for Trust. Wireless uses iPhone Bluetooth and the car Wi-Fi; wireless CarPlay is unverified in the car. Selecting a connection does not enable CarPlay. Save changes, then reconnect your phone.")
     }
+    if (draft.phoneAddress.isNotBlank() && selected == null && status.isEmpty()) {
+        SettingsHelp("The saved iPhone is unavailable. Pair it in Bluetooth settings, then refresh.", color = MaterialTheme.colorScheme.error)
+    }
+    if (status.isNotEmpty()) SettingsHelp(status, color = MaterialTheme.colorScheme.error)
+    TextButton(onClick = { bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT) }, enabled = enabled,
+        modifier = Modifier.heightIn(min = 48.dp).testTag("carPlayRefreshPhones")) { Text("Refresh paired phones") }
+    if (!identityReady && !bundledIdentityAvailable && status.isEmpty()) {
+        SettingsHelp("If authentication is missing, use Advanced connection settings to import a CarPlay identity.",
+            modifier = Modifier.testTag("carPlayRequiredAction"))
+    }
+}
 
-    if (!settings.enabled) return
+@Composable
+internal fun ConnectionBluetoothSettings(enabled: Boolean, tag: String) {
+    val context = LocalContext.current
+    var unavailable by remember { mutableStateOf(false) }
+    TextButton(onClick = {
+        unavailable = runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }.isFailure
+    }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag(tag)) { Text("Bluetooth settings") }
+    if (unavailable) SettingsHelp("Open Bluetooth from the car’s Settings app instead.", color = MaterialTheme.colorScheme.error)
+}
 
+@Composable
+internal fun CarPlayConnectionAdvanced(
+    viewModel: SettingsViewModel,
+    draft: CarPlaySettings,
+    wireless: Boolean,
+    enabled: Boolean,
+    showScopedNetworkCredentials: Boolean,
+) {
+    CarPlayAuthenticationRecovery(viewModel, enabled)
     AndroidBluetoothSettingsButton()
-
-    val draft = if (wiredOnly) settings.copy(connectionMode = "usb") else settings
-    // Local echo is recreated from private ViewModel memory when returning to this tab.
-    val restrictionControl = com.openautolink.app.BuildConfig.CARPLAY_DRIVING_RESTRICTIONS || draft.drivingRestrictionsEnabled
-    Text("CarPlay UI restrictions", style = MaterialTheme.typography.titleMedium)
-    SettingsGroup {
-        SettingsToggleRow(label = "Vehicle-based UI restrictions",
-            checked = restrictionControl,
-            onCheckedChange = { value -> viewModel.updateCarPlayDraft {
-                    it.copy(drivingRestrictionsEnabled = value)
-                } },
-            enabled = !saving && loaded && !com.openautolink.app.BuildConfig.CARPLAY_DRIVING_RESTRICTIONS,
-            controlModifier = Modifier.testTag("carPlayDrivingRestrictions"),
-        ) {
-            Text("Vehicle-based UI restrictions")
-        }
-        Text("When enabled, only fresh, valid vehicle Park unlocks the main-screen keyboard and lists. Missing or invalid gear stays restricted. Save changes, then reconnect your phone.",
-            style = MaterialTheme.typography.bodyMedium)
-        if (com.openautolink.app.BuildConfig.CARPLAY_DRIVING_RESTRICTIONS) {
-            Text("This build keeps restriction control enabled.", style = MaterialTheme.typography.bodyMedium)
-        }
+    if (!wireless) CarPlayReceiverAddress(viewModel, draft, wireless = false, enabled = enabled)
+    if (wireless) {
+        CarPlayManualNetwork(viewModel, draft, enabled)
+        if (showScopedNetworkCredentials) CarPlayScopedNetworkCredentials(viewModel, draft, enabled)
     }
-
-    SettingsGroup {
-        Text("Always in Park is shared with Android Auto in Input. CarPlay applies it after reconnecting your phone.",
-            style = MaterialTheme.typography.bodyMedium)
+    HorizontalDivider()
+    Text("CarPlay UI restrictions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    val forcedRestrictions = com.openautolink.app.BuildConfig.CARPLAY_DRIVING_RESTRICTIONS
+    SettingsToggleRow(label = "Vehicle-based UI restrictions",
+        checked = forcedRestrictions || draft.drivingRestrictionsEnabled,
+        onCheckedChange = { value -> viewModel.updateCarPlayDraft { it.copy(drivingRestrictionsEnabled = value) } },
+        enabled = enabled && !forcedRestrictions,
+        controlModifier = Modifier.testTag("carPlayDrivingRestrictions"),
+    ) {
+        Text("Vehicle-based UI restrictions")
+        SettingsHelp("When enabled, only fresh, valid vehicle Park unlocks the main-screen keyboard and lists. Missing or invalid gear stays restricted.")
+        if (forcedRestrictions) SettingsHelp("This build keeps restriction control enabled.")
     }
-
+    SettingsHelp("Always in Park is shared with Android Auto in Input. CarPlay applies it after reconnecting your phone.")
     SettingsHelp("Battery sharing and EV routing are managed in EV & routing.")
+}
 
+@Composable
+private fun CarPlayReceiverAddress(viewModel: SettingsViewModel, draft: CarPlaySettings, wireless: Boolean, enabled: Boolean) {
+    val invalid = CarPlayReceiverAddressPolicy.canonicalOrNull(draft.receiverAddress).let {
+        it == null || (wireless && it.isEmpty())
+    }
+    Column(Modifier.fillMaxWidth().testTag("carPlayReceiverAddress"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(value = draft.receiverAddress,
+            onValueChange = { value -> viewModel.updateCarPlayDraft { it.copy(receiverAddress = value) } },
+            enabled = enabled, singleLine = true, isError = invalid,
+            label = { Text(if (wireless) "Head unit Bluetooth MAC (required)" else "Head unit Bluetooth MAC (optional)") },
+            modifier = Modifier.fillMaxWidth().testTag("carPlayReceiverAddressField"))
+        if (invalid) SettingsHelp(
+            if (wireless) "Wireless CarPlay needs the car’s real Bluetooth MAC before connecting."
+            else "Enter the car’s real Bluetooth MAC or leave this blank.",
+            color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("carPlayReceiverAddressError"))
+        if (!wireless) SettingsHelp("Leave blank for the existing USB behavior. Bluetooth association over USB is unverified.")
+        SettingsHelp("On GM: Settings app → System → About → Bluetooth address. Use the car’s address, not the phone address or Wi-Fi BSSID. 02:00:00:00:00:00 is a placeholder.")
+    }
+}
+
+@Composable
+private fun CarPlayPhoneIp(viewModel: SettingsViewModel, draft: CarPlaySettings, enabled: Boolean) {
+    val invalid = (draft.sharedWifiOverride || draft.peerAddress.isNotBlank()) &&
+        !CarPlaySettingsPolicy.configuredEndpoint(draft.peerAddress, draft)
+    OutlinedTextField(value = draft.peerAddress,
+        onValueChange = { value -> viewModel.updateCarPlayDraft { it.copy(peerAddress = value) } }, enabled = enabled,
+        label = { Text(if (draft.sharedWifiOverride) "Phone numeric IP (required)" else "Phone numeric IP (optional)") },
+        isError = invalid, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("carPlayPhoneIp"),
+        supportingText = if (invalid) ({ Text("Enter the iPhone’s numeric IP matching the network’s address family.") }) else null)
+}
+
+@Composable
+private fun CarPlayManualNetwork(viewModel: SettingsViewModel, draft: CarPlaySettings, enabled: Boolean) {
+    HorizontalDivider()
+    Text("Manual network", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    SettingsHelp("Match the network your car is already using. OAL does not change the hotspot.")
+    SettingsToggleRow(label = "Use shared Wi-Fi / LAN instead of car hotspot", checked = draft.sharedWifiOverride,
+        onCheckedChange = { shared ->
+            viewModel.updateCarPlayDraft { current -> current.copy(sharedWifiOverride = shared,
+                interfaceName = if (current.interfaceName in listOf("wlan0", "ap_br_swlan0")) {
+                    if (shared) "wlan0" else "ap_br_swlan0"
+                } else current.interfaceName) }
+        }, enabled = enabled, controlModifier = Modifier.testTag("carPlaySharedWifiOverride")) {
+        Text("Use shared Wi-Fi / LAN instead of car hotspot")
+        if (draft.sharedWifiOverride) SettingsHelp("Enter the iPhone’s numeric IP on Connection setup.")
+    }
+    if (!draft.sharedWifiOverride) {
+        CarPlayPhoneIp(viewModel, draft, enabled)
+        SettingsHelp("A previously trusted iPhone can use the car hotspot without a manual phone IP. Pair in system Bluetooth settings and accept CarPlay on the iPhone if asked. Use a trusted network.")
+    }
+    Text("Address family", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("auto" to "Auto", "ipv4" to "IPv4", "ipv6" to "IPv6").forEach { (family, label) ->
+            FilterChip(selected = draft.networkFamily == family, enabled = enabled,
+                onClick = { viewModel.updateCarPlayDraft { it.copy(networkFamily = family) } },
+                label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp).testTag("carPlayFamily_$family"))
+        }
+    }
+    SettingsHelp(if (draft.sharedWifiOverride) "Auto uses IPv4. Match both endpoints when overriding."
+        else "Use IPv4 on the car hotspot. Replace saved IPv6 addresses with IPv4 or leave them blank.")
+    CarPlayField("Network interface", draft.interfaceName, enabled, Modifier.testTag("carPlayNetworkInterface")) { value ->
+        viewModel.updateCarPlayDraft { it.copy(interfaceName = value) }
+    }
+    if (draft.interfaceName.isBlank()) SettingsHelp("Enter the interface serving this network.", color = MaterialTheme.colorScheme.error)
+    CarPlayField("Exact local address (optional)", draft.localAddress, enabled) { value ->
+        viewModel.updateCarPlayDraft { it.copy(localAddress = value) }
+    }
+    if (draft.localAddress.isNotBlank() && !CarPlaySettingsPolicy.configuredEndpoint(draft.localAddress, draft)) {
+        SettingsHelp("Enter a local address matching this family and interface, or leave it blank.", color = MaterialTheme.colorScheme.error)
+    }
+    SettingsHelp("Leave the local address blank to use the interface’s address. OAL checks IPv6 scope automatically.")
+    if (!draft.sharedWifiOverride) {
+        CarPlayField("Existing AP frequency (MHz)", draft.apFrequencyMhz.toString(), enabled) { value ->
+            viewModel.updateCarPlayDraft { it.copy(apFrequencyMhz = value.toIntOrNull() ?: 0) }
+        }
+        Text("AP security", style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("wpa2" to "WPA2", "wpa3" to "WPA3").forEach { (security, label) ->
+                FilterChip(selected = draft.apSecurity == security, enabled = enabled,
+                    onClick = { viewModel.updateCarPlayDraft { it.copy(apSecurity = security) } },
+                    label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp).testTag("carPlayApSecurity_$security"))
+            }
+        }
+        SettingsHelp("Use the car hotspot’s actual frequency and security. These overrides do not change Android Auto WPP.")
+    } else SettingsHelp("Shared Wi-Fi uses the connected network’s frequency and security. Saved hotspot overrides are kept.")
+}
+
+@Composable
+private fun CarPlayScopedNetworkCredentials(viewModel: SettingsViewModel, draft: CarPlaySettings, enabled: Boolean) {
+    val passwordSaved by viewModel.carPlayPasswordSaved.collectAsStateWithLifecycle()
+    // Never restore a saved secret, or keep a draft in a Bundle.
     var password: String? by remember { mutableStateOf(viewModel.pendingCarPlayPassword()) }
-    var advanced by remember { mutableStateOf(false) }
-    var phoneMenu by remember { mutableStateOf(false) }
-    var phoneDetails by remember { mutableStateOf(false) }
-    var authenticationExpanded by remember { mutableStateOf(false) }
-    // Availability only; credentials are validated/installed by the connection owner, not Settings.
-    val bundledIdentityAvailable = remember(context) {
+    CarPlayField("Actual Wi-Fi SSID", draft.ssid, enabled) { value -> viewModel.updateCarPlayDraft { it.copy(ssid = value) } }
+    OutlinedTextField(value = password.orEmpty(), onValueChange = { password = it; viewModel.updateCarPlayPassword(it) }, enabled = enabled,
+        label = { Text(if (passwordSaved) "New passphrase (unchanged keeps saved)" else "Wi-Fi passphrase") },
+        supportingText = { Text("Stored encrypted and excluded from backups. Tap Save changes to store it.") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        visualTransformation = PasswordVisualTransformation(), singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag("carPlayPassphrase"))
+    if (passwordSaved) TextButton(onClick = { password = ""; viewModel.updateCarPlayPassword("") }, enabled = enabled,
+        modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear saved passphrase on Save changes") }
+}
+
+@Composable
+private fun bundledCarPlayIdentityAvailable(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
         runCatching { context.assets.list("offline-mfi").orEmpty().toSet()
             .containsAll(listOf("identity.pk8", "certificate.p7b")) }.getOrDefault(false)
     }
+}
+
+@Composable
+private fun CarPlayAuthenticationRecovery(viewModel: SettingsViewModel, enabled: Boolean) {
+    val identityReady by viewModel.carPlayIdentityReady.collectAsStateWithLifecycle()
+    val bundledIdentityAvailable = bundledCarPlayIdentityAvailable()
+    val importing by viewModel.carPlayCredentialImportBusy.collectAsStateWithLifecycle()
+    val importStatus by viewModel.carPlayCredentialImportStatus.collectAsStateWithLifecycle()
     var setupHelp by remember { mutableStateOf(false) }
     var selectedKey by remember { mutableStateOf<android.net.Uri?>(null) }
     var selectedCertificate by remember { mutableStateOf<android.net.Uri?>(null) }
-    val importing by viewModel.carPlayCredentialImportBusy.collectAsStateWithLifecycle()
-    val importStatus by viewModel.carPlayCredentialImportStatus.collectAsStateWithLifecycle()
     var pickerError by remember { mutableStateOf(false) }
     val keyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         selectedKey = uri // Temporary URI grant only; no raw key, filename or persisted grant.
@@ -155,155 +326,18 @@ fun CarPlaySettingsSection(viewModel: SettingsViewModel) {
     val certificatePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         selectedCertificate = uri
     }
-    LaunchedEffect(settings.enabled) { viewModel.refreshCarPlaySetup() }
-
-    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (draft.connectionMode == "wireless") {
-            Text("Paired iPhone", style = MaterialTheme.typography.titleMedium)
-            Text("Pair your iPhone in GM / iPhone Bluetooth settings. No extra OAL pairing is needed.",
-                style = MaterialTheme.typography.bodyMedium)
-            val selected = CarPlaySettingsPolicy.selectedPhone(draft.phoneAddress, phones)
-            Column {
-                OutlinedButton(onClick = { phoneMenu = true }, enabled = !saving,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("carPlayPhone")) {
-                    Text(selected?.let { it.name.ifBlank { it.address } }
-                        ?: if (draft.phoneAddress.isEmpty()) "Select a paired phone" else "Saved phone unavailable — select a paired phone")
-                }
-                DropdownMenu(expanded = phoneMenu, onDismissRequest = { phoneMenu = false }) {
-                    DropdownMenuItem(text = { Text("No phone selected") }, onClick = {
-                        viewModel.updateCarPlayDraft { it.copy(phoneAddress = "") }; phoneMenu = false
-                    })
-                    phones.forEach { phone ->
-                        DropdownMenuItem(text = { Text(phone.name.ifBlank { phone.address }) }, onClick = {
-                            viewModel.updateCarPlayDraft { it.copy(phoneAddress = phone.address) }; phoneMenu = false
-                        })
-                    }
-                }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT) }) { Text("Refresh phones") }
-                OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text("Bluetooth settings") }
-            }
-            TextButton(onClick = { phoneDetails = !phoneDetails }) { Text(if (phoneDetails) "Hide phone details" else "Phone details") }
-            if (phoneDetails) {
-                phones.forEach { phone ->
-                    OutlinedButton(onClick = {
-                        viewModel.updateCarPlayDraft { it.copy(phoneAddress = phone.address) }
-                        phoneMenu = false
-                    }, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                        Text("${phone.name.ifBlank { "Unnamed phone" }} · ${phone.address}",
-                            style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                SettingsHelp("Select the paired iPhone OAL should use. The saved Bluetooth address identifies it; a name alone does not establish trust.")
-            }
-        }
-        HorizontalDivider()
-        TextButton(onClick = { authenticationExpanded = !authenticationExpanded },
-            modifier = Modifier.testTag("carPlayAuthentication")) {
-            Text(if (authenticationExpanded) "Hide authentication" else "Authentication")
-        }
-        if (authenticationExpanded) {
-            Text(when {
-                identityReady -> "Authentication configured on this head unit."
-                bundledIdentityAvailable -> "Authentication bundled; validated on first connect."
-                else -> "This build has no bundled authentication. Import a compatible identity below."
-            }, style = MaterialTheme.typography.bodyMedium)
-            Text("Import is for setup or recovery. It does not pair your iPhone.", style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(onClick = { setupHelp = true }, enabled = !saving && !importing) {
-                Text(if (identityReady || bundledIdentityAvailable) "Replace authentication identity" else "Import authentication identity")
-            }
-            if (importStatus.isNotEmpty()) Text(importStatus, style = MaterialTheme.typography.bodyMedium)
-        }
-        if (draft.connectionMode == "wireless") {
-            TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide advanced" else "Advanced network") }
-        }
-        if (advanced && draft.connectionMode == "wireless") {
-            Text(CarPlaySettingsPolicy.requiredAction(draft, phones, identityReady || bundledIdentityAvailable, passwordSaved),
-                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("carPlayRequiredAction"))
-            Text("Use your car hotspot's actual details. OAL does not change the hotspot.",
-                style = MaterialTheme.typography.bodyMedium)
-            SettingsToggleRow(label = "Use shared Wi-Fi / LAN instead of car AP",
-                checked = draft.sharedWifiOverride,
-                onCheckedChange = {
-                    val shared = it
-                    viewModel.updateCarPlayDraft { current -> current.copy(sharedWifiOverride = shared,
-                        interfaceName = if (current.interfaceName in listOf("wlan0", "ap_br_swlan0")) {
-                            if (shared) "wlan0" else "ap_br_swlan0"
-                        } else current.interfaceName) }
-                },
-                enabled = !saving,
-            ) {
-                Text("Use shared Wi-Fi / LAN instead of car AP")
-            }
-            SettingsGroup {
-                Text("Address family", style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("auto" to "Auto", "ipv4" to "IPv4", "ipv6" to "IPv6").forEach { (family, label) ->
-                        FilterChip(selected = draft.networkFamily == family, enabled = !saving,
-                            onClick = { viewModel.updateCarPlayDraft { it.copy(networkFamily = family) } },
-                            label = { Text(label) }, modifier = Modifier.testTag("carPlayFamily_$family"))
-                    }
-                }
-                SettingsHelp("Auto uses IPv6 on the car hotspot and IPv4 on shared LAN. Match both endpoints when overriding.")
-            }
-
-            SettingsGroup {
-                CarPlayField(if (draft.sharedWifiOverride) "Phone numeric IP (required)" else "Phone numeric IP (optional)",
-                    draft.peerAddress, !saving) { value -> viewModel.updateCarPlayDraft { it.copy(peerAddress = value) } }
-                if (!draft.sharedWifiOverride) {
-                    SettingsHelp("Leave phone IP empty for first connection or a previously trusted iPhone. Pair in system Bluetooth settings and accept CarPlay on the iPhone. Use a trusted hotspot for first setup.")
-                }
-            }
-
-            CarPlayField("Network interface", draft.interfaceName, !saving) { value -> viewModel.updateCarPlayDraft { it.copy(interfaceName = value) } }
-            SettingsGroup {
-                CarPlayField("Exact local address (optional)", draft.localAddress, !saving) { value ->
-                    viewModel.updateCarPlayDraft { it.copy(localAddress = value) }
-                }
-                SettingsHelp("Leave local address empty to use this interface's address. OAL checks IPv6 scope automatically.")
-            }
-
-            if (!draft.sharedWifiOverride) {
-                CarPlayField("Existing AP frequency (MHz)", draft.apFrequencyMhz.toString(), !saving) { value ->
-                    viewModel.updateCarPlayDraft { it.copy(apFrequencyMhz = value.toIntOrNull() ?: 0) }
-                }
-                Text("AP security", style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("wpa2" to "WPA2", "wpa3" to "WPA3").forEach { (security, label) ->
-                        FilterChip(selected = draft.apSecurity == security, enabled = !saving,
-                            onClick = { viewModel.updateCarPlayDraft { it.copy(apSecurity = security) } },
-                            label = { Text(label) }, modifier = Modifier.testTag("carPlayApSecurity_$security"))
-                    }
-                }
-                Text("Match the actual car AP frequency and security; these CarPlay overrides never change Android Auto WPP settings.", style = MaterialTheme.typography.bodyMedium)
-            } else {
-                Text("Shared Wi-Fi uses the connected network's actual frequency and security; saved car AP overrides are retained.", style = MaterialTheme.typography.bodyMedium)
-            }
-            CarPlayField("Actual Wi-Fi SSID", draft.ssid, !saving) { value -> viewModel.updateCarPlayDraft { it.copy(ssid = value) } }
-            OutlinedTextField(value = password ?: "", onValueChange = { password = it; viewModel.updateCarPlayPassword(it) }, enabled = !saving,
-                label = { Text(if (passwordSaved) "New passphrase (unchanged keeps saved)" else "Wi-Fi passphrase") },
-                supportingText = { Text("Stored encrypted, excluded from backups. Tap Save changes to store it.") },
-                visualTransformation = PasswordVisualTransformation(), singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("carPlayPassphrase"))
-            if (passwordSaved) TextButton(onClick = { password = ""; viewModel.updateCarPlayPassword("") }, enabled = !saving) { Text("Clear saved passphrase on Save changes") }
-        }
-        // One existing saved value applies to both CarPlay transports, not Android Auto.
-        SettingsGroup {
-            CarPlayField("Head unit Bluetooth MAC (USB and wireless)", draft.receiverAddress, !saving) { value ->
-                viewModel.updateCarPlayDraft { it.copy(receiverAddress = value) }
-            }
-            Text(if (draft.connectionMode == "usb")
-                "Optional for USB. Leave empty to preserve existing USB behavior. Bluetooth association effects are unverified."
-                else "Required for wireless CarPlay.", style = MaterialTheme.typography.bodyMedium)
-            SettingsHelp("On GM, open the car's Settings app → System → About, then scroll to Bluetooth address. Enter that address, not the phone address or Wi-Fi BSSID. Android's 02:00:00:00:00:00 placeholder cannot be used.")
-            Text("Save changes, then reconnect your phone.", style = MaterialTheme.typography.bodyMedium)
-        }
-
-        if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium)
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Text("Android Auto settings below apply only to Android phones.", style = MaterialTheme.typography.bodyMedium)
+    LaunchedEffect(viewModel) { viewModel.refreshCarPlaySetup() }
+    Text("CarPlay authentication", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    SettingsHelp(when {
+        identityReady -> "Authentication is configured on this head unit."
+        bundledIdentityAvailable -> "Authentication is bundled and checked on first connect."
+        else -> "If this head unit has no authentication identity, import one to connect."
+    })
+    OutlinedButton(onClick = { setupHelp = true }, enabled = enabled && !importing,
+        modifier = Modifier.heightIn(min = 48.dp).testTag("carPlayAuthentication")) {
+        Text(if (identityReady || bundledIdentityAvailable) "Replace authentication identity" else "Import authentication identity")
     }
+    if (importStatus.isNotEmpty()) SettingsHelp(importStatus)
     if (setupHelp) {
         OalAlertDialog(onDismissRequest = {
             if (!importing) { setupHelp = false; selectedKey = null; selectedCertificate = null }
@@ -326,7 +360,7 @@ fun CarPlaySettingsSection(viewModel: SettingsViewModel) {
                     if (importStatus.isNotEmpty()) Text(importStatus)
                 }
             }, confirmButton = {
-                TextButton(enabled = !saving && !importing && selectedKey != null && selectedCertificate != null,
+                TextButton(enabled = enabled && !importing && selectedKey != null && selectedCertificate != null,
                     onClick = {
                         viewModel.importCarPlayCredentials(requireNotNull(selectedKey), requireNotNull(selectedCertificate))
                         selectedKey = null; selectedCertificate = null
@@ -606,7 +640,13 @@ fun CarPlayVideoSettingsSection(viewModel: SettingsViewModel) {
     }
 }
 @Composable
-private fun CarPlayField(label: String, value: String, enabled: Boolean, onValueChange: (String) -> Unit) {
+private fun CarPlayField(
+    label: String,
+    value: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onValueChange: (String) -> Unit,
+) {
     OutlinedTextField(value = value, onValueChange = onValueChange, enabled = enabled,
-        label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth().then(modifier))
 }

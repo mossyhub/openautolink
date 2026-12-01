@@ -11,10 +11,7 @@ import androidx.compose.ui.unit.dp
 
 /** Protocol scope is visible even when disconnected or projecting the other protocol. */
 @Composable
-internal fun AudioMicrophoneSettings(source: String, onSourceChange: (String) -> Unit,
-    bindings: AudioSettingsBindings? = null) {
-    AudioSectionTitle("Microphone")
-    AudioSectionTitle("Android Auto")
+internal fun AndroidAutoMicrophoneSettings(source: String, onSourceChange: (String) -> Unit) {
     SettingsGroup {
         Text("Assistant microphone", style = MaterialTheme.typography.titleMedium)
         AudioChoice("Car", source == "car", "micSource_car") { onSourceChange("car") }
@@ -22,7 +19,10 @@ internal fun AudioMicrophoneSettings(source: String, onSourceChange: (String) ->
     }
 
     AudioReadOnlyRow("Calls", "Car Bluetooth")
-    AudioSectionTitle("CarPlay")
+}
+
+@Composable
+internal fun CarPlayMicrophoneSettings(bindings: AudioSettingsBindings?) {
     SettingsGroup {
         AudioReadOnlyRow("Calls and Siri", "Car microphone")
         if (!bindings?.microphoneMessage.isNullOrBlank()) Text(bindings!!.microphoneMessage,
@@ -32,7 +32,6 @@ internal fun AudioMicrophoneSettings(source: String, onSourceChange: (String) ->
                 modifier = Modifier.heightIn(min = 48.dp).testTag("carPlayMicrophoneAction")) { Text(label) }
         }
     }
-
 }
 
 @Composable

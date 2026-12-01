@@ -77,7 +77,7 @@ class TelecomAccountExportTest {
             val held=plan.copy(selected=plan.selected.map {it.copy(source=observed)})
             val error=assertThrows(java.io.IOException::class.java) {LogUploadArchive.create(held,app.cacheDir).close()}
             assertEquals("log changed during snapshot",error.message)
-            assertTrue(error.stackTrace.any {it.fileName=="LogUploadArchive.kt" && it.lineNumber==163})
+            assertTrue(error.stackTrace.any {it.fileName=="LogUploadArchive.kt" && it.lineNumber==167})
             assertTrue(target.readText().contains("actor=AUTHORITY state=UNKNOWN"))
             assertFalse(target.readText().contains("phone-resume"))
         } finally {release.countDown();assertTrue(native.flush())}

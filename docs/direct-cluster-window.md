@@ -4,6 +4,8 @@ Direct video is the standard optional secondary-video Surface provider for Andro
 
 ## Use
 
+[Watch the driver-display setup and Directions area walkthroughs](settings-walkthroughs.md#driver-display).
+
 In **Settings → Secondary Displays**, turn on **Driver-display video**, choose the AA display role if needed, then tap **Save changes**. The connected Android Auto or CarPlay session supplies the video. Wireless follows the existing reconnect transaction; USB requires unplugging and reconnecting. Opening Settings or changing a draft never starts video. Saving with video off selects native guidance and disables physical video-output flags; saving with video on enables only the selected target. Saved roles and custom geometry are preserved.
 
 Direct video admits one output per connection; other saved output choices are retained. CarPlay withholds its alternate offer when more than one eligible output is enabled. The nonexported Activity is launched once on the selected actual non-default display, after an ordinary public start-allowed check. It rechecks its actual display, current identity/attachment epoch, public validity and Surface. Private, unavailable, ambiguous and denied targets fail closed. No numeric display-2 assumption, vehicle calibration database, build allowlist, privileged Binder, OEM plugin, overlay permission, fixed activity mode, forced foreground, or second projection receiver is used.
@@ -26,7 +28,7 @@ Under **Android Auto display mode**, enable **Custom Android Auto density** to a
 
 This is a draft until **Save changes**. Wireless applies it through the normal reconnect transaction; USB requires unplugging and reconnecting. The density is frozen when the next session is prepared. Opening Settings or moving the slider does not change the active stream or start video.
 
-The setting affects only the selected Android Auto secondary display. It does not change the main AA feed, CarPlay, the AA Cluster/Auxiliary role, the Directions area, or the full output window. Logical UI density is separate from physical-density metadata. Video remains 1280×720 with the existing aspect crop; higher-resolution secondary video is not part of this control. Navigation apps may rearrange information at different densities. This is not a map-camera zoom control, and the final appearance depends on the phone and navigation app.
+The setting affects only the selected Android Auto secondary display. It does not change the main AA feed, CarPlay, the AA Cluster/Auxiliary role, the Directions area, or the full output window. Logical UI density is separate from physical-density metadata. It does not change the video size: that is the separate [Android Auto video resolution](secondary-presentation.md#higher-resolution-android-auto-video) choice, which scales the density reported to the phone so text and cards keep their size. Navigation apps may rearrange information at different densities. This is not a map-camera zoom control, and the final appearance depends on the phone and navigation app.
 
 ## Hidden and returning windows
 

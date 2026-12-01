@@ -34,6 +34,8 @@ class OalApplication : Application() {
     internal var carBluetoothConnectionObserver:
         com.openautolink.app.transport.bluetooth.CarBluetoothConnectionObserver? = null
         private set
+    internal var gmConnectedPhoneSource: com.openautolink.app.transport.bluetooth.GmConnectedPhoneSource? = null
+        private set
 
     companion object {
         private const val CRASH_FILE = "oal-crash.txt"
@@ -96,6 +98,9 @@ class OalApplication : Application() {
             com.openautolink.app.data.AppPreferences.getInstance(this).carPlayEnabled,
             carBluetoothObservationScope,
         ).also { it.start() }
+
+        // Independent process-owned, protected GM connection events for automatic projection.
+        gmConnectedPhoneSource = com.openautolink.app.transport.bluetooth.GmConnectedPhoneSource.startIfSupported(this)
 
         // Android Auto Wireless BT advertiser.
         //

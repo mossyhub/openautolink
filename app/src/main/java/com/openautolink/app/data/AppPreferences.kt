@@ -29,7 +29,10 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "settings",
+    produceMigrations = { context -> listOf(DisplayModeInstallMigration.forContext(context)) },
+)
 
 // Not a data class: do not generate a credential-bearing toString().
 internal class EvContributionScope(
@@ -50,23 +53,54 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
     /** One process-owned observer per preference store. No optimistic wireless default. */
     val projectionConnectionPolicy = com.openautolink.app.transport.ProjectionConnectionPolicy()
     private val connectionPolicyScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private val connectionPublicationLock = Any()
+    private var publishedConnectionRevision = -1L
     init {
         connectionPolicyScope.launch {
             try {
-                dataStore.data.collect { projectionConnectionPolicy.observe(it[WIRED_ONLY] ?: false) }
+                dataStore.data.collect(::publishConnectionAdmission)
             } catch (failure: Exception) {
                 projectionConnectionPolicy.unavailable()
             }
         }
     }
+
+    private fun publishConnectionAdmission(row: Preferences) = synchronized(connectionPublicationLock) {
+        val revision = row[CONNECTION_ADMISSION_REVISION] ?: 0L
+        // The committed edit may reach us before the collector drains an older snapshot.
+        if (revision < publishedConnectionRevision) return@synchronized
+        publishedConnectionRevision = revision
+        val wired = row[WIRED_ONLY] ?: false
+        val aa = row[ANDROID_AUTO_ENABLED] ?: true
+        val ask = row[ASK_AT_STARTUP] ?: false
+        val cp = if (ask && aa && !wired) CarPlaySettings.decode(row[CARPLAY_SETTINGS]) else null
+        val bothWireless = cp?.enabled == true && cp.connectionMode == "wireless" &&
+            cp.phoneAddress.isNotBlank() && row[DIRECT_TRANSPORT] != DIRECT_TRANSPORT_USB
+        projectionConnectionPolicy.observe(wired, aa, askAtStartup = ask, askForWirelessProtocol = bothWireless)
+    }
+
+    private fun MutablePreferences.advanceConnectionAdmissionRevision() {
+        val revision = this[CONNECTION_ADMISSION_REVISION] ?: 0L
+        check(revision < Long.MAX_VALUE)
+        this[CONNECTION_ADMISSION_REVISION] = revision + 1
+    }
+
     val wiredOnly: Flow<Boolean> = dataStore.data.map { it[WIRED_ONLY] ?: false }
     suspend fun setWiredOnly(enabled: Boolean) {
-        dataStore.edit { it[WIRED_ONLY] = enabled }
+        dataStore.edit {
+            if ((it[WIRED_ONLY] ?: false) != enabled) it.advanceConnectionAdmissionRevision()
+            it[WIRED_ONLY] = enabled
+        }
         // Save cannot return while a stale in-memory snapshot still grants wireless admission.
         kotlinx.coroutines.withTimeout(5_000) {
             projectionConnectionPolicy.state.first { it.loaded && it.wiredOnly == enabled }
         }
     }
+    /** The shared UI opts in both wireless paths explicitly. USB-only preserves their setup. */
+    internal suspend fun saveConnectionTransport(wired: Boolean) {
+        saveProjectionAdmission(wired = wired)
+    }
+
     val effectiveDirectTransport: Flow<String> = dataStore.data.map {
         if (it[WIRED_ONLY] == true || it[DIRECT_TRANSPORT] == DIRECT_TRANSPORT_USB) DIRECT_TRANSPORT_USB else DIRECT_TRANSPORT_WPP
     }
@@ -242,6 +276,7 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
          */
         val WPP_AP_INTERFACE = stringPreferencesKey("wpp_ap_interface")
 
+
         /**
          * Exact frequency (MHz) of the car's hotspot, e.g. 5805. 0 = auto.
          *
@@ -281,6 +316,9 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         // Intended for bench/diagnostic use and for head units whose VHAL never
         // reports a usable gear. See issue #61.
         val WIRED_ONLY = booleanPreferencesKey("wired_only")
+        private val ANDROID_AUTO_ENABLED = booleanPreferencesKey("android_auto_enabled")
+        private val ASK_AT_STARTUP = booleanPreferencesKey("ask_wireless_phone_at_startup")
+        private val CONNECTION_ADMISSION_REVISION = longPreferencesKey("connection_admission_revision")
         val ALWAYS_IN_PARK = booleanPreferencesKey("always_in_park")
         val CLUSTER_NAVIGATION = booleanPreferencesKey("cluster_navigation")
         val CLUSTER_DISPLAY_MODE = stringPreferencesKey("cluster_display_mode_v1")
@@ -458,7 +496,7 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         const val DEFAULT_VIDEO_SEED_THRESHOLD_VP9 = SeedIdrThresholds.DEFAULT_VP9_BYTES
         const val DEFAULT_VIDEO_FPS = 60
         const val DEFAULT_GAL_VERSION = "6.0"
-        const val DEFAULT_DISPLAY_MODE = "fullscreen_immersive"
+        const val DEFAULT_DISPLAY_MODE = "system_ui_visible"
         const val DEFAULT_OAL_UI_SCALE_PERCENT = 125
 
         /** Clamp out-of-range values and snap old/corrupt values to the nearest choice. */
@@ -640,6 +678,52 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         }
     }
 
+    /** Atomically commit the phone-mode choice with the matching CarPlay configuration.
+     * Wait for the process-owned AA admission view before the caller may reconnect. */
+    internal suspend fun savePhoneProjectionMode(
+        mode: PhoneProjectionMode,
+        transform: (CarPlaySettings) -> CarPlaySettings,
+        beforeWrite: (CarPlaySettings) -> Unit,
+    ) {
+        saveProjectionAdmission(androidAuto = mode.androidAuto,
+            transformCarPlay = { transform(it).copy(enabled = mode.carPlay) },
+            validate = { next, _ -> beforeWrite(next) })
+    }
+
+    /** Final shared Save write. Validation and failures precede publication; there is no fallible
+     * observer wait after the edit. The returned flag is the actual wired-only transition. */
+    internal suspend fun saveProjectionAdmission(
+        androidAuto: Boolean? = null,
+        wired: Boolean? = null,
+        directTransport: String? = null,
+        askAtStartup: Boolean? = null,
+        transformCarPlay: (CarPlaySettings) -> CarPlaySettings = { it },
+        validate: (CarPlaySettings, Boolean) -> Unit = { _, _ -> },
+    ): Boolean {
+        var wiredChanged = false
+        val committed = dataStore.edit { prefs ->
+            val stored = CarPlaySettings.decode(prefs[CARPLAY_SETTINGS])
+            val next = transformCarPlay(stored).let { edited ->
+                edited.copy(connectionMode = if (wired == false) "wireless" else edited.connectionMode,
+                    alwaysInPark = stored.alwaysInPark)
+            }
+            val previousWired = prefs[WIRED_ONLY] ?: false
+            validate(next, wired ?: previousWired)
+            wiredChanged = wired != null && wired != previousWired
+            val aaChanged = androidAuto != null && androidAuto != (prefs[ANDROID_AUTO_ENABLED] ?: true)
+            if (wiredChanged || aaChanged || askAtStartup != null && (prefs[ASK_AT_STARTUP] ?: false) != askAtStartup) prefs.advanceConnectionAdmissionRevision()
+            if (askAtStartup != null) prefs[ASK_AT_STARTUP] = askAtStartup
+            if (wired != null) prefs[WIRED_ONLY] = wired
+            if (androidAuto != null) prefs[ANDROID_AUTO_ENABLED] = androidAuto
+            // An explicit per-protocol AA choice takes precedence over the shared wireless default.
+            val nextDirect = directTransport ?: DIRECT_TRANSPORT_WPP.takeIf { wired == false }
+            if (nextDirect != null) prefs[DIRECT_TRANSPORT] = nextDirect
+            if (next != stored) prefs[CARPLAY_SETTINGS] = CarPlaySettings.encode(next)
+        }
+        publishConnectionAdmission(committed)
+        return wiredChanged
+    }
+
     suspend fun setCarPlaySettings(settings: CarPlaySettings) {
         dataStore.edit { it[CARPLAY_SETTINGS] = CarPlaySettings.encode(settings) }
     }
@@ -674,9 +758,14 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         GalProtocolPolicy.resolvePersistedVersion(prefs[GAL_VERSION])
     }
 
-    val displayMode: Flow<String> = dataStore.data.map { prefs ->
-        prefs[DISPLAY_MODE] ?: DEFAULT_DISPLAY_MODE
+    data class DisplayModePreference(val mode: String, val explicitlySaved: Boolean)
+    val displayModePreference: Flow<DisplayModePreference> = dataStore.data.map { prefs ->
+        DisplayModePreference(
+            prefs[DISPLAY_MODE] ?: prefs[DisplayModeInstallMigration.INHERITED_MODE] ?: DEFAULT_DISPLAY_MODE,
+            DISPLAY_MODE in prefs,
+        )
     }
+    val displayMode: Flow<String> = displayModePreference.map { it.mode }
 
     val oalUiScalePercent: Flow<Int> = dataStore.data.map { prefs ->
         normalizeOalUiScalePercent(prefs[OAL_UI_SCALE_PERCENT] ?: DEFAULT_OAL_UI_SCALE_PERCENT)
@@ -735,6 +824,7 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
     val wppChannelMhz: Flow<Int> = dataStore.data.map { prefs ->
         prefs[WPP_CHANNEL_MHZ] ?: 0
     }
+
 
     /** Interface whose IPv4 is advertised to the phone. */
     val wppApInterface: Flow<String> = dataStore.data.map { prefs ->
@@ -928,25 +1018,18 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         prefs[VIEWPORT_ASPECT_RATIO_LOCKED] ?: DEFAULT_VIEWPORT_ASPECT_RATIO_LOCKED
     }
 
+    /** One atomic edit of the common wireless network; null leaves that credential untouched. */
+    suspend fun setCommonWifi(ssid: String?, password: String?) {
+        dataStore.edit { prefs ->
+            if (ssid != null) prefs[HOTSPOT_SSID] = ssid
+            if (password != null) prefs[HOTSPOT_PASSWORD] = password
+        }
+    }
+
     suspend fun setHotspotSsid(ssid: String) {
         dataStore.edit { it[HOTSPOT_SSID] = ssid }
     }
 
-    /** Store a received network identity as one snapshot; SSIDs are not trimmed. */
-    suspend fun setWppConfig(
-        ssid: String,
-        bssid: String,
-        applyIfCurrent: (() -> Unit) -> Boolean,
-    ): Boolean {
-        var applied = false
-        dataStore.edit { prefs ->
-            applied = applyIfCurrent {
-                prefs[HOTSPOT_SSID] = ssid
-                prefs[WPP_BSSID] = bssid.trim()
-            }
-        }
-        return applied
-    }
 
     suspend fun setWppBssid(bssid: String) {
         dataStore.edit { it[WPP_BSSID] = bssid.trim() }

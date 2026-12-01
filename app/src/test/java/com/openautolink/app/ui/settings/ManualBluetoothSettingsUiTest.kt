@@ -41,30 +41,43 @@ class ManualBluetoothSettingsUiTest {
         compose.setContent { MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) { CarPlaySettingsSection(vm) } } }
         for (mode in listOf("usb", "wireless", "usb")) {
             compose.runOnIdle { settings.value = settings.value.copy(connectionMode = mode) }
-            compose.onAllNodesWithText("Head unit Bluetooth MAC (USB and wireless)").assertCountEquals(1)
+            val requirement = if (mode == "wireless") "required" else "optional"
+            compose.onAllNodesWithTag("carPlayReceiverAddressField").assertCountEquals(1)
+            compose.onNodeWithText("Head unit Bluetooth MAC ($requirement)").performScrollTo().assertIsDisplayed()
             compose.onNode(hasSetTextAction() and hasText("AA:BB:CC:DD:EE:10")).performScrollTo().assertIsDisplayed()
         }
         verify(exactly = 0) { vm.updateBtMacOverride(any()) }
     }
-    @Test fun existingFieldLivesOutsideEveryWirelessConditionalAndIsNotDuplicated() {
+    @Test fun wirelessConnectionSettingsDoNotContainTheCarPlayAudioRoute() {
+        val vm = mockk<SettingsViewModel>(relaxed = true)
+        val settings = MutableStateFlow(CarPlaySettings(connectionMode = "wireless"))
+        every { vm.wiredOnly } returns MutableStateFlow(false)
+        every { vm.carPlaySettings } returns settings
+        every { vm.carPlayPhones } returns MutableStateFlow(emptyList())
+        every { vm.carPlayIdentityReady } returns MutableStateFlow(false)
+        every { vm.carPlayPasswordSaved } returns MutableStateFlow(false)
+        every { vm.carPlaySettingsStatus } returns MutableStateFlow("")
+        every { vm.carPlaySettingsSaving } returns MutableStateFlow(false)
+        every { vm.carPlaySettingsLoaded } returns MutableStateFlow(true)
+        every { vm.carPlayCredentialImportBusy } returns MutableStateFlow(false)
+        every { vm.carPlayCredentialImportStatus } returns MutableStateFlow("")
+        every { vm.pendingCarPlayPassword() } returns null
+        compose.setContent { MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) { CarPlaySettingsSection(vm) } } }
+        compose.onNodeWithTag("carPlayPhone").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("hotspotBluetoothAudio").assertDoesNotExist()
+        compose.onNodeWithTag("hotspotCarPlayAudio").assertDoesNotExist()
+        verify(exactly = 0) { vm.updateCarPlayDraft(any()) }
+    }
+
+    @Test fun oneFieldDefinitionIsUsedByWirelessEssentialsAndWiredAdvanced() {
         val root = generateSequence(File(System.getProperty("user.dir")!!)) { it.parentFile }
             .first { File(it, "app/src/main").isDirectory }
         val source = File(root, "app/src/main/java/com/openautolink/app/ui/settings/CarPlaySettings.kt").readText()
-        assertEquals(1, Regex("Head unit Bluetooth MAC").findAll(source).count())
-        val field = source.indexOf("CarPlayField(\"Head unit Bluetooth MAC")
-        assertTrue(field >= 0)
-        for (condition in listOf("if (draft.connectionMode == \"wireless\") {", "if (advanced && draft.connectionMode == \"wireless\") {")) {
-            var from = 0
-            while (true) {
-                val start = source.indexOf(condition, from)
-                if (start < 0) break
-                var end = source.indexOf('{', start) + 1
-                var depth = 1
-                while (depth > 0) { when (source[end++]) { '{' -> depth++; '}' -> depth-- } }
-                assertFalse("Shared field is still inside wireless-only conditional", field in start until end)
-                from = end
-            }
-        }
+        assertEquals(1, Regex("testTag\\(\"carPlayReceiverAddressField\"\\)").findAll(source).count())
+        val essentials = source.substringAfter("internal fun CarPlayConnectionEssentials(").substringBefore("internal fun ConnectionBluetoothSettings(")
+        val advanced = source.substringAfter("internal fun CarPlayConnectionAdvanced(").substringBefore("private fun CarPlayReceiverAddress(")
+        assertTrue(essentials.contains("CarPlayReceiverAddress(viewModel, draft, wireless = true"))
+        assertTrue(advanced.contains("if (!wireless) CarPlayReceiverAddress(viewModel, draft, wireless = false"))
         assertTrue(source.contains("Settings app → System → About"))
         assertTrue(source.contains("not the phone address or Wi-Fi BSSID"))
     }

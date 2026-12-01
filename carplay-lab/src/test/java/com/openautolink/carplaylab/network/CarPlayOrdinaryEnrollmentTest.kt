@@ -90,6 +90,40 @@ class CarPlayOrdinaryEnrollmentTest {
         assertNotNull(accepted.authenticatedBinding(good))
     }
 
+
+    @Test fun emptyTrustListenerKeepsPairSetupClosedUntilRequestAuthorization() {
+        var now = 0L
+        val admission = CarPlayPeerAdmission(CarPlayNetworkSelection(local, 1, null), emptySet(),
+            trustedOnly = true, enrollmentWindowMillis = 120_000, nanoTime = { now },
+            deferEnrollmentAuthorization = true)
+        now = 200_000_000_000L
+        repeat(40) { assertFalse(admission.claim(Any(), peer, local)) }
+        val token = Any()
+        assertFalse(admission.allowsPairSetup(token))
+        assertFalse(admission.persistEnrollment(token, "first", key(), PairingStore()))
+        admission.authorizeEnrollment(120_000)
+        assertTrue("Pre-consent connections must not spend any owner attempts", admission.claim(token, peer, local))
+        assertTrue(admission.allowsPairSetup(token))
+        val store = PairingStore()
+        assertTrue(admission.persistEnrollment(token, "first", key(), store))
+        assertNull(admission.authenticatedBinding(token))
+        assertTrue(admission.authenticate(token, "first"))
+    }
+
+    @Test fun trustedReconnectNeedsNoEnrollmentWindowButNewControllerDoes() {
+        val store = PairingStore().also { it.save("trusted", key()) }
+        val admission = CarPlayPeerAdmission(CarPlayNetworkSelection(local, 1, null), setOf("trusted"), trustedOnly = true)
+        val reconnect = Any()
+        assertTrue(admission.claim(reconnect, peer, local))
+        assertTrue(admission.authenticate(reconnect, "trusted"))
+        assertFalse(admission.persistEnrollment(reconnect, "new", key(), store))
+        admission.release(reconnect)
+        admission.authorizeEnrollment(120_000)
+        val addition = Any()
+        assertTrue(admission.claim(addition, peer, local))
+        assertTrue(admission.persistEnrollment(addition, "new", ByteArray(32) { 2 }, store))
+    }
+
     @Test fun manualAddressStillNeedsWindowAndRejectsOtherSources() {
         val admission = CarPlayPeerAdmission(CarPlayNetworkSelection(local, 1, peer), emptySet(),
             trustedOnly = true, enrollmentWindowMillis = 120_000)

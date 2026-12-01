@@ -35,6 +35,8 @@ import com.openautolink.app.diagnostics.LogUploader
 import com.openautolink.app.diagnostics.UploadFailureCode
 import com.openautolink.app.diagnostics.UploadResult
 import com.openautolink.app.diagnostics.LogcatCapture
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -47,8 +49,16 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import com.openautolink.app.transport.bluetooth.AaWirelessBtControl
+import com.openautolink.app.transport.bluetooth.GmConnectedPhoneSource
+import com.openautolink.app.transport.bluetooth.VehiclePhoneHandoffState
+import com.openautolink.app.transport.bluetooth.VehiclePhoneWppGate
 
 data class ProjectionUiState(
+    val androidAutoEnabled: Boolean = true,
+    val showWirelessStartupChoice: Boolean = false,
+    val preparingWirelessCarPlay: Boolean = false,
     val sessionState: SessionState = SessionState.IDLE,
     val statusMessage: String = "Ready",
     val phoneName: String? = null,
@@ -103,6 +113,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
 
     companion object {
         private const val TAG = "ProjectionViewModel"
+        private const val GM_PHONE_WAITING = "Waiting for a wireless phone"
     }
 
     private val preferences = AppPreferences.getInstance(application)
@@ -111,6 +122,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
     private val connectivityManager = application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val sessionManager = SessionManager.getInstance(viewModelScope, application, audioManager)
     private val _carPlayState = MutableStateFlow(com.openautolink.app.carplay.CarPlayUiState())
+    private val carPlayAttemptEpoch = java.util.concurrent.atomic.AtomicLong()
     val carPlayState = _carPlayState.asStateFlow()
     /** Actual optional output receipts; host/phone/decoded/presented remain separate. */
     val carPlayClusterStatus = carPlayState.map { it.cluster }
@@ -159,10 +171,29 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                 sessionManager.stopForExplicitReconnect()
             }
         },
+        retireAndroidAutoIfAdmitted = { admitted ->
+            kotlinx.coroutines.runBlocking {
+                var advertiser: com.openautolink.app.transport.bluetooth.AaWirelessBtServer? = null
+                val stopped = sessionManager.stopForAutomaticCarPlay {
+                    if (!admitted()) false else {
+                        advertiser = AaWirelessBtControl.currentAdvertiserForAutomaticRetirement()
+                        admitted()
+                    }
+                }
+                // No side effect before the lifecycle-locked admission. After that
+                // commit wait for the old advertiser outside the session mutex.
+                if (stopped) {
+                    advertiser?.stopAndAwait()
+                    AaWirelessBtControl.retireForCarPlay()
+                }
+                stopped
+            }
+        },
         onState = { state ->
-            val previousStatus = _carPlayState.value.status
+            val previous = _carPlayState.value
+            if (state.busy && !previous.busy) carPlayAttemptEpoch.incrementAndGet()
             _carPlayState.value = state
-            if (previousStatus != state.status) DiagnosticLog.i("carplay", state.status)
+            if (previous.status != state.status) DiagnosticLog.i("carplay", state.status)
         },
     )
 
@@ -176,8 +207,117 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private val projectionLaunchPolicy = ProjectionLaunchPolicy()
+    private val driveChoice = WirelessDriveChoice.process
+    private val startupChoice = MutableStateFlow<WirelessDriveChoice.Prompt?>(null)
+    private val preparingWirelessCarPlay = MutableStateFlow(false)
+    private val preparedCarPlayJob = java.util.concurrent.atomic.AtomicReference<Job?>()
+    private val wirelessCommandEpoch = java.util.concurrent.atomic.AtomicLong()
+    private var phoneSwitchInFlight = false // Main thread
+    @Volatile private var phoneSwitchRetiring = false
+
+    private fun permitsWireless(phone: WirelessDriveChoice.Phone): Boolean = !phoneSwitchRetiring && driveChoice.permits(
+        com.openautolink.app.input.IgnitionMonitor.gmProjectionEpoch().generation,
+        preferences.projectionConnectionPolicy.state.value.askForWirelessProtocol, phone)
+
+    private fun parkedForWirelessChoice(): Boolean =
+        !getApplication<Application>().packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOMOTIVE) ||
+            com.openautolink.app.input.IgnitionMonitor.isConfirmedParked()
+
+    private fun refreshWirelessStartupChoice() {
+        val power = com.openautolink.app.input.IgnitionMonitor
+        val idle = !power.isOffOrLocked() && parkedForWirelessChoice() && !gmPhoneHandoffBlocked() &&
+            !_carPlayState.value.selected && sessionManager.sessionState.value == SessionState.IDLE
+        val policy = preferences.projectionConnectionPolicy.state.value
+        startupChoice.value = driveChoice.offer(power.gmProjectionEpoch().generation,
+            policy.askForWirelessProtocol, idle && policy.wirelessAllowed)
+    }
+
+    private fun selectWirelessPhone(phone: WirelessDriveChoice.Phone) {
+        driveChoice.selectExplicitly(com.openautolink.app.input.IgnitionMonitor.gmProjectionEpoch().generation, phone)
+        startupChoice.value = null
+        preparedCarPlayJob.getAndSet(null)?.cancel()
+        preparingWirelessCarPlay.value = false
+    }
+
+    /** Independent exact-device preparation. Only a connected candidate can reserve projection. */
+    private fun queueWirelessCarPlay(
+        saved: com.openautolink.app.data.CarPlaySettings,
+        quietStartupFailure: Boolean = false,
+        stillRequested: () -> Boolean = { true },
+    ): Boolean {
+        val power = com.openautolink.app.input.IgnitionMonitor
+        val epoch = power.gmProjectionEpoch().generation
+        val usbEpoch = usbPolicyEpoch.get()
+        val command = wirelessCommandEpoch.get()
+        val previousCarPlay = carPlayAttemptEpoch.get()
+        val policy = preferences.projectionConnectionPolicy
+        val ticket = policy.wirelessTicket()
+        fun live() = stillRequested() && power.gmProjectionEpoch().generation == epoch && !power.isOffOrLocked() &&
+            usbPolicyEpoch.get() == usbEpoch && wirelessCommandEpoch.get() == command && policy.admits(ticket) &&
+            permitsWireless(WirelessDriveChoice.Phone.CARPLAY) &&
+            allowsSwitchPeer(WirelessDriveChoice.Phone.CARPLAY, saved.phoneAddress) && !gmPhoneHandoffBlocked()
+        if (saved.phoneAddress.isBlank() || _carPlayState.value.selected || carPlayWakeBlockedByAnotherOwner() ||
+            !live() || preparedCarPlayJob.get() != null) return false
+        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            var prepared: com.openautolink.app.carplay.CarPlayStartupLink? = null
+            try {
+                preparingWirelessCarPlay.value = true
+                prepared = com.openautolink.app.carplay.CarPlayStartupLink.open(getApplication(), saved.phoneAddress, ::live)
+                val link = prepared ?: return@launch
+                usbDispatchMutex.withLock {
+                    if (live() && carPlayAttemptEpoch.get() == previousCarPlay && !_carPlayState.value.selected &&
+                        preferences.effectiveCarPlaySettings.first() == saved && live() &&
+                        connectSavedWirelessCarPlay(saved, stillRequested = ::live, preparedStartupLink = link,
+                            quietStartupFailure = quietStartupFailure)) prepared = null
+                }
+            } finally { prepared?.close() }
+        }
+        if (!preparedCarPlayJob.compareAndSet(null, job)) { job.cancel(); return false }
+        job.invokeOnCompletion {
+            if (preparedCarPlayJob.compareAndSet(job, null)) preparingWirelessCarPlay.value = false
+        }
+        job.start()
+        return true
+    }
     private val _carPlayStartupGuidance = MutableStateFlow<String?>(null)
     val carPlayStartupGuidance = _carPlayStartupGuidance.asStateFlow()
+    internal fun isGmPhoneWaiting(guidance: String?): Boolean = guidance == GM_PHONE_WAITING
+    private val savedIphoneAddress = preferences.effectiveCarPlaySettings
+        .map { saved -> saved.phoneAddress.takeIf { saved.enabled && saved.connectionMode == "wireless" && it.isNotBlank() } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val wirelessCarPlayConfigured = preferences.effectiveCarPlaySettings
+        .map { it.enabled && it.connectionMode == "wireless" }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val carPlayIgnitionRestart = CarPlayIgnitionRestartPolicy()
+    private val carPlayWakeJob = java.util.concurrent.atomic.AtomicReference<Job?>()
+    private val _carPlayWakeReconnect = MutableStateFlow(false)
+    val carPlayWakeReconnect = _carPlayWakeReconnect.asStateFlow()
+    private val gmPhones = (application as? com.openautolink.app.OalApplication)?.gmConnectedPhoneSource
+    val savedWirelessIphoneAvailable = combine(savedIphoneAddress,
+        com.openautolink.app.input.IgnitionMonitor.ignitionState,
+    ) { address, raw ->
+        address != null && raw != 1 && raw != 2
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    private val gmFollowOwner = Any()
+    private val gmFollowEpoch = java.util.concurrent.atomic.AtomicLong()
+    private var gmFollowJob: Job? = null
+    @Volatile private var gmFollowBound = false
+    @Volatile private var gmFollowPaused = false
+    @Volatile private var gmForceAndroidAuto = false
+    @Volatile private var gmReturnRequested = false
+    private var gmRetry: VehiclePhoneHandoffState? = null
+    @Volatile private var carPlayBluetoothAddress: String? = null
+    private var gmLastCarPlayRevision: Long? = null
+    private var gmNextWppAt = 0L
+    private val gmUnavailableSnapshot = VehiclePhoneHandoffState()
+
+    private fun shouldFollowGmPhone(aaTransport: String): Boolean {
+        val aaEnabled = preferences.projectionConnectionPolicy.androidAutoAllowed
+        return GmProjectionCommands.observesGmHandoff(
+            gmPhonesAvailable = gmPhones != null,
+            wppTransport = aaEnabled && aaTransport == AppPreferences.DIRECT_TRANSPORT_WPP,
+        )
+    }
 
     /** One automatic attempt per retained ViewModel, using disk-backed preferences, not UI seeds. */
     fun startProjectionOnce() {
@@ -186,21 +326,407 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
             val saved = preferences.effectiveCarPlaySettings.first()
             val aaNormalTransport = preferences.effectiveDirectTransport.first()
             startUnifiedUsb()
+            gmPhones?.let(::ensureGmPhoneHandoff)
+            val ignition = com.openautolink.app.input.IgnitionMonitor
+            val ignitionEpoch = ignition.gmProjectionEpoch().generation
             val wirelessCarPlay = usbSwitchPolicy.wirelessCarPlay(saved.enabled, saved.connectionMode)
             _carPlayAutomaticResolution.value = saved.usesWindowGeometry
             val issue = if (wirelessCarPlay) saved.videoError() ?: carPlayStartupIssue(saved) else null
             if (wirelessCarPlay && issue == null) _carPlayDisplay.value = saved.displayRequest()
-            val ignitionOff = com.openautolink.app.input.IgnitionMonitor.isOffOrLocked()
+            val ignitionOff = ignition.isOffOrLocked()
             if (usbOverrideGeneration != null) return@launch
+            if (preferences.projectionConnectionPolicy.state.value.askForWirelessProtocol) {
+                refreshWirelessStartupChoice()
+                return@launch
+            }
             projectionLaunchPolicy.request(wirelessCarPlay, issue == null, ignitionOff,
                 connectAndroidAuto = { if (aaNormalTransport != AppPreferences.DIRECT_TRANSPORT_USB) connect() },
-                connectCarPlay = {
+                connectCarPlay = { launch ->
                     _carPlayStartupGuidance.value = null
-                    carPlayCoordinator.connectWithContext(true, ::createCarPlayRuntime)
+                    if (preferences.projectionConnectionPolicy.androidAutoAllowed && aaNormalTransport != AppPreferences.DIRECT_TRANSPORT_USB) {
+                        connect()
+                        queueWirelessCarPlay(saved) { projectionLaunchPolicy.isCurrent(launch) }
+                    } else startSavedCarPlayForLaunch(launch, saved, ignitionEpoch)
                 },
-                showSetup = { _carPlayStartupGuidance.value = issue ?: "CarPlay is paused while ignition is off. Retry when the car is ready." },
+                showSetup = {
+                    _carPlayStartupGuidance.value = issue ?: "CarPlay is paused while ignition is off. Retry when the car is ready."
+                    if (!ignitionOff && aaNormalTransport != AppPreferences.DIRECT_TRANSPORT_USB) connect()
+                },
             )
         }
+    }
+
+    /** A cold CarPlay-only launch may have arrived in the middle of an OEM or projected call. */
+    private fun startSavedCarPlayForLaunch(
+        launch: ProjectionLaunchPolicy.CarPlayLaunch,
+        saved: com.openautolink.app.data.CarPlaySettings,
+        ignitionEpoch: Long,
+    ) {
+        val ignition = com.openautolink.app.input.IgnitionMonitor
+        val previousAttempt = carPlayAttemptEpoch.get()
+        val usbEpoch = usbPolicyEpoch.get()
+        val connectionPolicy = preferences.projectionConnectionPolicy
+        val wirelessTicket = connectionPolicy.wirelessTicket()
+        val aaPolicy = connectionPolicy.state.value
+        fun current() = projectionLaunchPolicy.isCurrent(launch) && !ignition.isOffOrLocked() &&
+            ignition.gmProjectionEpoch().generation == ignitionEpoch && usbPolicyEpoch.get() == usbEpoch &&
+            connectionPolicy.admits(wirelessTicket) && connectionPolicy.state.value.androidAutoRevision == aaPolicy.androidAutoRevision
+        fun unclaimed() = current() && carPlayAttemptEpoch.get() == previousAttempt && !_carPlayState.value.selected
+        suspend fun configured() = unclaimed() && preferences.effectiveCarPlaySettings.first() == saved && unclaimed()
+        fun blocked() = gmPhoneHandoffBlocked() || sessionManager.sessionState.value != SessionState.IDLE ||
+            sessionManager.admittedWppPeer() != null
+
+        viewModelScope.launch {
+            val deferred = !aaPolicy.androidAutoAllowed && blocked()
+            suspend fun start(): Unit = usbDispatchMutex.withLock {
+                fun eligible() = unclaimed() && !blocked() &&
+                    (!deferred || ignition.gmProjectionEpoch().permits(ignitionEpoch))
+                if (!eligible() || !configured()) return@withLock
+                if (deferred && (!prepareCarPlayStart(saved) || !configured())) return@withLock
+                currentCoroutineContext().ensureActive()
+                if (eligible()) connectSavedWirelessCarPlay(saved, stillRequested = {
+                    current() && (!deferred || ignition.gmProjectionEpoch().permits(ignitionEpoch))
+                })
+            }
+            if (deferred) {
+                projectionLaunchPolicy.awaitUnblocked(launch,
+                    eligible = ::configured,
+                    blocked = { blocked() || !ignition.gmProjectionEpoch().permits(ignitionEpoch) },
+                    onReady = ::start)
+            } else start()
+        }
+    }
+
+    private fun ensureGmPhoneHandoff(source: GmConnectedPhoneSource) {
+        if (gmFollowJob != null) return
+        gmFollowJob = viewModelScope.launch {
+            var waitingSince: Long? = null
+            var lastWaitingSnapshot: VehiclePhoneHandoffState? = null
+            while (true) {
+                val saved = preferences.effectiveCarPlaySettings.first()
+                val following = shouldFollowGmPhone(preferences.effectiveDirectTransport.first()) &&
+                    preferences.projectionConnectionPolicy.wirelessAllowed
+                if (following != gmFollowBound) {
+                    gmFollowBound = following
+                    gmFollowEpoch.incrementAndGet()
+                    if (following) source.bindWppGate(VehiclePhoneWppGate.process, gmFollowOwner) { !gmFollowPaused }
+                    else {
+                        VehiclePhoneWppGate.process.clear(gmFollowOwner)
+                        gmLastCarPlayRevision = null
+                        gmReturnRequested = false
+                        gmForceAndroidAuto = false
+                        gmRetry = null
+                        if (_carPlayStartupGuidance.value == GM_PHONE_WAITING) _carPlayStartupGuidance.value = null
+                    }
+                }
+                if (!source.ignitionOn) {
+                    gmLastCarPlayRevision = null; gmNextWppAt = 0L
+                    gmRetry = null
+                }
+                if (following && !gmFollowPaused && source.ignitionOn && gmReturnRequested) {
+                    try { applyGmReturnToAndroidAuto() }
+                    catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                        OalLog.w(TAG, "GM Return: previous CarPlay retirement not acknowledged")
+                    }
+                }
+                if (following && !gmFollowPaused && source.ignitionOn && !gmReturnRequested) {
+                    val receipt = source.selectionForProjection() ?: gmUnavailableSnapshot
+                    if (gmRetry !== receipt) gmRetry = null
+                    val selected = receipt.single()
+                    if (selected != null && source.canRead()) {
+                        if (_carPlayStartupGuidance.value == GM_PHONE_WAITING) _carPlayStartupGuidance.value = null
+                        try {
+                            applyGmPhoneHandoff(source, receipt, selected, saved)
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            // Failed retirement is an ownership barrier, never a successor start.
+                            if (cancelled !is kotlinx.coroutines.TimeoutCancellationException) throw cancelled
+                            OalLog.w(TAG, "GM phone handoff: previous projection retirement not acknowledged")
+                        } catch (_: Exception) {
+                            OalLog.w(TAG, "GM phone handoff: previous projection or new startup unavailable")
+                        }
+                        waitingSince = null
+                    } else if (!_carPlayState.value.selected && sessionManager.sessionState.value == SessionState.IDLE) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (receipt !== lastWaitingSnapshot) { waitingSince = now; lastWaitingSnapshot = receipt }
+                        val beginning = waitingSince ?: now.also { waitingSince = it }
+                        if (now - beginning >= 5_000L) _carPlayStartupGuidance.value = GM_PHONE_WAITING
+                        if (now >= gmNextWppAt && permitsWireless(WirelessDriveChoice.Phone.ANDROID_AUTO) && !gmPhoneHandoffBlocked() &&
+                            preferences.projectionConnectionPolicy.wirelessAllowed && !sessionManager.hasCurrentWppOwner()) {
+                            gmNextWppAt = now + 5_000L
+                            OalLog.i(TAG, "GM phone handoff: no current HFP receipt; keeping bonded WPP listener available")
+                            connectForWppRearm(source = "gm-handoff")
+                        }
+                    }
+                } else {
+                    waitingSince = null
+                    lastWaitingSnapshot = null
+                }
+                kotlinx.coroutines.delay(750)
+            }
+        }
+    }
+
+    internal fun usbOwnsProjection(): Boolean = usbOverrideGeneration != null || usbCarPlayRuntime != null ||
+        sessionManager.externalUsbTransport || (!_carPlayState.value.selected &&
+            sessionManager.sessionState.value.let { it == SessionState.CONNECTING || it == SessionState.CONNECTED || it == SessionState.STREAMING } &&
+            sessionManager.transportMode.value == AppPreferences.DIRECT_TRANSPORT_USB)
+
+    internal fun canSwitchWirelessPhone(): Boolean = !usbOwnsProjection() && !gmPhoneHandoffBlocked() &&
+        parkedForWirelessChoice() && !com.openautolink.app.input.IgnitionMonitor.isOffOrLocked() &&
+        preferences.projectionConnectionPolicy.wirelessAllowed
+
+    private fun allowsSwitchPeer(phone: WirelessDriveChoice.Phone, address: String): Boolean =
+        driveChoice.permitsPeer(com.openautolink.app.input.IgnitionMonitor.gmProjectionEpoch().generation,
+            phone, address, SystemClock.elapsedRealtime())
+
+    /** Retire what the user saw at the tap, then open the OEM chooser without a second OAL picker. */
+    fun switchViaVehiclePhones(stillParked: () -> Boolean, openPhoneSettings: () -> Unit, onFailure: (String) -> Unit) {
+        if (phoneSwitchInFlight) return
+        if (!stillParked() || !canSwitchWirelessPhone()) {
+            onFailure("Park and end any active call before switching phones.")
+            return
+        }
+        val power = com.openautolink.app.input.IgnitionMonitor
+        val drive = power.gmProjectionEpoch().generation
+        val usbEpoch = usbPolicyEpoch.get()
+        val policy = preferences.projectionConnectionPolicy
+        val ticket = policy.wirelessTicket()
+        val command = wirelessCommandEpoch.incrementAndGet()
+        val aa = sessionManager.projectionOwnerReceipt()
+        val carPlay = carPlayCoordinator.ownerReceipt()
+        val outgoing = if (carPlay.selected) carPlayBluetoothAddress?.let { WirelessDriveChoice.Phone.CARPLAY to it }
+            else sessionManager.admittedWppPeer()?.address?.let { WirelessDriveChoice.Phone.ANDROID_AUTO to it }
+        fun current() = command == wirelessCommandEpoch.get() && usbEpoch == usbPolicyEpoch.get() &&
+            drive == power.gmProjectionEpoch().generation && policy.admits(ticket) && canSwitchWirelessPhone()
+        phoneSwitchInFlight = true
+        viewModelScope.launch {
+            val failure = "Projection couldn’t disconnect. Try Switch phone again."
+            try {
+                val switched = usbDispatchMutex.withLock {
+                    val saved = preferences.effectiveCarPlaySettings.first()
+                    val transport = preferences.effectiveDirectTransport.first()
+                    val wirelessEnabled = saved.enabled && saved.connectionMode == "wireless" ||
+                        policy.androidAutoAllowed && transport != AppPreferences.DIRECT_TRANSPORT_USB
+                    fun mayStop() = current() && aa.matches(sessionManager.projectionOwnerReceipt())
+                    if (!wirelessEnabled || !stillParked() || !mayStop() || !carPlayCoordinator.isCurrent(carPlay)) return@withLock false
+                    phoneSwitchRetiring = true
+                    preparedCarPlayJob.getAndSet(null)?.cancel()
+                    preparingWirelessCarPlay.value = false
+                    projectionLaunchPolicy.suppress()
+                    cancelCarPlayWakeRestart(suppressUntilRequested = false)
+                    val retired = if (carPlay.selected) {
+                        kotlinx.coroutines.withTimeout(15_000) {
+                            kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { result ->
+                                if (!carPlayCoordinator.returnFromOwnerReceipt(carPlay, ::mayStop) {
+                                    if (result.isActive) result.resumeWith(Result.success(true))
+                                }) result.resumeWith(Result.success(false))
+                            }
+                        }
+                    } else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        sessionManager.stopIfAdmitted { mayStop() && carPlayCoordinator.isCurrent(carPlay) }
+                    }
+                    if (!retired) return@withLock false
+                    carPlayRuntime = null
+                    synchronized(connectLock) { hasConnected = false; connectInFlight = false }
+                    if (!current() || !stillParked()) return@withLock false
+                    driveChoice.useCarPhoneSettings(drive, outgoing, SystemClock.elapsedRealtime())
+                    startupChoice.value = null
+                    _showPhoneChooser.value = false
+                    _carPlayStartupGuidance.value = null
+                    invalidateGmHandoffOffer()
+                    gmFollowPaused = false; gmForceAndroidAuto = false; gmReturnRequested = false; gmRetry = null
+                    gmLastCarPlayRevision = null; gmNextWppAt = 0L
+                    OalLog.i(TAG, "Manual phone switch: old projection released; opening vehicle phone settings")
+                    openPhoneSettings()
+                    true
+                }
+                phoneSwitchRetiring = false
+                if (!switched) { onFailure(failure); return@launch }
+                if (current()) restoreNormalProjection()
+                if (outgoing?.first == WirelessDriveChoice.Phone.CARPLAY) {
+                    viewModelScope.launch {
+                        kotlinx.coroutines.delay(WirelessDriveChoice.RECLAIM_GRACE_MS)
+                        usbDispatchMutex.withLock {
+                            if (!current() || _carPlayState.value.selected || sessionManager.admittedWppPeer() != null ||
+                                sessionManager.sessionState.value != SessionState.IDLE) return@withLock
+                            val saved = preferences.effectiveCarPlaySettings.first()
+                            if (saved.enabled && saved.connectionMode == "wireless" && prepareCarPlayStart(saved) && current()) {
+                                queueWirelessCarPlay(saved) { current() }
+                            }
+                        }
+                    }
+                }
+            } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                onFailure(failure)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                onFailure(failure)
+            } finally {
+                phoneSwitchRetiring = false
+                phoneSwitchInFlight = false
+            }
+        }
+    }
+
+    private fun gmPhoneHandoffBlocked(): Boolean = usbOverrideGeneration != null || usbCarPlayRuntime != null ||
+        sessionManager.externalUsbTransport || _usbHotPlugPrompt.value != null ||
+        gmPhones?.hasActiveHfpAudio == true ||
+        com.shilapi.xcertplay.media.MicrophoneCaptureFence.projectionPaused() ||
+        sessionManager.callState?.value?.let { it != com.openautolink.app.audio.CallState.IDLE } == true ||
+        com.openautolink.carplaylab.telecom.ManagedTelecomExperiment.get(getApplication()).hasAdmittedCall
+
+    private suspend fun applyGmPhoneHandoff(
+        source: GmConnectedPhoneSource,
+        receipt: VehiclePhoneHandoffState,
+        peer: VehiclePhoneHandoffState.Peer,
+        saved: com.openautolink.app.data.CarPlaySettings,
+    ) {
+        val epoch = gmFollowEpoch.get()
+        val retry = gmRetry === receipt
+        fun current() = gmFollowEpoch.get() == epoch && gmFollowBound && !gmFollowPaused && !gmReturnRequested &&
+            source.selectionForProjection() === receipt && source.canRead() &&
+            preferences.projectionConnectionPolicy.wirelessAllowed && !gmPhoneHandoffBlocked()
+        if (!current()) return
+        val route = GmProjectionCommands.route(peer.offersIap2,
+            saved.enabled && saved.connectionMode == "wireless", gmForceAndroidAuto)
+        if (route == GmProjectionCommands.Route.WAIT) {
+            if (gmForceAndroidAuto) _carPlayStartupGuidance.value = GM_PHONE_WAITING
+            return
+        }
+        val carPlay = route == GmProjectionCommands.Route.CARPLAY
+        fun routeEnabled() = if (carPlay) permitsWireless(WirelessDriveChoice.Phone.CARPLAY) &&
+            allowsSwitchPeer(WirelessDriveChoice.Phone.CARPLAY, peer.address)
+            else permitsWireless(WirelessDriveChoice.Phone.ANDROID_AUTO) && preferences.projectionConnectionPolicy.androidAutoAllowed
+        if (!routeEnabled()) return
+        fun mayReplace(address: String?) = GmProjectionCommands.canReplace(address, peer.address,
+            departed = address?.let(receipt::replaces) == true, explicitRetry = retry)
+        val cp = _carPlayState.value
+        val aaState = sessionManager.sessionState.value
+        val oldAa = sessionManager.admittedWppPeer()
+        val aaLive = aaState == SessionState.CONNECTED || aaState == SessionState.STREAMING ||
+            (aaState == SessionState.CONNECTING && oldAa != null)
+        // A different peer alone is not a switch. Preserve active video unless GM reports
+        // the exact old owner departed, or the driver explicitly retries that same peer.
+        if (cp.busy && !mayReplace(carPlayBluetoothAddress)) return
+        if (aaLive && !mayReplace(oldAa?.address)) return
+        if (carPlay && gmLastCarPlayRevision == receipt.revision && !retry) return
+        if (!carPlay && !cp.selected && !aaLive && sessionManager.hasCurrentWppOwner() && !retry) return
+        if (!carPlay && SystemClock.elapsedRealtime() < gmNextWppAt && !retry) return
+
+        val selectedSettings = if (carPlay) saved.copy(phoneAddress = peer.address) else null
+        val issue = selectedSettings?.let { it.videoError() ?: carPlayStartupIssue(it) }
+        if (issue != null) { _carPlayStartupGuidance.value = issue; return }
+        if (carPlay && !_carPlayState.value.selected && !aaLive && !retry &&
+            selectedSettings?.phoneAddress == saved.phoneAddress) {
+            connectForWppRearm(source = "gm-handoff")
+            if (queueWirelessCarPlay(saved) { current() && routeEnabled() }) gmLastCarPlayRevision = receipt.revision
+            return
+        }
+        usbDispatchMutex.withLock {
+            if (!current() || !routeEnabled() || gmPhoneHandoffBlocked() || !source.stillBonded(peer.address) ||
+                preferences.effectiveCarPlaySettings.first() != saved ||
+                preferences.effectiveDirectTransport.first() != AppPreferences.DIRECT_TRANSPORT_WPP || !current() ||
+                !routeEnabled() || gmPhoneHandoffBlocked()) return@withLock
+            if (_carPlayState.value.busy && !mayReplace(carPlayBluetoothAddress)) return@withLock
+            val latestAa = sessionManager.sessionState.value
+            val latestAaSession = sessionManager.currentWppSession()
+            val latestAaOwner = sessionManager.admittedWppPeer()
+            val latestAaLive = latestAa == SessionState.CONNECTED || latestAa == SessionState.STREAMING ||
+                (latestAa == SessionState.CONNECTING && latestAaOwner != null)
+            if (latestAaLive && !mayReplace(latestAaOwner?.address)) return@withLock
+            if (_carPlayState.value.selected) releaseCarPlayUsbOwner()
+            if (preferences.effectiveCarPlaySettings.first() != saved ||
+                preferences.effectiveDirectTransport.first() != AppPreferences.DIRECT_TRANSPORT_WPP || !current()) return@withLock
+            if (selectedSettings != null) {
+                gmLastCarPlayRevision = receipt.revision
+                _carPlayStartupGuidance.value = null
+                _carPlayAutomaticResolution.value = selectedSettings.usesWindowGeometry
+                _carPlayDisplay.value = selectedSettings.displayRequest()
+                fun autoAdmission() = current() && routeEnabled() && !gmForceAndroidAuto && source.stillBonded(peer.address)
+                fun retiringSameAa(): Boolean {
+                    val active = sessionManager.admittedWppPeer()
+                    val phase = sessionManager.sessionState.value
+                    if (sessionManager.currentWppSession() !== latestAaSession || active !== latestAaOwner) return false
+                    if (phase == SessionState.CONNECTED || phase == SessionState.STREAMING || active != null) {
+                        return active != null && mayReplace(active.address)
+                    }
+                    return true
+                }
+                val admitted = carPlayCoordinator.connectWithContext(enabled = true, admission = ::autoAdmission,
+                    retirementAdmission = ::retiringSameAa) { context, report ->
+                    createProjectionCarPlayRuntime(context, report, null, gmPeer = peer.address,
+                        gmPeerAdmission = ::autoAdmission)
+                }
+                if (admitted) {
+                    carPlayBluetoothAddress = peer.address
+                    if (gmRetry === receipt) gmRetry = null
+                    OalLog.i(TAG, "GM phone handoff: starting wireless CarPlay for the connected phone")
+                } else gmLastCarPlayRevision = null
+            } else {
+                if (latestAaLive || (retry && sessionManager.hasCurrentWppOwner())) {
+                    val retired = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        sessionManager.stopIfAdmitted {
+                            current() && sessionManager.currentWppSession() === latestAaSession &&
+                                sessionManager.admittedWppPeer() === latestAaOwner &&
+                                (latestAaOwner?.let { mayReplace(it.address) } ?: (retry &&
+                                    sessionManager.sessionState.value !in setOf(SessionState.CONNECTED, SessionState.STREAMING)))
+                        }
+                    }
+                    if (!retired) return@withLock
+                    synchronized(connectLock) { hasConnected = false; connectInFlight = false }
+                }
+                if (!current()) return@withLock
+                if (gmRetry === receipt) gmRetry = null
+                gmNextWppAt = SystemClock.elapsedRealtime() + 5_000L
+                _carPlayStartupGuidance.value = null
+                OalLog.i(TAG, "GM phone handoff: waiting for exact Android Auto WPP request")
+                connectForWppRearm(source = "gm-handoff")
+            }
+        }
+    }
+
+    private suspend fun applyGmReturnToAndroidAuto() = usbDispatchMutex.withLock {
+        if (!gmFollowBound || !gmReturnRequested || gmFollowPaused || gmPhones?.ignitionOn != true || gmPhoneHandoffBlocked()) return@withLock
+        val command = gmFollowEpoch.get()
+        releaseCarPlayUsbOwner()
+        if (gmFollowEpoch.get() != command || !gmReturnRequested) return@withLock
+        gmReturnRequested = false
+        gmNextWppAt = 0L
+        gmLastCarPlayRevision = null
+        // Keep the GM WPP gate live. The main dispatcher starts Android Auto for
+        // the exact selected Android, rather than re-entering legacy connect().
+        _carPlayStartupGuidance.value = GM_PHONE_WAITING
+    }
+
+    private fun invalidateGmHandoffOffer() {
+        gmFollowEpoch.incrementAndGet()
+        VehiclePhoneWppGate.process.invalidate(gmFollowOwner)
+    }
+
+    private fun pauseGmHandoff() {
+        if (!gmFollowBound) return
+        gmFollowPaused = true
+        gmReturnRequested = false
+        gmRetry = null
+        invalidateGmHandoffOffer()
+    }
+
+    /** Parked GM picker is the cold-attach recovery when no HFP event has been observed. */
+    fun reconnectGmSelectedPhone(): Boolean {
+        if (!gmFollowBound) return false
+        invalidateGmHandoffOffer()
+        gmFollowPaused = false
+        gmReturnRequested = false
+        gmRetry = gmPhones?.selectionForProjection()?.takeIf { it.single() != null }
+        gmLastCarPlayRevision = null
+        gmNextWppAt = 0L
+        if (gmRetry == null) {
+            // The regular dispatcher re-arms an idle listener without requiring a
+            // GM receipt; do not retire a currently owned session just to retry.
+            _carPlayStartupGuidance.value = GM_PHONE_WAITING
+        }
+        return true
     }
 
     /** Wait for exact CarPlay retirement before handing the cable to AA or a new attempt. */
@@ -268,7 +794,9 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                     viewModelScope.launch {
                         val saved = preferences.effectiveCarPlaySettings.first()
                         if (dispatchEpoch != usbDispatchEpoch.get()) return@launch
-                        if (device.vendorId == 0x05ac && (!saved.enabled || saved.videoError() != null)) {
+                        val enabled = if (device.vendorId == 0x05ac) saved.enabled && saved.videoError() == null
+                            else preferences.projectionConnectionPolicy.androidAutoAllowed
+                        if (!enabled) {
                             unifiedUsbManager?.stay(generation)
                             return@launch
                         }
@@ -397,6 +925,11 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                     eligible = { protocol ->
                         val saved = preferences.effectiveCarPlaySettings.first()
                         // Revalidate before claiming/retiring projection, including an old Switch dialog.
+                        val enabled = when (protocol) {
+                            com.openautolink.app.carplay.UsbHotPlugSwitchPolicy.Protocol.CARPLAY -> saved.enabled && saved.videoError() == null
+                            com.openautolink.app.carplay.UsbHotPlugSwitchPolicy.Protocol.ANDROID_AUTO -> preferences.projectionConnectionPolicy.androidAutoAllowed
+                        }
+                        if (!enabled) return@accept false
                         val blocked = manager.pendingDevice(generation)?.let(::presentBlockedUsbCarPlayFailure) == true
                         if (!blocked && automatic && usbOverrideGeneration == null && manager.pendingDevice(generation) != null && usbSwitchPolicy.shouldPrompt(
                                 sessionManager.sessionState.value != SessionState.IDLE,
@@ -406,9 +939,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                                 if (protocol == com.openautolink.app.carplay.UsbHotPlugSwitchPolicy.Protocol.CARPLAY) "CarPlay" else "Android Auto")
                         }
                         !com.openautolink.app.input.IgnitionMonitor.isOffOrLocked() &&
-                            !promptInstead && !blocked &&
-                            (protocol == com.openautolink.app.carplay.UsbHotPlugSwitchPolicy.Protocol.ANDROID_AUTO ||
-                                saved.enabled && saved.videoError() == null)
+                            !promptInstead && !blocked
                     },
                     claimed = {
                         // Revoke queued wireless starts BEFORE awaited teardown; never write a preference.
@@ -512,10 +1043,68 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
         _carPlayStartupGuidance.value = null
         val saved = preferences.effectiveCarPlaySettings.first()
         if (com.openautolink.app.input.IgnitionMonitor.isOffOrLocked()) return
-        // Wired CarPlay enablement never suppresses normal Android Auto WPP / GM phone priority.
-        if (usbSwitchPolicy.wirelessCarPlay(saved.enabled, saved.connectionMode)) {
-            if (prepareCarPlayStart(saved)) carPlayCoordinator.connectWithContext(true, ::createCarPlayRuntime)
-        } else if (preferences.effectiveDirectTransport.first() != AppPreferences.DIRECT_TRANSPORT_USB) connect()
+        gmPhones?.let(::ensureGmPhoneHandoff)
+        val aa = preferences.projectionConnectionPolicy.androidAutoAllowed &&
+            preferences.effectiveDirectTransport.first() != AppPreferences.DIRECT_TRANSPORT_USB
+        if (aa) connect()
+        if (usbSwitchPolicy.wirelessCarPlay(saved.enabled, saved.connectionMode) && prepareCarPlayStart(saved)) {
+            if (aa) queueWirelessCarPlay(saved) else connectSavedWirelessCarPlay(saved)
+        }
+    }
+
+    /** A configured iPhone needs its ordinary Bluetooth bootstrap, not a GM HFP receipt.
+     * Only the exact idle AA owner observed here may be retired by an automatic attempt.
+     */
+    private fun connectSavedWirelessCarPlay(
+        saved: com.openautolink.app.data.CarPlaySettings,
+        stillRequested: () -> Boolean = { true },
+        preparedStartupLink: com.openautolink.app.carplay.CarPlayStartupLink? = null,
+        quietStartupFailure: Boolean = false,
+    ): Boolean {
+        if (!saved.enabled || saved.connectionMode != "wireless" || saved.phoneAddress.isBlank()) return false
+        val connectionPolicy = preferences.projectionConnectionPolicy
+        val policyTicket = connectionPolicy.wirelessTicket()
+        val aaTicket = connectionPolicy.aaWirelessTicket()
+        val ignition = com.openautolink.app.input.IgnitionMonitor
+        val ignitionEpoch = ignition.gmProjectionEpoch().generation
+        val usbEpoch = usbPolicyEpoch.get()
+        val aa = sessionManager.currentWppSession()
+        fun eligible() = stillRequested() && permitsWireless(WirelessDriveChoice.Phone.CARPLAY) &&
+            allowsSwitchPeer(WirelessDriveChoice.Phone.CARPLAY, saved.phoneAddress) && !gmFollowPaused && !gmForceAndroidAuto && !gmReturnRequested &&
+            !ignition.isOffOrLocked() && ignition.gmProjectionEpoch().generation == ignitionEpoch &&
+            usbPolicyEpoch.get() == usbEpoch && connectionPolicy.admits(policyTicket) && !gmPhoneHandoffBlocked()
+        fun idleAa() = sessionManager.sessionState.value == SessionState.IDLE && sessionManager.admittedWppPeer() == null && !AaWirelessBtControl.handshakeInFlight
+        if (!eligible() || !idleAa() || sessionManager.currentWppSession() !== aa) return false
+        // The coordinator publishes busy synchronously on acceptance, before queuing its worker.
+        // A successor (even one that also fails and releases) must not inherit this fallback.
+        val attemptEpoch = carPlayAttemptEpoch.get() + 1
+        fun stillEligible() = carPlayAttemptEpoch.get() == attemptEpoch && eligible()
+        fun mayRetireIdleAa() = stillEligible() && idleAa() && sessionManager.currentWppSession() === aa
+        return carPlayCoordinator.connectWithContext(enabled = true, admission = ::stillEligible,
+            retirementAdmission = ::mayRetireIdleAa,
+            disposePreparation = preparedStartupLink?.let { it::revoke },
+            quietStartupFailure = quietStartupFailure,
+            onUnestablishedEnd = { aaRetired ->
+                viewModelScope.launch {
+                    usbDispatchMutex.withLock {
+                        fun mayRearmAa() = stillEligible() && connectionPolicy.admitsAndroidAuto(aaTicket) &&
+                            !_carPlayState.value.selected && idleAa() && !sessionManager.hasCurrentWppOwner()
+                        if (!mayRearmAa() || preferences.effectiveCarPlaySettings.first() != saved ||
+                            preferences.effectiveDirectTransport.first() == AppPreferences.DIRECT_TRANSPORT_USB ||
+                            !mayRearmAa()) return@withLock
+                        if (aaRetired) synchronized(connectLock) { hasConnected = false; connectInFlight = false }
+                        connect()
+                    }
+                }
+            }) { context, report ->
+            try {
+                createProjectionCarPlayRuntime(context, report, null, gmPeerAdmission = ::stillEligible,
+                    expectedWirelessSettings = saved, preparedStartupLink = preparedStartupLink)
+            } catch (failure: Throwable) {
+                preparedStartupLink?.close()
+                throw failure
+            }
+        }
     }
 
     /** Retry is explicit; preference collection and recomposition never spin a retry loop. */
@@ -554,12 +1143,17 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
         retired: () -> Unit = {},
         initialPermissionOwner: () -> Boolean = { true },
         consumeExplicitPermissionRetry: () -> Boolean = { false },
+        gmPeer: String? = null,
+        gmPeerAdmission: () -> Boolean = { true },
+        expectedWirelessSettings: com.openautolink.app.data.CarPlaySettings? = null,
+        preparedStartupLink: com.openautolink.app.carplay.CarPlayStartupLink? = null,
     ): com.openautolink.app.carplay.CarPlayRuntime =
         kotlinx.coroutines.runBlocking {
             // A late factory built from an older snapshot cannot dismiss a newer successful Save.
             val wirelessFactoryTicket = preferences.projectionConnectionPolicy.wirelessTicket()
             val noticeRevision = synchronized(settingsSaveNoticeLock) { settingsSaveNoticeRevision }
             val saved = preferences.effectiveCarPlaySettings.first()
+            check(expectedWirelessSettings == null || saved == expectedWirelessSettings) { "CarPlay settings changed before bootstrap" }
             val policyInventory = com.openautolink.app.secondary.SecondaryDisplayPolicyInventory.get(getApplication())
             val gm = policyInventory.snapshots.value.displays.singleOrNull {
                 it.route == com.openautolink.app.secondary.SecondaryRoute.GM_HOSTED
@@ -616,14 +1210,18 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                         override fun close() { runtime.close(); retired() }
                     }
                 } else {
-                    val config = com.openautolink.app.data.CarPlaySettingsPolicy.runtimeConfig(saved, display)
+                    if (gmPeer != null) check(!saved.sharedWifiOverride && saved.peerAddress.isBlank() && gmPeerAdmission()) {
+                        "GM phone selection changed before CarPlay bootstrap"
+                    }
+                    val target = if (gmPeer == null) saved else saved.copy(phoneAddress = gmPeer)
+                    val config = com.openautolink.app.data.CarPlaySettingsPolicy.runtimeConfig(target, display)
                     check(preferences.projectionConnectionPolicy.admits(wirelessFactoryTicket) && saved.connectionMode == "wireless" && usbOverrideGeneration == null) { "Wireless CarPlay not opted in" }
                     com.openautolink.app.carplay.OalCarPlayRuntime(getApplication(), config, surface, report,
-                        wirelessStartAdmission = { preferences.projectionConnectionPolicy.admits(wirelessFactoryTicket) },
+                        wirelessStartAdmission = { preferences.projectionConnectionPolicy.admits(wirelessFactoryTicket) && gmPeerAdmission() },
                         attemptContext = attemptContext,
                         clusterOutput = clusterOutput, clusterSelection = clusterSelection,
-                        onDisplayQualified = { _carPlayDisplay.value = it })
-                        .also { runtime -> runtime.detachSurface(surface); carPlayRuntime = runtime }
+                        onDisplayQualified = { _carPlayDisplay.value = it }, preparedStartupLink = preparedStartupLink)
+                        .also { runtime -> runtime.detachSurface(surface); carPlayBluetoothAddress = target.phoneAddress; carPlayRuntime = runtime }
                 }
                 nextRuntime.also { clearSettingsSaveMessage(noticeRevision) }
             } catch (failure: Exception) {
@@ -632,11 +1230,159 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
     fun reconnectCarPlay() {
+        if (gmFollowBound) {
+            gmForceAndroidAuto = false
+            val source = gmPhones
+            if (source != null && source.selectionForProjection()?.hasConnectedPeers != true) {
+                beginSavedIphoneConnection()?.let(::completeSavedIphoneConnection)
+                return
+            }
+        }
+        if (!reconnectGmSelectedPhone()) reconnectCarPlay(afterWake = false)
+    }
+
+    /** Capture the exact user command before the Bluetooth permission UI. No OEM receipt needed. */
+    internal fun beginExplicitWirelessIphoneConnection(): SavedIphoneConnectionRequest? {
+        val power = com.openautolink.app.input.IgnitionMonitor
+        val address = savedIphoneAddress.value ?: return null
+        if (power.isOffOrLocked() || !parkedForWirelessChoice() || gmPhoneHandoffBlocked() ||
+            !preferences.projectionConnectionPolicy.wirelessAllowed) return null
+        return SavedIphoneConnectionRequest(address, power.gmProjectionEpoch().generation,
+            wirelessCommandEpoch.incrementAndGet(), null, explicitWirelessChoice = true, startupPrompt = startupChoice.value,
+            ownerReceipt = WirelessIphoneOwnerReceipt(sessionManager.projectionOwnerReceipt(),
+                carPlayCoordinator.ownerReceipt(), usbPolicyEpoch.get()))
+    }
+
+    private fun completeExplicitWirelessIphoneConnection(request: SavedIphoneConnectionRequest) {
+        val power = com.openautolink.app.input.IgnitionMonitor
+        val owner = request.ownerReceipt ?: return
+        fun current() = !power.isOffOrLocked() && !gmPhoneHandoffBlocked() && parkedForWirelessChoice() &&
+            owner.usbEpoch == usbPolicyEpoch.get() && preferences.projectionConnectionPolicy.wirelessAllowed &&
+            request.isCurrent(savedIphoneAddress.value, power.gmProjectionEpoch().generation, wirelessCommandEpoch.get(), null)
+        fun originalAaOwner() = owner.androidAuto.matches(sessionManager.projectionOwnerReceipt())
+        fun originalOwners() = originalAaOwner() && carPlayCoordinator.isCurrent(owner.carPlay)
+        if (!current() || !originalOwners() || !request.consume(savedIphoneAddress.value,
+                power.gmProjectionEpoch().generation, wirelessCommandEpoch.get(), null)) return
+        viewModelScope.launch {
+            usbDispatchMutex.withLock {
+                val saved = preferences.effectiveCarPlaySettings.first()
+                if (!current() || !originalOwners() || !saved.enabled || saved.connectionMode != "wireless" ||
+                    saved.phoneAddress != request.address || !prepareCarPlayStart(saved) ||
+                    !current() || !originalOwners()) return@withLock
+                val prompt = request.startupPrompt
+                if (prompt != null && !driveChoice.choose(prompt, power.gmProjectionEpoch().generation,
+                        parkedForWirelessChoice() && current(), WirelessDriveChoice.Phone.CARPLAY)) return@withLock
+                projectionLaunchPolicy.suppress()
+                selectWirelessPhone(WirelessDriveChoice.Phone.CARPLAY)
+                cancelCarPlayWakeRestart(suppressUntilRequested = false)
+                invalidateGmHandoffOffer()
+                gmFollowPaused = false; gmForceAndroidAuto = false; gmReturnRequested = false; gmRetry = null
+                if (!current() || !originalAaOwner()) return@withLock
+                val factory: (com.openautolink.app.carplay.CarPlayAttemptContext, (String) -> Unit) ->
+                    com.openautolink.app.carplay.CarPlayRuntime = { context, report ->
+                    createProjectionCarPlayRuntime(context, report, null,
+                        gmPeerAdmission = ::current, expectedWirelessSettings = saved)
+                }
+                if (owner.carPlay.selected) {
+                    carPlayCoordinator.reconnectFromOwnerReceipt(owner.carPlay, ::current, ::originalAaOwner, factory)
+                } else {
+                    carPlayCoordinator.connectFromIdleReceipt(owner.carPlay, ::current, ::originalAaOwner, factory)
+                }
+            }
+        }
+    }
+
+    fun selectWirelessAndroidAuto() {
+        val power = com.openautolink.app.input.IgnitionMonitor
+        val epoch = power.gmProjectionEpoch().generation
+        val command = wirelessCommandEpoch.incrementAndGet()
+        val prompt = startupChoice.value
+        fun current() = command == wirelessCommandEpoch.get() && !power.isOffOrLocked() &&
+            power.gmProjectionEpoch().generation == epoch && !gmPhoneHandoffBlocked() &&
+            preferences.projectionConnectionPolicy.permitsAndroidAuto("wpp")
+        if (!parkedForWirelessChoice() || !current()) return
+        viewModelScope.launch {
+            try {
+                usbDispatchMutex.withLock {
+                    if (!current() || preferences.effectiveDirectTransport.first() == AppPreferences.DIRECT_TRANSPORT_USB) return@withLock
+                    if (prompt != null && !driveChoice.choose(prompt, epoch,
+                            parkedForWirelessChoice() && current(), WirelessDriveChoice.Phone.ANDROID_AUTO)) return@withLock
+                    projectionLaunchPolicy.suppress()
+                    selectWirelessPhone(WirelessDriveChoice.Phone.ANDROID_AUTO)
+                    // The drive choice already denies CarPlay until the ignition generation changes.
+                    // Do not turn a switch into a persistent explicit Stop or GM return preference.
+                    carPlayIgnitionRestart.cancelForCurrentDrive()
+                    carPlayWakeJob.getAndSet(null)?.cancel()
+                    _carPlayWakeReconnect.value = false
+                    invalidateGmHandoffOffer()
+                    gmFollowPaused = false; gmForceAndroidAuto = false; gmReturnRequested = false; gmRetry = null
+                    if (_carPlayState.value.selected) releaseCarPlayUsbOwner()
+                    if (!current()) return@withLock
+                    dismissCarPlayFailure()
+                    _carPlayStartupGuidance.value = null
+                    if (sessionManager.hasCurrentWppOwner()) AaWirelessBtControl.ensureAdvertising()
+                    else connect()
+                }
+            } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                _carPlayStartupGuidance.value = "CarPlay hasn’t finished disconnecting. Try the switch again."
+            }
+        }
+    }
+
+    private fun savedIphoneIgnitionEpoch(): Long? =
+        com.openautolink.app.input.IgnitionMonitor.gmProjectionEpoch().let { it.generation.takeIf { _ -> it.running } }
+
+    /** Capture exact address and selection authority before launching a runtime permission prompt. */
+    internal fun beginSavedIphoneConnection(): SavedIphoneConnectionRequest? {
+        val source = gmPhones ?: return null
+        val power = savedIphoneIgnitionEpoch() ?: return null
+        val address = savedIphoneAddress.value ?: return null
+        val absence = source.selectionForProjection()
+        if (!gmFollowBound || absence?.hasConnectedPeers == true || gmPhoneHandoffBlocked()) return null
+        invalidateGmHandoffOffer()
+        gmFollowPaused = false
+        gmReturnRequested = false
+        gmRetry = null
+        return SavedIphoneConnectionRequest(address, power, gmFollowEpoch.get(), absence)
+    }
+
+    /** A returned permission result can only continue the tap that produced it. */
+    internal fun completeSavedIphoneConnection(request: SavedIphoneConnectionRequest) {
+        if (request.explicitWirelessChoice) { completeExplicitWirelessIphoneConnection(request); return }
+        val source = gmPhones ?: return
+        fun eligible() = gmFollowBound && !gmFollowPaused && !gmReturnRequested && !gmPhoneHandoffBlocked() &&
+            preferences.projectionConnectionPolicy.wirelessAllowed && request.isCurrent(
+                savedIphoneAddress.value, savedIphoneIgnitionEpoch(), gmFollowEpoch.get(), source.selectionForProjection())
+        if (!request.consume(savedIphoneAddress.value, savedIphoneIgnitionEpoch(), gmFollowEpoch.get(),
+                source.selectionForProjection()) || !eligible()) return
+        viewModelScope.launch {
+            val saved = preferences.effectiveCarPlaySettings.first()
+            if (!saved.enabled || saved.connectionMode != "wireless" || saved.phoneAddress != request.address) return@launch
+            usbDispatchMutex.withLock {
+                if (!eligible() || !prepareCarPlayStart(saved) || !eligible()) return@withLock
+                val oldAaSession = sessionManager.currentWppSession()
+                val oldAa = sessionManager.admittedWppPeer()
+                if (_carPlayState.value.selected) releaseCarPlayUsbOwner()
+                if (!eligible() || preferences.effectiveCarPlaySettings.first() != saved || !eligible()) return@withLock
+                fun savedPeerStillAdmitted() = eligible() && source.stillBonded(saved.phoneAddress)
+                if (!savedPeerStillAdmitted()) return@withLock
+                carPlayCoordinator.connectWithContext(enabled = true, admission = ::savedPeerStillAdmitted,
+                    retirementAdmission = { sessionManager.currentWppSession() === oldAaSession && sessionManager.admittedWppPeer() === oldAa },
+                ) { context, report -> createProjectionCarPlayRuntime(context, report, null,
+                    gmPeer = saved.phoneAddress, gmPeerAdmission = ::savedPeerStillAdmitted) }
+            }
+        }
+    }
+
+    private fun reconnectCarPlay(afterWake: Boolean) {
+        cancelCarPlayWakeRestart(suppressUntilRequested = false)
         projectionLaunchPolicy.suppress()
         viewModelScope.launch {
-            if (!reconcileWiredOnly()) return@launch
+            if (afterWake) {
+                if (!preferences.projectionConnectionPolicy.wirelessAllowed || carPlayWakeBlockedByAnotherOwner()) return@launch
+            } else if (!reconcileWiredOnly()) return@launch
             val saved = preferences.effectiveCarPlaySettings.first()
-            if (!saved.enabled) return@launch
+            if (!saved.enabled || (afterWake && !usbSwitchPolicy.wirelessCarPlay(saved.enabled, saved.connectionMode))) return@launch
             if (saved.connectionMode == "usb") {
                 val usb = getApplication<Application>().getSystemService(android.hardware.usb.UsbManager::class.java)
                 val device = usb?.deviceList?.values?.singleOrNull { it.vendorId == 0x05ac }
@@ -647,6 +1393,9 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
             usbDispatchMutex.lock()
             try {
                 if (usbOverrideGeneration != null || !prepareCarPlayStart(saved)) return@launch
+                if (afterWake && (preferences.effectiveCarPlaySettings.first() != saved ||
+                    com.openautolink.app.input.IgnitionMonitor.isOffOrLocked() || carPlayWakeBlockedByAnotherOwner() ||
+                    !_carPlayState.value.selected || _carPlayState.value.evidence.videoRendered)) return@launch
                 com.openautolink.app.secondary.SecondaryOutputRuntime.get(getApplication()).retainForExplicitReconnect()
                 if (_carPlayState.value.selected) carPlayCoordinator.reconnectWithContext(true, ::createCarPlayRuntime)
                 else carPlayCoordinator.connectForExplicitReconnect(true, ::createCarPlayRuntime)
@@ -792,40 +1541,83 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
 
     /** Called only AFTER awaited commit success. Read DataStore, never a captured selected/enabled UI seed. */
     fun reconnectAfterSettingsSave(reconnectAndroidAuto: () -> Unit) {
+        wirelessCommandEpoch.incrementAndGet()
         projectionLaunchPolicy.suppress()
+        val carPlayEpochAtSave = carPlayAttemptEpoch.get()
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             if (!reconcileWiredOnly()) return@launch
             usbDispatchMutex.lock()
             try {
                 val saved = preferences.effectiveCarPlaySettings.first()
+                val aaTransport = preferences.effectiveDirectTransport.first()
                 // The cable can temporarily own either protocol while normal modes remain wireless.
                 // Conversely, a newly saved USB preference does not turn an active wireless session wired.
-                // Native WPP recovery can be IDLE while retaining the actual AA owner.
-                // A configured next USB mode must not replace that transport's authority.
+                // A WPP listener owns resources but does not choose a phone. An actual
+                // peer or a connection already in progress may still own the drive.
                 val aaActive = !_carPlayState.value.selected && (sessionManager.sessionState.value.let {
                     it == SessionState.CONNECTING || it == SessionState.CONNECTED || it == SessionState.STREAMING
-                } || sessionManager.hasCurrentWppOwner())
+                } || sessionManager.admittedWppPeer() != null || AaWirelessBtControl.handshakeInFlight)
                 val actualUsb = usbOverrideGeneration != null || sessionManager.externalUsbTransport || usbCarPlayRuntime != null ||
                     if (_carPlayState.value.selected) false
                     else if (aaActive) sessionManager.transportMode.value == AppPreferences.DIRECT_TRANSPORT_USB
                     else if (saved.enabled) saved.connectionMode == "usb"
-                    else preferences.effectiveDirectTransport.first() == AppPreferences.DIRECT_TRANSPORT_USB
+                    else aaTransport == AppPreferences.DIRECT_TRANSPORT_USB
                 if (actualUsb) {
                     showSettingsSaveMessage("Saved. Unplug and reconnect USB to apply.")
                     return@launch // Persisted intent is consumed at the next physical connection.
                 }
-                if (sessionManager.callState?.value?.let { it != com.openautolink.app.audio.CallState.IDLE } == true ||
+                if (gmPhones?.hasActiveHfpAudio == true ||
+                    sessionManager.callState?.value?.let { it != com.openautolink.app.audio.CallState.IDLE } == true ||
                     com.openautolink.carplaylab.telecom.ManagedTelecomExperiment.get(getApplication()).hasAdmittedCall) {
                     showSettingsSaveMessage("Saved. Reconnect after the call to apply.")
                     return@launch
                 }
                 clearSettingsSaveMessage()
                 val retainedClusterHost = com.openautolink.app.secondary.SecondaryOutputRuntime.get(getApplication()).retainForExplicitReconnect()
-                usbPolicyEpoch.incrementAndGet()
                 // Ordinary live AA Save must reach SessionManager.reconnect with its session/audio
-                // intact for graceful ByeBye and the minimal restart. Only a protocol switch (or
-                // no live AA owner) needs the full USB/projection retirement path first.
-                if (!aaActive || usbSwitchPolicy.wirelessCarPlay(saved.enabled, saved.connectionMode)) {
+                // intact. A saved/bonded iPhone does not authorize replacing it in Both mode.
+                val connectionPolicy = preferences.projectionConnectionPolicy
+                val mode = connectionPolicy.state.value
+                val aaEnabled = mode.androidAutoAllowed
+                fun currentCarPlaySave() = carPlayAttemptEpoch.get() == carPlayEpochAtSave &&
+                    connectionPolicy.state.value.androidAutoRevision == mode.androidAutoRevision && !gmPhoneHandoffBlocked()
+                val wirelessCarPlay = usbSwitchPolicy.wirelessCarPlay(saved.enabled, saved.connectionMode)
+                val bothWireless = aaEnabled && wirelessCarPlay
+                val keepLiveAa = aaEnabled && aaActive
+                if (mode.askForWirelessProtocol &&
+                    !permitsWireless(WirelessDriveChoice.Phone.CARPLAY) && !permitsWireless(WirelessDriveChoice.Phone.ANDROID_AUTO)) {
+                    when {
+                        keepLiveAa -> selectWirelessPhone(WirelessDriveChoice.Phone.ANDROID_AUTO)
+                        _carPlayState.value.selected -> selectWirelessPhone(WirelessDriveChoice.Phone.CARPLAY)
+                        else -> {
+                            // A listener installed under automatic mode must not bypass Ask.
+                            val idleOwner = sessionManager.projectionOwnerReceipt()
+                            if (sessionManager.hasCurrentWppOwner() && sessionManager.stopIfAdmitted {
+                                    idleOwner.matches(sessionManager.projectionOwnerReceipt()) &&
+                                        sessionManager.sessionState.value == SessionState.IDLE &&
+                                        sessionManager.admittedWppPeer() == null && !AaWirelessBtControl.handshakeInFlight &&
+                                        !_carPlayState.value.selected && currentCarPlaySave()
+                                }) synchronized(connectLock) { hasConnected = false; connectInFlight = false }
+                            refreshWirelessStartupChoice()
+                            return@launch
+                        }
+                    }
+                }
+                fun rearmAndroidAuto() {
+                    if (aaTransport != AppPreferences.DIRECT_TRANSPORT_USB &&
+                        permitsWireless(WirelessDriveChoice.Phone.ANDROID_AUTO)) reconnectAndroidAuto()
+                }
+                if (!wirelessCarPlay || carPlayAttemptEpoch.get() == carPlayEpochAtSave) {
+                    cancelCarPlayWakeRestart(suppressUntilRequested = !wirelessCarPlay)
+                }
+                if (!keepLiveAa) {
+                    usbPolicyEpoch.incrementAndGet()
+                    invalidateGmHandoffOffer()
+                    gmLastCarPlayRevision = null
+                    gmNextWppAt = 0L
+                }
+                if (!keepLiveAa && !bothWireless) {
+                    // A real mode switch, including disabling AA, still awaits retirement.
                     retireUsbProjection(preserveClusterHostForReconnect = retainedClusterHost)
                     unifiedUsbManager?.failedAdmission()
                     usbHandoff.release()
@@ -834,22 +1626,206 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                     sessionManager.externalUsbTransport = false
                     synchronized(connectLock) { hasConnected = false; connectInFlight = false }
                 }
-                if (usbSwitchPolicy.wirelessCarPlay(saved.enabled, saved.connectionMode)) {
-                    if (prepareCarPlayStart(saved)) carPlayCoordinator.connectForExplicitReconnect(true, ::createCarPlayRuntime)
+                if (!wirelessCarPlay || carPlayAttemptEpoch.get() == carPlayEpochAtSave) gmFollowPaused = false
+                gmPhones?.let(::ensureGmPhoneHandoff)
+                if (keepLiveAa) {
+                    _carPlayStartupGuidance.value = null
+                    reconnectAndroidAuto()
+                } else if (bothWireless) {
+                    val carPlaySelected = _carPlayState.value.selected
+                    if (!carPlaySelected) {
+                        rearmAndroidAuto()
+                        if (prepareCarPlayStart(saved) && currentCarPlaySave()) queueWirelessCarPlay(saved)
+                    } else if (prepareCarPlayStart(saved) && preferences.effectiveCarPlaySettings.first() == saved && currentCarPlaySave()) {
+                        if (carPlaySelected) releaseCarPlayUsbOwner(preserveClusterHostForReconnect = retainedClusterHost)
+                        if (preferences.effectiveCarPlaySettings.first() == saved && currentCarPlaySave() && !connectSavedWirelessCarPlay(saved) &&
+                            !gmPhoneHandoffBlocked() && !_carPlayState.value.selected &&
+                            aaTransport != AppPreferences.DIRECT_TRANSPORT_USB) rearmAndroidAuto()
+                    } else if (!carPlaySelected && !gmPhoneHandoffBlocked() &&
+                        aaTransport != AppPreferences.DIRECT_TRANSPORT_USB) rearmAndroidAuto()
+                } else if (wirelessCarPlay) {
+                    if (prepareCarPlayStart(saved) && preferences.effectiveCarPlaySettings.first() == saved && currentCarPlaySave()) {
+                        carPlayCoordinator.connectForExplicitReconnect(true, ::createCarPlayRuntime)
+                    }
                 } else {
                     _carPlayStartupGuidance.value = null
-                    if (aaActive || preferences.effectiveDirectTransport.first() != AppPreferences.DIRECT_TRANSPORT_USB) reconnectAndroidAuto()
+                    if (aaEnabled) rearmAndroidAuto()
                 }
                 unifiedUsbManager?.retryCandidates()
             } finally { usbDispatchMutex.unlock() }
             startUnifiedUsb()
         }
     }
-    fun stopCarPlay() { carPlayCoordinator.stop() }
+    private fun cancelCarPlayWakeRestart(suppressUntilRequested: Boolean = true) {
+        carPlayIgnitionRestart.cancel(suppressUntilRequested)
+        carPlayWakeJob.getAndSet(null)?.cancel()
+        _carPlayWakeReconnect.value = false
+    }
+
+    fun dismissCarPlayWakeReconnect() { _carPlayWakeReconnect.value = false }
+
+    fun retryCarPlayAfterWake() {
+        if (!_carPlayWakeReconnect.value) return
+        dismissCarPlayWakeReconnect()
+        if (!com.openautolink.app.input.IgnitionMonitor.isOffOrLocked() &&
+            !carPlayWakeBlockedByAnotherOwner() && !_carPlayState.value.evidence.videoRendered) {
+            reconnectCarPlay(afterWake = true)
+        }
+    }
+
+    private fun carPlayWakeBlockedByAnotherOwner(): Boolean =
+        usbOverrideGeneration != null || usbCarPlayRuntime != null || sessionManager.externalUsbTransport ||
+            _usbHotPlugPrompt.value != null ||
+            sessionManager.sessionState.value.let { it == SessionState.CONNECTED || it == SessionState.STREAMING } ||
+            sessionManager.callState?.value?.let { it != com.openautolink.app.audio.CallState.IDLE } == true ||
+            com.openautolink.carplaylab.telecom.ManagedTelecomExperiment.get(getApplication()).hasAdmittedCall
+
+    private suspend fun collectCarPlayIgnition() {
+        com.openautolink.app.input.IgnitionMonitor.ignitionState.collect { raw ->
+            // CarPlay can lose the socket before the VHAL OFF event. Release its
+            // retained wireless selection as well as the runtime; a new drive has no incumbent.
+            val wasWireless = _carPlayState.value.selected &&
+                usbOverrideGeneration == null && usbCarPlayRuntime == null && !sessionManager.externalUsbTransport
+            val configuredWireless = if (raw == 4 || raw == 5) {
+                val saved = preferences.effectiveCarPlaySettings.first()
+                usbSwitchPolicy.wirelessCarPlay(saved.enabled, saved.connectionMode) && saved.phoneAddress.isNotBlank()
+            } else false
+            when (val action = carPlayIgnitionRestart.ignite(raw, wasWireless, configuredWireless)) {
+                CarPlayIgnitionRestartPolicy.Action.None -> Unit
+                CarPlayIgnitionRestartPolicy.Action.Stop -> {
+                    carPlayWakeJob.getAndSet(null)?.cancel()
+                    invalidateGmHandoffOffer()
+                    gmLastCarPlayRevision = null
+                    gmNextWppAt = 0L
+                    _carPlayWakeReconnect.value = false
+                    preparedCarPlayJob.getAndSet(null)?.cancel()
+                    preparingWirelessCarPlay.value = false
+                    _carPlayStartupGuidance.value = null
+                    if (wasWireless) carPlayCoordinator.retireWirelessForIgnition(admission = { !usbOwnsProjection() })
+                }
+                is CarPlayIgnitionRestartPolicy.Action.Restart -> {
+                    val ignitionEpoch = com.openautolink.app.input.IgnitionMonitor.gmProjectionEpoch().generation
+                    val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                        restartCarPlayAfterIgnition(action, ignitionEpoch)
+                    }
+                    carPlayWakeJob.getAndSet(job)?.cancel()
+                    job.invokeOnCompletion { carPlayWakeJob.compareAndSet(job, null) }
+                    job.start()
+                }
+            }
+        }
+    }
+
+    private suspend fun restartCarPlayAfterIgnition(ticket: CarPlayIgnitionRestartPolicy.Action.Restart, ignitionEpoch: Long) {
+        val ignition = com.openautolink.app.input.IgnitionMonitor
+        val aaTransport = preferences.effectiveDirectTransport.first()
+        val enabledAa = preferences.projectionConnectionPolicy.androidAutoAllowed &&
+            aaTransport != AppPreferences.DIRECT_TRANSPORT_USB
+        fun startupRequested() = permitsWireless(WirelessDriveChoice.Phone.CARPLAY) && carPlayIgnitionRestart.isStartupCurrent(ticket) &&
+            ignition.gmProjectionEpoch().permits(ignitionEpoch) &&
+            preferences.projectionConnectionPolicy.wirelessAllowed &&
+            !com.shilapi.xcertplay.media.MicrophoneCaptureFence.projectionPaused() &&
+            !carPlayWakeBlockedByAnotherOwner()
+        fun mayTry() = carPlayIgnitionRestart.isCurrent(ticket) && startupRequested() && !_carPlayState.value.selected
+        OalLog.i(TAG, "CarPlay wake: ignition-on, waiting for the previous owner and Bluetooth/radio readiness")
+        // Warm GM boots can report ignition ON before Bluetooth becomes usable.
+        // The receiver owns the separate bounded network/handover startup once admitted.
+        var adopted = false
+        val readiness = kotlinx.coroutines.withTimeoutOrNull(185_000) {
+            // Stop completion alone is not release. Await the coordinator's publication
+            // after exact retirement before opening either wireless admission path.
+            _carPlayState.first { !it.selected }
+            if (!carPlayIgnitionRestart.isCurrent(ticket) || !ignition.gmProjectionEpoch().permits(ignitionEpoch) ||
+                usbOwnsProjection()) return@withTimeoutOrNull false
+            if (enabledAa) {
+                if (aaTransport == AppPreferences.DIRECT_TRANSPORT_WPP) connectForWppRearm(source = "ignition")
+                else connect()
+            }
+            if (!mayTry()) return@withTimeoutOrNull false
+            while (mayTry()) {
+                val saved = preferences.effectiveCarPlaySettings.first()
+                if (!usbSwitchPolicy.wirelessCarPlay(saved.enabled, saved.connectionMode)) return@withTimeoutOrNull false
+                // Busy remains set until the coordinator acknowledges exact retirement. Never
+                // wait under the USB/protocol handoff mutex or resurrect an older Surface.
+                // A fresh automatic attempt selects the layer that creates the Surface.
+                // The runtime factory awaits the actual Surface after claiming ownership.
+                if (!_carPlayState.value.busy &&
+                    saved.videoError() == null && carPlayStartupIssue(saved) == null) {
+                    val accepted = usbDispatchMutex.withLock {
+                        if (!mayTry() || _carPlayState.value.busy ||
+                            preferences.effectiveCarPlaySettings.first() != saved || !mayTry()) false
+                        else {
+                            _carPlayAutomaticResolution.value = saved.usesWindowGeometry
+                            _carPlayDisplay.value = saved.displayRequest()
+                            _carPlayStartupGuidance.value = null
+                            currentCoroutineContext().ensureActive()
+                            val started = if (enabledAa) queueWirelessCarPlay(saved, quietStartupFailure = true,
+                                stillRequested = ::startupRequested)
+                                else connectSavedWirelessCarPlay(saved, stillRequested = ::startupRequested)
+                            adopted = started
+                            started
+                        }
+                    }
+                    if (accepted) return@withTimeoutOrNull true
+                }
+                kotlinx.coroutines.delay(750)
+            }
+            false
+        }
+        val outcome = when {
+            adopted && enabledAa -> "candidate-queued"
+            !adopted -> if (readiness == null) "readiness-timeout" else "canceled"
+            else -> {
+                OalLog.i(TAG, "CarPlay wake: fresh wireless attempt admitted; awaiting first frame")
+                val state = kotlinx.coroutines.withTimeoutOrNull(155_000) {
+                    _carPlayState.first { !it.selected || !it.busy || it.failure != null || it.evidence.videoRendered }
+                }
+                when {
+                    state == null -> "video-timeout"
+                    state.evidence.videoRendered -> "rendered"
+                    !state.selected -> "canceled"
+                    state.failure != null -> "reported-failure" // The existing typed failure dialog owns retry.
+                    else -> "ended-without-video"
+                }
+            }
+        }
+        if (!carPlayIgnitionRestart.finish(ticket, keepStartup = adopted)) return
+        OalLog.i(TAG, "CarPlay wake: outcome=$outcome")
+        if (!enabledAa && (outcome == "readiness-timeout" || outcome == "video-timeout" || outcome == "ended-without-video")) {
+            _carPlayWakeReconnect.value = !com.openautolink.app.input.IgnitionMonitor.isOffOrLocked() &&
+                !carPlayWakeBlockedByAnotherOwner() && !_carPlayState.value.evidence.videoRendered
+        }
+    }
+
+    fun stopCarPlay() {
+        wirelessCommandEpoch.incrementAndGet()
+        preparedCarPlayJob.getAndSet(null)?.cancel()
+        preparingWirelessCarPlay.value = false
+        pauseGmHandoff()
+        projectionLaunchPolicy.suppress()
+        carPlayAttemptEpoch.incrementAndGet()
+        cancelCarPlayWakeRestart()
+        carPlayCoordinator.stop()
+    }
     fun dismissCarPlayFailure() { carPlayCoordinator.dismissFailure() }
     fun returnToAndroidAuto() {
         // A wired failure already restored AA after exact retirement. Do not reconnect it again.
         if (!_carPlayState.value.selected) { dismissCarPlayFailure(); return }
+        if (preferences.projectionConnectionPolicy.wirelessAllowed && usbOverrideGeneration == null &&
+            usbCarPlayRuntime == null && !sessionManager.externalUsbTransport) {
+            selectWirelessAndroidAuto()
+            return
+        }
+        if (!preferences.projectionConnectionPolicy.androidAutoAllowed) { dismissCarPlayFailure(); return }
+        cancelCarPlayWakeRestart()
+        if (gmFollowBound && usbOverrideGeneration == null && usbCarPlayRuntime == null && !sessionManager.externalUsbTransport) {
+            invalidateGmHandoffOffer()
+            gmFollowPaused = false
+            gmForceAndroidAuto = true
+            gmReturnRequested = true
+            gmRetry = null
+            return
+        }
         carPlayCoordinator.returnToAndroidAuto {
             viewModelScope.launch {
                 carPlayRuntime = null
@@ -962,23 +1938,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
     val directTransport = preferences.effectiveDirectTransport
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferences.DEFAULT_DIRECT_TRANSPORT)
 
-    /**
-     * Companion IP of the phone connected over Bluetooth, or null when that does
-     * not apply (any transport other than WPP, or no handshake yet).
-     *
-     * Only that phone can start Android Auto, so the picker marks it rather than
-     * presenting every online phone as equally usable.
-     */
-    val bluetoothPhoneHost: StateFlow<String?> = preferences.effectiveDirectTransport
-        .map { transport ->
-            if (transport == AppPreferences.DIRECT_TRANSPORT_WPP) {
-                com.openautolink.app.transport.bluetooth.AaWirelessBtControl
-                    .activePhoneCompanionIp
-            } else {
-                null
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    /** Compatibility with the legacy LAN picker; a direct WPP peer is not a discovered host. */
+    val bluetoothPhoneHost: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
 
     private val _carHotspotChooserMessage = MutableStateFlow<String?>(null)
     val carHotspotChooserMessage: StateFlow<String?> = _carHotspotChooserMessage.asStateFlow()
@@ -1060,6 +2021,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
         preferences.overlayStatsButton,
         preferences.overlayPhoneSwitchButton,
         preferences.overlayReconnectButton,
+        preferences.projectionConnectionPolicy.state,
+        startupChoice.map { it != null }, preparingWirelessCarPlay,
     ) { values ->
         ProjectionUiState(
             sessionState = values[0] as SessionState,
@@ -1097,6 +2060,9 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
             overlayStatsButton = values[31] as Boolean,
             overlayPhoneSwitchButton = values[32] as Boolean,
             overlayReconnectButton = values[33] as Boolean,
+            androidAutoEnabled = (values[34] as com.openautolink.app.transport.ProjectionConnectionPolicy.Snapshot).androidAutoAllowed,
+            showWirelessStartupChoice = values[35] as Boolean,
+            preparingWirelessCarPlay = values[36] as Boolean,
         )
     }.stateIn(
         viewModelScope,
@@ -1114,9 +2080,13 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
 
     init {
         registerTransportNetworkCallback()
+        viewModelScope.launch { collectCarPlayIgnition() }
         viewModelScope.launch {
-            com.openautolink.app.input.IgnitionMonitor.ignitionState.collect {
-                if (com.openautolink.app.input.IgnitionMonitor.isOffOrLocked()) carPlayCoordinator.stop()
+            val power = com.openautolink.app.input.IgnitionMonitor
+            combine(power.ignitionState, power.gearSelection, preferences.projectionConnectionPolicy.state,
+                sessionManager.sessionState, _carPlayState,
+                sessionManager.callState ?: kotlinx.coroutines.flow.flowOf(com.openautolink.app.audio.CallState.IDLE)) { Unit }.collect {
+                refreshWirelessStartupChoice()
             }
         }
         viewModelScope.launch {
@@ -1321,6 +2291,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun connect(overrideIp: String?, wppRearmSource: String?) {
+        if (!preferences.projectionConnectionPolicy.androidAutoAllowed || !permitsWireless(WirelessDriveChoice.Phone.ANDROID_AUTO)) return
         if (com.shilapi.xcertplay.media.MicrophoneCaptureFence.projectionPaused()) return
         if (usbOverrideGeneration != null) return
         if (preferences.projectionConnectionPolicy.state.value.wiredOnly) {
@@ -1403,9 +2374,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                         startUnifiedUsb()
                         return@launch
                     }
-                    val usbMode = transport == AppPreferences.DIRECT_TRANSPORT_USB ||
-                        transport == AppPreferences.DIRECT_TRANSPORT_WPP
-                    if (!usbMode && mode == AppPreferences.CONNECTION_MODE_CAR_HOTSPOT) {
+                    if (transport == AppPreferences.DIRECT_TRANSPORT_HOTSPOT &&
+                        mode == AppPreferences.CONNECTION_MODE_CAR_HOTSPOT) {
                         val defaultId = preferences.defaultPhoneId.first()
                         val askMode = preferences.alwaysAskPhone.first()
                         val noDefault = defaultId.isBlank()
@@ -1483,6 +2453,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
         connectionRevision: Long = preferences.projectionConnectionPolicy.state.value.revision,
     ) {
             if (policyEpoch != usbPolicyEpoch.get() || (!usbAdmission && usbOverrideGeneration != null)) return
+            if (!preferences.projectionConnectionPolicy.androidAutoAllowed) return
             val codec = preferences.videoCodec.first()
             val seedIdrThresholds = preferences.seedIdrThresholds.first()
             val micSrc = preferences.micSource.first()
@@ -1495,7 +2466,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
             }
             val loadedPolicy = preferences.projectionConnectionPolicy.state.first { it.loaded }
             if (!usbAdmission && loadedPolicy.revision != (if (connectionRevision == 0L) 1L else connectionRevision)) return
-            val wirelessTicket = preferences.projectionConnectionPolicy.wirelessTicket()
+            val wirelessTicket = preferences.projectionConnectionPolicy.aaWirelessTicket()
             val wppInterfaceName = preferences.wppApInterface.first()
             if (directTransport == AppPreferences.DIRECT_TRANSPORT_WPP) {
                 phoneDiscovery.setInterfaceConstraint(wppInterfaceName)
@@ -1545,10 +2516,6 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
             val volNav = preferences.volumeOffsetNavigation.first()
             val volAssistant = preferences.volumeOffsetAssistant.first()
 
-            // Load manual IP for emulator testing
-            val manualIpEnabled = preferences.manualIpEnabled.first()
-            val manualIpFromPrefs = if (manualIpEnabled) preferences.manualIpAddress.first().takeIf { it.isNotBlank() } else null
-
             // Resolve the effective IP for this connect attempt:
             //   1. Explicit [overrideIp] from the Car Hotspot chooser wins.
             //   2. In Car Hotspot mode, look up the default (or first
@@ -1595,7 +2562,12 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                     host
                 }
             }
-            val manualIp = overrideIp ?: carHotspotIp ?: manualIpFromPrefs
+            val manualIp = if (skipWirelessResolve) null else {
+                val manualIpFromPrefs = if (preferences.manualIpEnabled.first()) {
+                    preferences.manualIpAddress.first().takeIf { it.isNotBlank() }
+                } else null
+                overrideIp ?: carHotspotIp ?: manualIpFromPrefs
+            }
             // WPP never has an IP to dial — the phone connects to US — so the
             // Car-Hotspot "couldn't resolve a phone, give up" branch below must
             // not run, or the session returns before startWpp() can bind the
@@ -1631,32 +2603,12 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                     } catch (_: Exception) { null }
                     val who = defaultName ?: "your phone"
                     val noIface = !phoneDiscovery.hasAnyIpv4Interface()
-                    val wppMode = preferences.effectiveDirectTransport.first() ==
-                        AppPreferences.DIRECT_TRANSPORT_WPP
-                    _carHotspotChooserMessage.value = if (wppMode) {
-                        // Tapping a phone still dials it — that is the recovery
-                        // path when a session is stuck, and it is worth keeping.
-                        //
-                        // But discovery finds every phone on the network running
-                        // the companion, and only the Bluetooth-connected one can
-                        // actually project: Android Auto is started by that
-                        // phone's own Bluetooth handshake. Dialling any other one
-                        // opens a socket whose Android Auto never arrives.
-                        //
-                        // We cannot change which phone that is — connect() and
-                        // setActiveDevice() are both @SystemApi +
-                        // BLUETOOTH_PRIVILEGED — so name the retry for what it is
-                        // and point at where the switch actually happens.
-                        "Tap a phone to retry the connection to it. Note that Android Auto " +
-                            "only starts on the phone that is currently connected to this car " +
-                            "over Bluetooth — to project from a different phone, switch it in " +
-                            "the car's Bluetooth settings first."
-                    } else if (noIface) {
+                    _carHotspotChooserMessage.value = if (noIface) {
                         "Waiting for the car's WiFi network. Make sure the car hotspot is on " +
                             "(or that this head unit is connected to your phone's hotspot). " +
                             "We'll reconnect automatically as soon as it's available."
                     } else {
-                        "Couldn't reach $who. Verify it's connected to this car's WiFi and the companion app is started. " +
+                        "Couldn't reach $who. Verify it's connected to this car's WiFi. " +
                             "If the connection looks good, tap your phone again. If its IP changed, press Scan."
                     }
                     OalLog.w(
@@ -1688,7 +2640,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
 
             sessionManager.start(
                 admissionCheck = { policyEpoch == usbPolicyEpoch.get() &&
-                    (usbAdmission || preferences.projectionConnectionPolicy.admits(wirelessTicket)) &&
+                    (if (usbAdmission) preferences.projectionConnectionPolicy.androidAutoAllowed
+                    else permitsWireless(WirelessDriveChoice.Phone.ANDROID_AUTO) && preferences.projectionConnectionPolicy.admitsAndroidAuto(wirelessTicket)) &&
                     (if (usbAdmission) usbOverrideGeneration != null && sessionManager.externalUsbTransport
                      else usbOverrideGeneration == null) },
                 codecPreference = codec,
@@ -1801,6 +2754,10 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
             _usbHotPlugPrompt.value == null
 
     fun disconnect() {
+        wirelessCommandEpoch.incrementAndGet()
+        preparedCarPlayJob.getAndSet(null)?.cancel()
+        preparingWirelessCarPlay.value = false
+        pauseGmHandoff()
         // stop() closes the native transport, which blocks until the native side
         // releases its lock. viewModelScope is Dispatchers.Main, so this was the
         // UI thread sitting inside JNI teardown — five archived ANRs have
@@ -1879,6 +2836,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
      */
     private val wirelessDiscoveryEnabled: Boolean
         get() = preferences.projectionConnectionPolicy.wirelessAllowed && !usbTransportActive.value &&
+            directTransport.value == AppPreferences.DIRECT_TRANSPORT_HOTSPOT &&
             connectionMode.value == AppPreferences.CONNECTION_MODE_CAR_HOTSPOT
 
     /** Persistent known-phones list, surfaced for the chooser + settings. */
@@ -1977,35 +2935,31 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                 else if (policy.wirelessAllowed && wiredOnlyWasApplied) rearmNormalConnectionOnce()
             }
         }
-        // Continuously run mDNS discovery while in Car Hotspot mode. This
-        // keeps `knownPhones` "online" status fresh and lets the floating
-        // switcher button surface phones the moment they appear on the AP.
+        // Only the legacy outbound LAN transport uses phone discovery. WPP
+        // and USB do not need a discovered host to start or reconnect.
         viewModelScope.launch {
             kotlinx.coroutines.flow.combine(
                 connectionMode,
                 usbTransportActive,
-            ) { mode, usb -> mode to usb }
-                .collect { (mode, usb) ->
-                    if (!usb && mode == AppPreferences.CONNECTION_MODE_CAR_HOTSPOT) {
-                        phoneDiscovery.start()
-                    } else {
-                        // USB transport: the phone is on the cable, there is
-                        // nothing to discover. Keep mDNS/sweep off entirely.
-                        phoneDiscovery.stop()
-                    }
+                preferences.effectiveDirectTransport,
+            ) { mode, usb, transport ->
+                !usb && mode == AppPreferences.CONNECTION_MODE_CAR_HOTSPOT &&
+                    transport == AppPreferences.DIRECT_TRANSPORT_HOTSPOT
+            }.distinctUntilChanged()
+                .collect { discover ->
+                    if (discover) phoneDiscovery.start() else phoneDiscovery.stop()
                 }
         }
-        // WPP: bind the inbound listener as soon as the transport is selected.
+        // WPP: prepare inbound transport as soon as it is selected.
         //
         // Every other transport has an event that starts the session — discovery
         // resolving a phone (hotspot) or a cable attach (USB). WPP has neither:
         // the phone connects INBOUND to the {ip, port} we advertised over
-        // Bluetooth, so the socket must already be listening before there is
-        // anything to react to. Waiting for a trigger here is circular, and is
-        // why an earlier revision advertised a port with nothing bound to it.
+        // Bluetooth. The selected interface must be ready before SDP, and the
+        // one-shot listener opens only during the admitted Bluetooth exchange.
         //
         // So treat "transport == wpp" itself as the trigger: start the session,
-        // which binds the listener and then idles until the phone arrives.
+        // which verifies bind readiness and then waits for the phone.
         viewModelScope.launch {
             preferences.effectiveDirectTransport
                 .map { it == AppPreferences.DIRECT_TRANSPORT_WPP }
@@ -2016,7 +2970,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                     if (preferences.effectiveCarPlaySettings.first().let { it.enabled && it.connectionMode == "wireless" }) return@collect
                     if (sessionManager.sessionState.value != SessionState.IDLE) return@collect
                     if (connectInFlight) return@collect
-                    OalLog.i(TAG, "WPP transport selected — binding inbound listener")
+                    OalLog.i(TAG, "WPP transport selected — preparing inbound transport")
                     hasConnected = false
                     connect()
                 }
@@ -2033,7 +2987,10 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
             kotlinx.coroutines.flow.combine(
                 preferences.manualIpEnabled,
                 preferences.manualIpAddress,
-            ) { enabled, ip -> if (enabled && ip.isNotBlank()) ip else "" }
+                preferences.effectiveDirectTransport,
+            ) { enabled, ip, transport ->
+                if (enabled && transport == AppPreferences.DIRECT_TRANSPORT_HOTSPOT) ip else ""
+            }
                 .distinctUntilChanged()
                 .collect { ip ->
                     if (ip.isNotBlank()) {
@@ -2195,16 +3152,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                     if (!wasOn) return@collect
                     if (state != 1 && state != 2) return@collect
                     wasOn = false
-                    // Clear what we learned about the phone's whereabouts. The
-                    // telematics AP comes back on a different subnet with a
-                    // different phone address, and the companion reopens its
-                    // proxy on a different port, so every cached value is known
-                    // to be wrong before we even try it.
-                    //
-                    // Runs BEFORE the IDLE check and unconditionally: the reset
-                    // matters most when there is no live session, and gating it
-                    // behind the ByeBye meant an ignition cycle from an idle
-                    // state kept stale addresses and never told the companion.
+                    // Revoke outstanding WPP claims even without a live session.
+                    // A previous Bluetooth offer cannot carry across ignition.
                     com.openautolink.app.transport.bluetooth.AaWirelessBtControl
                         .resetForNextIgnition()
                     if (sessionManager.sessionState.value == SessionState.IDLE) return@collect
@@ -2317,13 +3266,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                     val haveDefault = defaultPhoneId.value.isNotBlank()
                     val idleAndCarHotspot = mode == AppPreferences.CONNECTION_MODE_CAR_HOTSPOT &&
                         state == SessionState.IDLE
-                    // USB has nothing to sweep for. WPP does: the sweep is how we
-                    // learn the companion's address, which the Bluetooth advertiser
-                    // needs to ask for its AA proxy port. The sweep itself never
-                    // dials; a later admitted Bluetooth handshake may choose the
-                    // companion proxy and source-bind the car's outbound dial.
                     val transportNow = preferences.effectiveDirectTransport.first()
-                    if (transportNow == AppPreferences.DIRECT_TRANSPORT_USB) continue
+                    if (transportNow != AppPreferences.DIRECT_TRANSPORT_HOTSPOT) continue
                     if (!idleAndCarHotspot) continue
                     if (askMode) continue          // user wants to pick manually
                     if (!haveDefault) continue     // no default → chooser path handles it
@@ -2334,12 +3278,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                     // and ~600ms wall time. Only escalate to the full /24
                     // sweep if broadcast comes back empty.
                     val hits = try {
-                        if (transportNow == AppPreferences.DIRECT_TRANSPORT_WPP) {
-                            val wppInterface = preferences.wppApInterface.first()
-                            phoneDiscovery.udpBroadcastOnInterface(wppInterface, listenWindowMs = 600L)
-                        } else {
-                            phoneDiscovery.udpBroadcastAllInterfaces(listenWindowMs = 600L)
-                        }
+                        phoneDiscovery.udpBroadcastAllInterfaces(listenWindowMs = 600L)
                     } catch (_: Exception) { 0 }
                     if (hits == 0) {
                         kickSweep()
@@ -2558,15 +3497,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
     private fun kickSweep() {
         viewModelScope.launch {
             val transport = try { preferences.effectiveDirectTransport.first() } catch (_: Exception) { "" }
-            if (transport == AppPreferences.DIRECT_TRANSPORT_WPP) {
-                val wppInterface = try {
-                    preferences.wppApInterface.first()
-                } catch (_: Exception) {
-                    AppPreferences.DEFAULT_WPP_AP_INTERFACE
-                }
-                phoneDiscovery.startSweep(forcedInterfaceName = wppInterface)
-                return@launch
-            }
+            if (transport != AppPreferences.DIRECT_TRANSPORT_HOTSPOT) return@launch
             val auto = try { preferences.carHotspotAutoInterface.first() } catch (_: Exception) { true }
             if (auto) {
                 phoneDiscovery.startSweep()
@@ -2627,8 +3558,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
         phoneId: String,
         host: String,
     ) {
-            val selectionTicket = preferences.projectionConnectionPolicy.wirelessTicket() ?: return
-            if (preferences.effectiveDirectTransport.first() == AppPreferences.DIRECT_TRANSPORT_USB) return
+            val selectionTicket = preferences.projectionConnectionPolicy.aaWirelessTicket() ?: return
+            if (preferences.effectiveDirectTransport.first() != AppPreferences.DIRECT_TRANSPORT_HOTSPOT) return
             // Persist into the known-phones list. Auto-promote to default
             // only if there's no default set yet.
             knownPhonesStore.upsert(
@@ -2644,7 +3575,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                 OalLog.i(TAG, "Auto-promoted ${phone.friendlyName} to default phone")
             }
 
-            if (!preferences.projectionConnectionPolicy.admits(selectionTicket)) return
+            if (!preferences.projectionConnectionPolicy.admitsAndroidAuto(selectionTicket)) return
             // If this phone is already the active session, do nothing.
             if (_activePhoneId.value == phoneId) {
                 OalLog.i(TAG, "Already connected to id=${phoneId.take(8)}; no switch needed")
@@ -2655,45 +3586,11 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
                 TAG,
                 "Switching to ${phone.friendlyName} ($host:${phone.port}) src=${phone.source}",
             )
-            // Feed the resolved address to the Bluetooth advertiser so it can ask
-            // the companion for its AA proxy port. Discovery is the authoritative
-            // source here — the advertiser's own probe runs on the BT dial-back,
-            // seconds after association, and can fire before the phone has
-            // finished coming up on the network.
-            com.openautolink.app.transport.bluetooth.AaWirelessBtControl
-                .lastKnownPhoneIp = host
+            val selectedTransport = preferences.effectiveDirectTransport.first()
+            if (!preferences.projectionConnectionPolicy.admitsAndroidAuto(selectionTicket)) return
+            if (selectedTransport != AppPreferences.DIRECT_TRANSPORT_HOTSPOT) return
             _carHotspotSwitching.value = true
             _activePhoneId.value = phoneId
-            // In WPP mode the session owns the listening socket the phone is
-            // about to connect to. Restarting it on every discovery result tore
-            // the listener down repeatedly mid-attempt (observed in-vehicle:
-            // "WPP TCP server stopped/listening" four times in two minutes).
-            // Discovery in WPP mode exists only to learn the phone's address.
-            val selectedTransport = preferences.effectiveDirectTransport.first()
-            if (!preferences.projectionConnectionPolicy.admits(selectionTicket) || selectedTransport == AppPreferences.DIRECT_TRANSPORT_USB) return
-            if (selectedTransport == AppPreferences.DIRECT_TRANSPORT_WPP) {
-                // Do not tear the session down — in WPP mode it owns the socket the
-                // phone is about to use.
-                //
-                // Only dial a phone that is the one currently connected over
-                // Bluetooth. On 17.4 the ONLY thing that starts Android Auto is
-                // that phone's own Bluetooth handshake, so dialling a different
-                // phone opens a socket to a companion whose Android Auto will
-                // never connect — the session then sits waiting forever.
-                //
-                // Switching phones means switching which one the head unit is
-                // Bluetooth-connected to, and no third-party app can do that:
-                // BluetoothDevice.connect() and BluetoothAdapter.setActiveDevice()
-                // are both @SystemApi + BLUETOOTH_PRIVILEGED. It belongs to the
-                // car's own Bluetooth settings.
-                val btPhone = com.openautolink.app.transport.bluetooth
-                    .AaWirelessBtControl.activePhoneBt
-                OalLog.i(TAG, "WPP transport — dialling $host" +
-                        (btPhone?.let { " (Bluetooth session held by $it)" } ?: ""))
-                sessionManager.dialCompanionNow(host)
-                _carHotspotSwitching.value = false
-                return
-            }
             sessionManager.stop()
             hasConnected = false
             // Encode the port into the override string when it isn't the
@@ -3415,6 +4312,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     override fun onCleared() {
+        gmFollowBound = false
+        VehiclePhoneWppGate.process.clear(gmFollowOwner)
         usbDispatchEpoch.incrementAndGet()
         unifiedUsbManager?.stop()
         unifiedUsbManager = null

@@ -21,6 +21,7 @@ import com.openautolink.app.session.SessionState
 import io.mockk.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -28,6 +29,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowDisplayManager
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Shared current UI fixture. No legacy button, fake Save callback, or process-fence reset.
  * Inventory is an explicit controlled OS boundary; preview still validates the real display.
@@ -79,6 +81,7 @@ internal class DirectionsSettingsJourney(private val compose: ComposeContentTest
         val before = preferences.getSecondaryDisplayPreferences()
         val session = mockk<com.openautolink.app.session.SessionManager>(relaxed = true)
         val sessionState = MutableStateFlow(SessionState.IDLE)
+        val sessionTransport = MutableStateFlow(AppPreferences.DIRECT_TRANSPORT_USB)
         mockkObject(AppPreferences.Companion, com.openautolink.app.session.SessionManager.Companion,
             com.openautolink.app.transport.PhoneDiscovery.Companion,
             com.openautolink.app.carplay.CarPlaySessionLeases.Companion,
@@ -102,7 +105,7 @@ internal class DirectionsSettingsJourney(private val compose: ComposeContentTest
         every { session.settingsSessionEpoch } returns MutableStateFlow(0L)
         every { session.clusterVideoStatus } returns MutableStateFlow(ClusterProjectionStatus())
         every { session.secondaryOutputStatuses } returns MutableStateFlow(emptyMap())
-        every { session.transportMode } returns MutableStateFlow("usb")
+        every { session.transportMode } returns sessionTransport
         every { session.reconnectAttempt } returns MutableStateFlow(0)
         every { session.wakeEvents } returns kotlinx.coroutines.flow.MutableSharedFlow()
         every { session.videoStats } returns null; every { session.audioStats } returns null
@@ -122,7 +125,7 @@ internal class DirectionsSettingsJourney(private val compose: ComposeContentTest
             every { sweepProgress } returns MutableStateFlow("")
         }
         every { com.openautolink.app.transport.PhoneDiscovery.getInstance(any()) } returns discovery
-        val receipts = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val receipts = CopyOnWriteArrayList<String>()
         mockkObject(com.openautolink.app.diagnostics.DiagnosticLog)
         every { com.openautolink.app.diagnostics.DiagnosticLog.i(any(), any()) } answers { receipts.add(secondArg()); Unit }
         every { com.openautolink.app.diagnostics.DiagnosticLog.w(any(), any()) } just Runs
@@ -298,8 +301,11 @@ internal class DirectionsSettingsJourney(private val compose: ComposeContentTest
                     settings.secondaryPreferences.value!!.outputs.getValue(descriptor.id).layout)
                 return@runBlocking
             }
+            // Closing Settings acknowledges the writes, not the asynchronous USB Save deferral.
+            // Let that dispatch finish before turning this into a live wireless reconnect fixture.
             compose.waitUntil(10000) { shadowOf(Looper.getMainLooper()).idle();
-                receipts.any { it.contains("stage=close") } && !settings.clusterSaving.value }
+                receipts.any { it.contains("stage=close") } && !settings.clusterSaving.value &&
+                    projection.settingsSaveMessage.value == "Saved. Unplug and reconnect USB to apply." }
             val durable = preferences.getSecondaryDisplayPreferences()
             val saved = durable.outputs.getValue(descriptor.id).layout
             assertEquals(staged, saved)
@@ -333,14 +339,16 @@ internal class DirectionsSettingsJourney(private val compose: ComposeContentTest
                 assertEquals(legacy, cold.getClusterLayout(layoutScope, legacy.canvas).custom)
                 return@runBlocking
             }
-            preferences.setDirectTransport("hotspot")
-            every { session.transportMode } returns MutableStateFlow("hotspot")
-            compose.runOnIdle { sessionState.value = SessionState.STREAMING }
-            var reconnects = 0
-            var reconnectSnapshot: SecondaryPreferencesSnapshot? = null
+            preferences.setDirectTransport(AppPreferences.DIRECT_TRANSPORT_WPP)
+            assertEquals(AppPreferences.DIRECT_TRANSPORT_WPP, preferences.effectiveDirectTransport.first())
+            compose.runOnIdle {
+                sessionTransport.value = AppPreferences.DIRECT_TRANSPORT_WPP
+                sessionState.value = SessionState.STREAMING
+            }
+            val reconnects = CopyOnWriteArrayList<Pair<String, SecondaryPreferencesSnapshot>>()
             coEvery { session.reconnect(codecPreference=any(),micSourcePreference=any(),scalingMode=any(),directTransport=any(),wppInterfaceName=any(),hotspotSsid=any(),hotspotPassword=any(),videoAutoNegotiate=any(),aaResolution=any(),aaDpi=any(),aaAutoDpi=any(),aaWidthMargin=any(),aaHeightMargin=any(),aaPixelAspect=any(),aaTargetLayoutWidthDp=any(),aaViewingDistanceMm=any(),aaDecoderAdditionalDepth=any(),aaAutoMargins=any(),videoFps=any(),driveSide=any(),hideClock=any(),hideSignal=any(),hideBattery=any(),volumeOffsetMedia=any(),volumeOffsetNavigation=any(),volumeOffsetAssistant=any(),manualIpAddress=any(),safeAreaTop=any(),safeAreaBottom=any(),safeAreaLeft=any(),safeAreaRight=any(),gpsForwarding=any(),galVersion=any(),seedIdrThresholds=any()) } coAnswers {
-                reconnectSnapshot = preferences.getSecondaryDisplayPreferences()
-                reconnects++
+                reconnects.add(arg<String>(3) to preferences.getSecondaryDisplayPreferences())
+                Unit
             }
             // Menu reconnect must consume saved intent, not the uncommitted Restore default draft.
             compose.runOnIdle { navigation.navigate(com.openautolink.app.ui.navigation.AppDestinations.SETTINGS) }
@@ -350,14 +358,21 @@ internal class DirectionsSettingsJourney(private val compose: ComposeContentTest
             compose.onNodeWithTag("liveGridBack").performClick()
             compose.runOnIdle { navigation.popBackStack() }
             compose.onNodeWithTag("settingsButton").performClick()
-            compose.onNodeWithText("Reconnect",substring=false).performClick()
-            compose.waitUntil(10000) { shadowOf(Looper.getMainLooper()).idle(); reconnects == 1 }
-            assertEquals(1,reconnects)
-            assertEquals(durable,reconnectSnapshot)
+            // The OAL dialog scrolls on short windows. Tap the actual button, not its clipped label.
+            compose.onNodeWithTag("overlayRecoveryAction:Reconnect").performScrollTo()
+                .assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+            compose.runOnIdle {
+                assertEquals("The rendered Reconnect button must dispatch a non-saving menu request", 1,
+                    receipts.count { it.contains("stage=reconnect_dispatch result=requested source=menu commitsDraft=false") })
+            }
+            compose.waitUntil(10000) { shadowOf(Looper.getMainLooper()).idle(); reconnects.isNotEmpty() }
+            assertEquals(1, reconnects.size)
+            val (reconnectTransport, reconnectSnapshot) = reconnects.single()
+            assertEquals(AppPreferences.DIRECT_TRANSPORT_WPP, reconnectTransport)
+            assertEquals(durable, reconnectSnapshot)
             assertEquals(durable,preferences.getSecondaryDisplayPreferences())
-            assertTrue(receipts.any { it.contains("source=menu commitsDraft=false") })
             // Actual protocol builders, real direct host/TextureView readiness and exact retirement.
-            protocols.verify(requireNotNull(reconnectSnapshot), hostLoss) { receipts.toList() }
+            protocols.verify(reconnectSnapshot, hostLoss) { receipts.toList() }
             assertEquals("Host loss cannot rewrite persisted intent", durable, preferences.getSecondaryDisplayPreferences())
             compose.runOnIdle { mounted = false }; compose.waitForIdle()
             settings.viewModelScope.cancel(); projection.viewModelScope.cancel(); storeJob.cancelAndJoin()

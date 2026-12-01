@@ -77,6 +77,14 @@ object WppInterfacePolicy {
         return if (port != null && port in 1..65535) trimmed.substring(0, separator) else trimmed
     }
 
+    /** Never resolves DNS or accepts a port, interface scope or ambiguous literal. */
+    fun directPeerIpv4(value: String): String? {
+        if (!value.matches(Regex("(?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){3}"))) return null
+        val pieces = parseIpv4(value) ?: return null
+        if (pieces[0] !in 1..223 || pieces[0] == 127 || pieces[0] == 169 && pieces[1] == 254) return null
+        return value
+    }
+
     private fun parseIpv4(value: String): IntArray? {
         val parts = value.split('.')
         if (parts.size != 4) return null

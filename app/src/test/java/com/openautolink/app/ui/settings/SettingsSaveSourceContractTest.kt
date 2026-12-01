@@ -6,6 +6,9 @@ import org.junit.Test
 
 /** Lexical production-binding guards, not rendered UI or persistence execution proof. */
 internal object SettingsSaveSourceContract {
+    private const val earlyCarPlay = "val carPlaySaved = persistCarPlaySettings(deferAdmission = true)"
+    private const val finalAdmission = "val admissionSaved = persistProjectionAdmissionDraft()"
+
     private fun bounded(source: String, start: String, end: String): String {
         val first = source.indexOf(start)
         assertTrue("Missing start boundary: $start", first >= 0)
@@ -27,7 +30,7 @@ internal object SettingsSaveSourceContract {
         val boundaries = listOf(
             "if (!stageSecondaryPresentationForSave()) return@withContext false",
             "_clusterSaving.value = true",
-            "val carPlaySaved = persistCarPlaySettings()",
+            earlyCarPlay,
             "if (!carPlaySaved) return@withContext false",
             "val secondarySaved = secondaryDraft.commit",
             "preferences.updateSecondaryDisplayPreferences(revision, edits)",
@@ -35,10 +38,12 @@ internal object SettingsSaveSourceContract {
             "val saved = clusterDraft.commitPreferences",
             "if (!saved)",
             "if (commitLayoutDraft == null)",
-            "return@withContext true",
             "val layoutSaved = try { commitLayoutDraft() }",
             "if (!layoutSaved)",
-            "layoutSaved\n",
+
+            "persistSafeAreaDraft()",
+            finalAdmission,
+            "\n            admissionSaved\n",
             "finally { _clusterSaving.value = false }",
         )
         var previous = -1
@@ -48,14 +53,21 @@ internal object SettingsSaveSourceContract {
             previous = index
         }
         for ((failure, next) in listOf("if (!secondarySaved)" to "secondaryRevision.value++",
-            "if (!saved)" to "clusterRevision.value++")) {
+            "if (!saved)" to "clusterRevision.value++", "if (!layoutSaved)" to "persistSafeAreaDraft()")) {
             val begin = transaction.indexOf(failure)
             val end = transaction.indexOf(next, begin)
             assertTrue("Missing local failure branch", begin >= 0 && end > begin)
             assertTrue(transaction.substring(begin, end).contains("return@withContext false"))
         }
-        assertEquals("Only the post-store absent-adapter branch may return early success", 1,
+        assertEquals("Neither branch may report success before the common final admission stage", 0,
             Regex("return@withContext true").findAll(transaction).count())
+        assertEquals("Projection admission must have exactly one call in the transaction", 1,
+            Regex("persistProjectionAdmissionDraft\\(\\)").findAll(transaction).count())
+        val finalStage = bounded(viewModel, "private suspend fun persistProjectionAdmissionDraft()", "val uiState:")
+        val write = finalStage.indexOf("preferences.saveProjectionAdmission(")
+        assertTrue("Only a successful final preference edit may clear the Phones and transport drafts",
+            write >= 0 && listOf("phoneProjectionModeEdit.value = null", "wiredOnlyEdit.value = null", "directTransportEdit.value = null")
+                .all { finalStage.indexOf(it) > write })
         assertTrue(transaction.contains("receipt.event(stage, \"cancelled\")"))
         assertTrue(transaction.contains("throw cancelled"))
         assertTrue(transaction.contains("catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }"))
@@ -63,6 +75,15 @@ internal object SettingsSaveSourceContract {
         assertTrue(navigation.contains("onSaveAndConnect = rememberProductionSettingsSaveAction(settingsViewModel, projectionViewModel, clusterBindings?.commitLayoutDraft, onBack)"))
         assertTrue(navigation.contains("onSaveAndConnect = rememberProductionSettingsSaveAction(settingsViewModel, projectionViewModel, clusterBindings?.commitLayoutDraft) {"))
     }
+
+    fun mutationsOfViewModel(source: String) = listOf(
+        source.replace(earlyCarPlay, "if (commitLayoutDraft == null) return@withContext true\n$earlyCarPlay"),
+        source.replace(earlyCarPlay, "val carPlaySaved = true"),
+        source.replace(earlyCarPlay, "val carPlaySaved = persistCarPlaySettings()"),
+        source.replace(earlyCarPlay, "persistProjectionAdmissionDraft()\n$earlyCarPlay"),
+        source.replace(finalAdmission, "val admissionSaved = true"),
+        source.replace("preferences.saveProjectionAdmission(", "phoneProjectionModeEdit.value = null\npreferences.saveProjectionAdmission("),
+    )
 }
 
 class SettingsSaveSourceContractTest {
@@ -77,15 +98,13 @@ class SettingsSaveSourceContractTest {
             navigation to viewModel.replace("preferences.updateSecondaryDisplayPreferences(revision, edits)", "true"),
             navigation to viewModel.replace("if (!secondarySaved)", "if (false)"),
             navigation to viewModel.replace("if (commitLayoutDraft == null)", "if (false)"),
-            navigation to viewModel.replace("val carPlaySaved = persistCarPlaySettings()", "if (commitLayoutDraft == null) return@withContext true\nval carPlaySaved = persistCarPlaySettings()"),
-            navigation to viewModel.replace("val carPlaySaved = persistCarPlaySettings()", "val carPlaySaved = true"),
             navigation to viewModel.replace("if (!carPlaySaved) return@withContext false", ""),
             navigation to viewModel.replace("if (!saved)", "if (false)"),
             navigation to viewModel.replace("finally { _clusterSaving.value = false }", "finally {}"),
             navigation to viewModel.replace("throw cancelled", "false"),
             navigation to viewModel.replace("val layoutSaved = try { commitLayoutDraft() }", "val layoutSaved = try { true }"),
             navigation to viewModel.replace("if (!layoutSaved)", "if (false)"),
-        )
+        ) + SettingsSaveSourceContract.mutationsOfViewModel(viewModel).map { navigation to it }
         for ((nav, vm) in mutations) {
             assertTrue("Mutation must actually alter source", nav != navigation || vm != viewModel)
             var rejected = false

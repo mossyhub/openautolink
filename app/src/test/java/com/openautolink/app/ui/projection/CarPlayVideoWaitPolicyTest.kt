@@ -33,7 +33,7 @@ class CarPlayVideoWaitPolicyTest {
         assertTrue(screen.contains("CarPlayVideoWaitPolicy.shouldShow("))
         assertTrue(screen.contains("carPlayVideoWaitIndicator"))
         val badge = screen.substringAfter("private fun CarPlayVideoWaitIndicator(").substringBefore("/**")
-        assertTrue(badge.contains("Waiting for video"))
+        assertTrue(badge.contains("Starting CarPlay video"))
         assertFalse(badge.contains("pointerInteropFilter"))
         assertFalse(badge.contains("clickable"))
         assertFalse(badge.contains("fillMaxSize"))

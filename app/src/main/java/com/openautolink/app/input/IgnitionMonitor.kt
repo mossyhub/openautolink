@@ -40,6 +40,8 @@ object IgnitionMonitor {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _ignitionState = MutableStateFlow<Int?>(null)
+    private val gmEpoch = java.util.concurrent.atomic.AtomicReference(com.openautolink.app.transport.bluetooth.GmIgnitionEpoch())
+    internal fun gmProjectionEpoch() = gmEpoch.get()
     /** IGNITION_STATE: 0=UNDEFINED, 1=LOCK, 2=OFF, 3=ACC, 4=ON, 5=START. Null until first read. */
     val ignitionState: StateFlow<Int?> = _ignitionState.asStateFlow()
 
@@ -70,6 +72,8 @@ object IgnitionMonitor {
      */
     fun isOffOrLocked(): Boolean = _ignitionState.value.let { it == 1 || it == 2 }
 
+    fun isConfirmedParked(): Boolean = _gearSelection.value == GEAR_PARK
+
     /** Milliseconds since ignition last transitioned to OFF, or Long.MAX_VALUE if never. */
     fun msSinceIgnitionOff(): Long {
         val stamp = ignitionOffStampMs
@@ -91,6 +95,7 @@ object IgnitionMonitor {
 
     /** Preserves the low-latency ignition transition callback from the full source. */
     fun acceptIgnitionOn(value: Int) {
+        gmEpoch.updateAndGet { it.observed(value) }
         val previous = _ignitionState.value
         _ignitionState.value = value
         if (lastLoggedIgnition != value) {
@@ -222,6 +227,7 @@ object IgnitionMonitor {
             when (propId) {
                 IGNITION_STATE_ID -> {
                     val v = value as? Int ?: return
+                    gmEpoch.updateAndGet { it.observed(v) }
                     val prev = _ignitionState.value
                     _ignitionState.value = v
                     if (lastLoggedIgnition != v) {

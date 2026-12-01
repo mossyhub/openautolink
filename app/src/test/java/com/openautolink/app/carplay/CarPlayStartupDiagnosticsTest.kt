@@ -13,6 +13,28 @@ class CarPlayStartupDiagnosticsTest {
         lines.forEach { assertEquals("CARPLAY_AUDIO session=1 $it",CarPlayAudioDiagnostics.sanitize(1,it)) }
         assertNotNull(CarPlayAudioDiagnostics.sanitize(1,lines[0].replace("transferred=31","transferred=-1")))
     }
+    @Test fun accessPointStartupOutcomePermitsOnlyFiniteEvidenceWithoutAddresses() {
+        val prefix = "CarPlay network stage=ap-startup outcome="
+        for (outcome in listOf("no-tcp", "tcp-observed", "rejected", "setup-incomplete", "runtime-ready")) {
+            val line = prefix + outcome
+            assertEquals("CARPLAY_AUDIO session=1 $line", CarPlayAudioDiagnostics.sanitize(1, line))
+            assertNull(CarPlayAudioDiagnostics.sanitize(1, "$line peer=fe80::1"))
+        }
+        assertNull(CarPlayAudioDiagnostics.sanitize(1, prefix + "firewall-dropped"))
+    }
+
+    @Test fun accessPointStartupOutcomeSurvivesOrdinaryStatusFloodExactlyOnce() {
+        val lines = mutableListOf<String>()
+        val reporter = CarPlayAudioDiagnosticReporter(1, { 0L }, { lines.add(it) })
+        repeat(CarPlayAudioDiagnosticReporter.MAX_EVENTS_PER_SECOND) {
+            reporter.record("CarPlay RFCOMM connected · authentication pending")
+        }
+        reporter.record("CarPlay network stage=ap-startup outcome=no-tcp")
+        reporter.record("CarPlay network stage=ap-startup outcome=runtime-ready")
+        assertEquals(listOf("CARPLAY_AUDIO session=1 CarPlay network stage=ap-startup outcome=no-tcp"),
+            lines.filter { it.contains("stage=ap-startup") })
+    }
+
     @Test fun rejectsPayloadAddressKeysUnknownFieldsAndUnboundedNumbers() {
         lines.forEach { line ->
             assertNull(CarPlayAudioDiagnostics.sanitize(1,"$line key=secret"))

@@ -22,6 +22,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class RuntimeControlFailureStage { IDENTIFICATION, AUTHENTICATION, TRANSPORT }
 
@@ -46,6 +47,8 @@ class ProjectionReceiver(
     private val clusterVideoListener: CarPlayClusterVideoListener? = null,
     private val videoDecoderBudgetProbe: com.shilapi.xcertplay.media.VideoDecoderBudgetProbe =
         com.shilapi.xcertplay.media.CarPlayVideoQualification.androidBudgetProbe(),
+    /** Suppresses CarPlay audio for the caller's hotspot audio choice; does not route Bluetooth. */
+    private val disableCarPlayAudio: Boolean = false,
     private val onStatus: (String) -> Unit,
 ) : Closeable {
     init {
@@ -86,8 +89,9 @@ class ProjectionReceiver(
         videoSelection.avcDecoderName, videoSelection.usedFallback)
     /** Actual advertised/sink/input configuration, including a capability-qualified fallback. */
     val displayConfiguration: CarPlayDisplayPreferences get() = displaySelection.display
-    private val microphoneOverride = com.shilapi.xcertplay.media.CarPlayMicrophoneExperiments.snapshot()
-    private val microphoneRequest = microphoneOverride ?: com.shilapi.xcertplay.media.CarPlayMicrophoneCapturePolicy.production
+    private val microphoneOverride = if (disableCarPlayAudio) null else com.shilapi.xcertplay.media.CarPlayMicrophoneExperiments.snapshot()
+    private val microphoneRequest = if (disableCarPlayAudio) null
+        else microphoneOverride ?: com.shilapi.xcertplay.media.CarPlayMicrophoneCapturePolicy.production
     private val microphoneIndependent = microphoneRequest?.independent
     private val microphoneExperiment = microphoneRequest?.takeIf { it.independent == null }
     private val microphoneQualification = microphoneIndependent?.qualificationProfile() ?: microphoneExperiment
@@ -101,7 +105,7 @@ class ProjectionReceiver(
         }
     }
     private val microphoneCapability = com.shilapi.xcertplay.media.CaptureAcquisitionLedger.observe(captureLedger) {
-        if (!captureAdmission() || context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+        if (disableCarPlayAudio || !captureAdmission() || context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             return@observe com.shilapi.xcertplay.media.MicrophoneCapability.NONE
         val profile = microphoneQualification
         if (microphoneIndependent != null) require(!(
@@ -195,8 +199,10 @@ class ProjectionReceiver(
     private var policy: MediaPolicy? = null
     private var network: CarPlayNetworkSelection? = null
     private var admissionSelection: CarPlayNetworkSelection? = null
+    private var receiverPorts: ReceiverPorts? = null
     @Volatile private var peerAdmission: CarPlayPeerAdmission? = null
     private var firstEnrollmentWindowMillis = 0L
+    private var deferControllerEnrollment = false
     private var admittedCount = 0
     private val sessions = ConcurrentHashMap.newKeySet<AirPlaySession>()
     private val allSessions = ConcurrentHashMap.newKeySet<AirPlaySession>()
@@ -211,6 +217,20 @@ class ProjectionReceiver(
         private set
     @Volatile var runtimeFailureStage: RuntimeControlFailureStage? = null
         private set
+    @Volatile var hotspotPortFailure: ReceiverPortBindException? = null
+        private set
+
+    // Furthest wireless startup boundary observed by this exact receiver. In particular,
+    // an unobserved socket accept says nothing about whether the peer sent a SYN.
+    private enum class WirelessStartup(val outcome: String?) {
+        UNBOUND(null), LISTENING("no-tcp"), TCP_OBSERVED("tcp-observed"),
+        REJECTED("rejected"), ADMITTED("setup-incomplete"), READY("runtime-ready"),
+    }
+    private val wirelessStartup = AtomicInteger(WirelessStartup.UNBOUND.ordinal)
+    val wirelessStartupOutcome: String? get() = WirelessStartup.entries[wirelessStartup.get()].outcome
+    private fun advanceWirelessStartup(stage: WirelessStartup) {
+        if (!wired) wirelessStartup.updateAndGet { maxOf(it, stage.ordinal) }
+    }
     private val statusQueueDrops = java.util.concurrent.atomic.AtomicLong()
     private val statuses = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(64),
         daemon("lab-media-status"), RejectedExecutionHandler { _, executor ->
@@ -365,7 +385,7 @@ class ProjectionReceiver(
             btMac = advertisedBluetoothAddress ?: btMac,
             cluster = clusterVideoConfiguration?.display,
             hevc = videoSelection.hevcOffered, oemLabel = "OpenAutoLink", icons = oemIcons,
-            drivingRestrictions = drivingRestrictions).also { frozen ->
+            drivingRestrictions = drivingRestrictions, disableAudioOutput = disableCarPlayAudio).also { frozen ->
                 val url = frozen.cluster?.initialUrl
                 val content = CarPlayClusterContent.fromUrl(url)?.name ?: if (url == null) "absent" else "other"
                 status("BENCH_DIAG clusterPrepared content=$content offered=${frozen.cluster != null}")
@@ -377,6 +397,11 @@ class ProjectionReceiver(
         if (!wired) setRuntimeTunnelHandler(::startRuntime)
     }
     private val listener = object : AirPlaySessionListener {
+        override fun onHotspotPortBindFailed(session: AirPlaySession, failure: ReceiverPortBindException) {
+            if (!closed.get() && !admissionRevoked.get() && session.controlAuthenticated && session in sessions) {
+                hotspotPortFailure = failure
+            }
+        }
         override fun onControlAuthenticated(session: AirPlaySession): Boolean {
             val accepted = !closed.get() && !admissionRevoked.get() && session in sessions &&
                 (peerAdmission?.authenticate(session, session.controllerId)
@@ -439,30 +464,42 @@ class ProjectionReceiver(
         runtimeIdentification = config.copy(locationInformationEnabled = false, vehicleStatusEnabled = false, vehicleSpeedEnabled = false)
     }
 
-    /** Exact USB or selected wireless bootstrap has completed MFi authentication and consent.
-     * Authorize at most one additional verified controller, without replacing existing phone trust.
-     * No cross-transport key-binding guarantee is claimed; default remains trusted reconnect only. */
-    fun authorizeControllerEnrollment(windowMillis: Long) = synchronized(lock) {
+    /** Prepare a wireless listener before any phone request, keeping pairing authorization closed. */
+    fun prepareWirelessListener() = synchronized(lock) {
         check(!closed.get() && !admissionRevoked.get() && server == null && trustedOnly)
-        require(windowMillis in 1..120_000)
-        firstEnrollmentWindowMillis = windowMillis
+        deferControllerEnrollment = true
+        firstEnrollmentWindowMillis = 120_000
     }
 
-    /** Exact control admission, but retain the proven wildcard/auxiliary shared-IPv4 transport. */
+    /** Exact selected bootstrap has recognized a real phone request. Authorize one bounded setup. */
+    fun authorizeControllerEnrollment(windowMillis: Long) = synchronized(lock) {
+        check(!closed.get() && !admissionRevoked.get() && trustedOnly)
+        require(windowMillis in 1..120_000)
+        val admission = peerAdmission
+        if (admission != null) admission.authorizeEnrollment(windowMillis)
+        else firstEnrollmentWindowMillis = windowMillis
+        deferControllerEnrollment = false
+    }
+
+    /** Exact selected-interface control and auxiliary transport for shared IPv4. */
     fun startSharedIpv4(selected: CarPlayNetworkSelection) {
         require(selected.local is java.net.Inet4Address && selected.manualPeer is java.net.Inet4Address)
-        startInternal(MediaPolicy(checkNotNull(selected.manualPeer.hostAddress)), null, selected)
+        startInternal(MediaPolicy(checkNotNull(selected.manualPeer.hostAddress)), selected, selected)
     }
     fun start(peerIp: String) = startInternal(MediaPolicy(peerIp), null)
     fun start(selected: CarPlayNetworkSelection) = startInternal(null, selected)
+    fun startOnCarHotspot(selected: CarPlayNetworkSelection, ports: ReceiverPorts) {
+        require(!wired && exactCarPlayAddress(selected.local, ports.local)) { "Hotspot plan must use this receiver's selected wireless endpoint" }
+        startInternal(null, selected, ports = ports)
+    }
     private fun startInternal(selected: MediaPolicy?, selectedNetwork: CarPlayNetworkSelection?,
-        admissionNetwork: CarPlayNetworkSelection? = selectedNetwork) = synchronized(lock) {
+        admissionNetwork: CarPlayNetworkSelection? = selectedNetwork, ports: ReceiverPorts? = null) = synchronized(lock) {
         check(!closed.get())
         check(!admissionRevoked.get()) { "Receiver admission revoked" }
         // Initial qualification is not a perpetual Surface lease. Caller reconciles newer
         // attach/detach receipts around construction/start; transport may start offscreen.
         if (server != null) {
-            require(policy?.peer == selected?.peer && network === selectedNetwork && admissionSelection === admissionNetwork)
+            require(policy?.peer == selected?.peer && network === selectedNetwork && admissionSelection === admissionNetwork && receiverPorts === ports)
             return@synchronized
         }
         check(runtimeIdentification != null) { "Set exact transport identification before start" }
@@ -471,29 +508,40 @@ class ProjectionReceiver(
             require(!trustedOnly || trustedControllers.isNotEmpty() || firstEnrollmentWindowMillis > 0) {
                 "Existing controller trust or explicit first-enrollment authorization required"
             }
+            require(!deferControllerEnrollment || firstEnrollmentWindowMillis > 0 || trustedControllers.isNotEmpty()) {
+                "Deferred enrollment needs configured pairing support"
+            }
             require(!trustedOnly || admissionNetwork != null) { "Trusted admission requires exact local and peer policy" }
             require(firstEnrollmentWindowMillis == 0L || admissionNetwork != null) { "First enrollment requires exact interface admission" }
             admissionNetwork?.let { CarPlayPeerAdmission(it, trustedControllers, trustedOnly,
-                enrollmentWindowMillis = firstEnrollmentWindowMillis) }
+                enrollmentWindowMillis = firstEnrollmentWindowMillis,
+                deferEnrollmentAuthorization = deferControllerEnrollment) }
         }
         catch (failure: IllegalArgumentException) {
             status(if (trustedOnly) "CarPlay network stage=admission-unavailable reason=explicit-enrollment-authorization-required"
                 else "CarPlay network stage=admission-unavailable reason=existing-controller-required")
             throw failure
         }
-        val bound = ServerSocket()
+        var opened: ServerSocket? = null
         try {
-            bound.reuseAddress = false
+            val bound = ports?.openTcp(ReceiverPortRole.CONTROL, 2) ?: ServerSocket().also { socket ->
+                opened = socket
+                socket.reuseAddress = false
+                socket.bind(InetSocketAddress(selectedNetwork?.local ?: InetAddress.getByName("::"), 0), 2)
+            }
+            opened = bound
             network = selectedNetwork
-            bound.bind(InetSocketAddress(network?.local ?: InetAddress.getByName("::"), 0), 2)
+            receiverPorts = ports
             peerAdmission = admission
             admissionSelection = admissionNetwork
             policy = selected; server = bound; port = bound.localPort
+            advanceWirelessStartup(WirelessStartup.LISTENING)
             acceptThread = Thread({ acceptLoop(bound) }, "lab-media-accept").apply { isDaemon = true; start() }
             status("CarPlay network stage=listener-bound family=${if (network == null) 0 else if (network?.local is java.net.Inet6Address) 6 else 4} admission=${if (selectedNetwork?.manualPeer == null && selectedNetwork != null) "trusted-controller" else "manual-peer"}; ingress unverified")
         } catch (failure: Exception) {
             status("CarPlay network stage=bind-failed type=${failure.javaClass.simpleName}")
-            bound.close(); throw failure
+            runCatching { opened?.close() }
+            throw failure
         }
     }
 
@@ -503,14 +551,16 @@ class ProjectionReceiver(
                 val socket = bound.accept()
                 // Capture the actual accept boundary, not the later asynchronous status delivery.
                 val acceptedMonoNanos = System.nanoTime()
+                advanceWirelessStartup(WirelessStartup.TCP_OBSERVED)
                 var diagnosticStop: (() -> Unit)? = null
                 val accepted = synchronized(lock) {
                     if (closed.get() || admissionRevoked.get() || network == null && policy?.allows(socket.inetAddress) != true ||
-                        sessions.size >= (if (network == null) 2 else 1) || admittedCount >= 32) {
+                        sessions.size >= (if (network == null) 2 else 1) || admittedCount >= 32 ||
+                        peerAdmission?.canClaim(socket.inetAddress, socket.localAddress) == false) {
+                        if (!closed.get() && !admissionRevoked.get()) advanceWirelessStartup(WirelessStartup.REJECTED)
                         socket.close(); status("media stage=admission-declined")
                         false
                     } else {
-                        admittedCount++
                         diagnosticStop = networkStartupDiagnosticStop
                         true
                     }
@@ -534,7 +584,7 @@ class ProjectionReceiver(
                         lateinit var session: AirPlaySession
                         session = AirPlaySession(socket, config, persistence.identity, persistence.pairings, mfi,
                             listener, engine,
-                            socketBinding = network?.let { CarPlaySocketBinding(it.local, socket.inetAddress) },
+                            socketBinding = network?.let { CarPlaySocketBinding(it.local, socket.inetAddress, receiverPorts) },
                             allowPairSetup = (trustedOnly && admission != null) || !trustedOnly && (network?.manualPeer != null || network == null),
                             pairSetupAdmission = if (trustedOnly && admission != null) ({ owner -> admission.allowsPairSetup(owner) }) else null,
                             saveController = if (trustedOnly) ({ id, key ->
@@ -545,10 +595,13 @@ class ProjectionReceiver(
                             videoSelection = videoSelection, microphoneCapability = microphoneCapability,
                             availableAudioFormats = outputAudioFormats)
                         if (peerAdmission?.claim(session, socket.inetAddress, socket.localAddress) == false) {
+                            advanceWirelessStartup(WirelessStartup.REJECTED)
                             socket.close(); status("CarPlay network stage=accept-declined reason=peer-interface-scope")
                             return@synchronized
                         }
+                        admittedCount++
                         sessions.add(session); allSessions.add(session)
+                        advanceWirelessStartup(WirelessStartup.ADMITTED)
                         status("CarPlay network stage=control-accepted authentication=pending acceptedMonoNs=$acceptedMonoNanos")
                         // Engine attachment receives this exact session, never the latest accepted one.
                         session.start()
@@ -626,6 +679,7 @@ class ProjectionReceiver(
                     check(!closed.get() && !admissionRevoked.get() && session in sessions && session.controlAuthenticated)
                     carData?.authenticate()
                     metadata?.authenticate()
+                    advanceWirelessStartup(WirelessStartup.READY)
                     runtimeReady = true
                     metadata?.mediaAvailability(currentMediaOwner(session))
                     incoming = telecomExperiment.authenticatedLink(

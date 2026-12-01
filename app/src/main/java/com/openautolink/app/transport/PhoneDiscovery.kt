@@ -249,10 +249,10 @@ class PhoneDiscovery private constructor(private val context: Context) {
 
     private var nsdManager: NsdManager? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
-    @Volatile private var discoveryPolicyTicket: Long? = null
+    @Volatile private var discoveryPolicyTicket: ProjectionConnectionPolicy.AaWirelessTicket? = null
 
     fun start() {
-        val policyTicket = connectionPolicy.wirelessTicket() ?: return
+        val policyTicket = connectionPolicy.aaWirelessTicket() ?: return
         if (discoveryListener != null) return
         discoveryPolicyTicket = policyTicket
         try {
@@ -263,13 +263,13 @@ class PhoneDiscovery private constructor(private val context: Context) {
             }
             val listener = object : NsdManager.DiscoveryListener {
                 override fun onDiscoveryStarted(serviceType: String) {
-                    if (!connectionPolicy.admits(policyTicket)) return
+                    if (!connectionPolicy.admitsAndroidAuto(policyTicket)) return
                     OalLog.i(TAG, "Discovery started for $serviceType")
                     _isDiscovering.value = true
                 }
 
                 override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                    if (!connectionPolicy.admits(policyTicket)) return
+                    if (!connectionPolicy.admitsAndroidAuto(policyTicket)) return
                     OalLog.d(TAG, "Service found: ${serviceInfo.serviceName}")
                     addOrUpdate(
                         phoneId = null,
@@ -283,7 +283,7 @@ class PhoneDiscovery private constructor(private val context: Context) {
                 }
 
                 override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                    if (!connectionPolicy.admits(policyTicket)) return
+                    if (!connectionPolicy.admitsAndroidAuto(policyTicket)) return
                     OalLog.d(TAG, "Service lost: ${serviceInfo.serviceName}")
                     removeMdnsEntryByServiceName(serviceInfo.serviceName)
                 }
@@ -332,8 +332,8 @@ class PhoneDiscovery private constructor(private val context: Context) {
         publish()
     }
 
-    private fun resolve(serviceInfo: NsdServiceInfo, policyTicket: Long? = connectionPolicy.wirelessTicket()) {
-        if (!connectionPolicy.admits(policyTicket)) return
+    private fun resolve(serviceInfo: NsdServiceInfo, policyTicket: ProjectionConnectionPolicy.AaWirelessTicket? = connectionPolicy.aaWirelessTicket()) {
+        if (!connectionPolicy.admitsAndroidAuto(policyTicket)) return
         // On API 34+ (Android 14+) we can use registerServiceInfoCallback,
         // which surfaces ALL resolved addresses (both A and AAAA records)
         // via NsdServiceInfo.hostAddresses. That lets us pick the IPv4
@@ -349,8 +349,8 @@ class PhoneDiscovery private constructor(private val context: Context) {
     }
 
     @androidx.annotation.RequiresApi(34)
-    private fun resolveAllAddresses(serviceInfo: NsdServiceInfo, policyTicket: Long?) {
-        if (!connectionPolicy.admits(policyTicket)) return
+    private fun resolveAllAddresses(serviceInfo: NsdServiceInfo, policyTicket: ProjectionConnectionPolicy.AaWirelessTicket?) {
+        if (!connectionPolicy.admitsAndroidAuto(policyTicket)) return
         try {
             val mgr = nsdManager ?: return
             // The callback delivers the resolved info repeatedly as records
@@ -368,7 +368,7 @@ class PhoneDiscovery private constructor(private val context: Context) {
                     resolveLegacy(serviceInfo, policyTicket)
                 }
                 override fun onServiceUpdated(si: NsdServiceInfo) {
-                    if (!connectionPolicy.admits(policyTicket)) { resolutionCleanups.remove(cleanupKey)?.invoke(); return }
+                    if (!connectionPolicy.admitsAndroidAuto(policyTicket)) { resolutionCleanups.remove(cleanupKey)?.invoke(); return }
                     val addrs = try {
                         @Suppress("DEPRECATION") // hostAddresses is the modern API
                         si.hostAddresses
@@ -425,7 +425,7 @@ class PhoneDiscovery private constructor(private val context: Context) {
                 // acknowledgement on this executor, so keep accepting work until then.
                 try { mgr.unregisterServiceInfoCallback(callback) } catch (_: Throwable) {}
             }
-            if (!connectionPolicy.admits(policyTicket)) {
+            if (!connectionPolicy.admitsAndroidAuto(policyTicket)) {
                 // No registration was submitted, hence no framework callback owns the pool.
                 resolutionCleanups.remove(cleanupKey)
                 executor.shutdown()
@@ -440,8 +440,8 @@ class PhoneDiscovery private constructor(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun resolveLegacy(serviceInfo: NsdServiceInfo, policyTicket: Long? = connectionPolicy.wirelessTicket()) {
-        if (!connectionPolicy.admits(policyTicket)) return
+    private fun resolveLegacy(serviceInfo: NsdServiceInfo, policyTicket: ProjectionConnectionPolicy.AaWirelessTicket? = connectionPolicy.aaWirelessTicket()) {
+        if (!connectionPolicy.admitsAndroidAuto(policyTicket)) return
         // NsdManager.resolveService is one-shot and on AAOS frequently
         // returns a null host on the first resolve (A record not yet
         // cached). Re-calling resolveService on the same NsdServiceInfo
@@ -455,7 +455,7 @@ class PhoneDiscovery private constructor(private val context: Context) {
                 }
 
                 override fun onServiceResolved(si: NsdServiceInfo) {
-                    if (!connectionPolicy.admits(policyTicket)) return
+                    if (!connectionPolicy.admitsAndroidAuto(policyTicket)) return
                     val rawHost = si.host
                     val host: String? = when {
                         rawHost == null -> null
@@ -516,7 +516,7 @@ class PhoneDiscovery private constructor(private val context: Context) {
      * two-phase sweep runs.
      */
     fun startSweep(forcedInterfaceName: String?) {
-        val policyTicket = connectionPolicy.wirelessTicket() ?: return
+        val policyTicket = connectionPolicy.aaWirelessTicket() ?: return
         if (sweepJob?.isActive == true) {
             OalLog.d(TAG, "Sweep already running; ignoring duplicate request")
             return
@@ -604,7 +604,7 @@ class PhoneDiscovery private constructor(private val context: Context) {
     private suspend fun runSweepPhase(
         label: String,
         candidates: List<IfaceAddress>,
-        policyTicket: Long?,
+        policyTicket: ProjectionConnectionPolicy.AaWirelessTicket?,
     ): Int = kotlinx.coroutines.coroutineScope {
         val plans = candidates.mapNotNull { c ->
             val parts = c.ip.split('.')
@@ -625,9 +625,9 @@ class PhoneDiscovery private constructor(private val context: Context) {
             targets.chunked(SWEEP_PARALLELISM).forEach { chunk ->
                 val deferreds = chunk.map { ip ->
                     async(Dispatchers.IO) {
-                        if (!connectionPolicy.admits(policyTicket)) return@async false
+                        if (!connectionPolicy.admitsAndroidAuto(policyTicket)) return@async false
                         val ident = probeHost(ip, sourceIpv4 = plan.localIpv4)
-                        if (!connectionPolicy.admits(policyTicket)) return@async false
+                        if (!connectionPolicy.admitsAndroidAuto(policyTicket)) return@async false
                         if (ident != null) {
                             // Remember where the companion lives so the Bluetooth
                             // advertiser can ask it for its AA proxy port.
@@ -777,7 +777,7 @@ class PhoneDiscovery private constructor(private val context: Context) {
         listenWindowMs: Long = 600L,
         sourceIpv4: String? = null,
     ): Int = withContext(Dispatchers.IO) {
-        val policyTicket = connectionPolicy.wirelessTicket() ?: return@withContext 0
+        val policyTicket = connectionPolicy.aaWirelessTicket() ?: return@withContext 0
         val target = try {
             if (broadcastAddress != null) InetAddress.getByName(broadcastAddress)
             else InetAddress.getByName("255.255.255.255")
@@ -787,7 +787,7 @@ class PhoneDiscovery private constructor(private val context: Context) {
         }
         var socket: DatagramSocket? = null
         try {
-            if (!connectionPolicy.admits(policyTicket)) return@withContext 0
+            if (!connectionPolicy.admitsAndroidAuto(policyTicket)) return@withContext 0
             val datagramSocket = DatagramSocket(null).apply {
                 reuseAddress = true
                 bind(
@@ -800,21 +800,21 @@ class PhoneDiscovery private constructor(private val context: Context) {
             socket = datagramSocket
             val payload = OalProtocol.IDENTITY_PROBE_REQUEST.toByteArray(Charsets.UTF_8)
             val outPacket = DatagramPacket(payload, payload.size, target, OalProtocol.UDP_DISCOVERY_PORT)
-            if (!connectionPolicy.admits(policyTicket)) return@withContext 0
+            if (!connectionPolicy.admitsAndroidAuto(policyTicket)) return@withContext 0
             socket.send(outPacket)
             OalLog.d(TAG, "udpBroadcast: sent ${payload.size}B to ${target.hostAddress}:${OalProtocol.UDP_DISCOVERY_PORT}")
 
             val deadline = System.currentTimeMillis() + listenWindowMs
             val seenIds = HashSet<String>()
             val recvBuf = ByteArray(512)
-            while (System.currentTimeMillis() < deadline && connectionPolicy.admits(policyTicket)) {
+            while (System.currentTimeMillis() < deadline && connectionPolicy.admitsAndroidAuto(policyTicket)) {
                 val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
                 try {
                     socket.receive(recvPacket)
                 } catch (_: java.net.SocketTimeoutException) {
                     continue
                 }
-                if (!connectionPolicy.admits(policyTicket)) break
+                if (!connectionPolicy.admitsAndroidAuto(policyTicket)) break
                 val replyHost = recvPacket.address?.hostAddress ?: continue
                 if (sourceIpv4 != null &&
                     !WppInterfacePolicy.isPeerOnSelectedSubnet(sourceIpv4, replyHost)
@@ -1090,7 +1090,7 @@ class PhoneDiscovery private constructor(private val context: Context) {
 
     init {
         sweepScope.launch {
-            connectionPolicy.state.collect { if (!connectionPolicy.admits(discoveryPolicyTicket)) stop() }
+            connectionPolicy.state.collect { if (!connectionPolicy.admitsAndroidAuto(discoveryPolicyTicket)) stop() }
         }
     }
 

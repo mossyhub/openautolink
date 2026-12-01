@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProjectionConnectionPolicyTest {
+    @Test fun carPlayOnlyRejectsNewAndroidAutoWithoutInvalidatingCarPlayOrRevivingOldOffers() {
+        val policy = ProjectionConnectionPolicy()
+        policy.observe(wiredOnly = false)
+        val carPlay = policy.wirelessTicket()
+        val oldAa = policy.aaWirelessTicket()
+        assertNotNull(carPlay)
+        assertNotNull(oldAa)
+        policy.observe(wiredOnly = false, androidAutoAllowed = false)
+        assertFalse(policy.permitsAndroidAuto("usb"))
+        assertFalse(policy.permitsAndroidAuto("wpp"))
+        assertFalse(policy.admitsAndroidAuto(oldAa))
+        assertTrue(policy.admits(carPlay))
+        policy.observe(wiredOnly = false, androidAutoAllowed = true)
+        assertTrue(policy.permitsAndroidAuto("usb"))
+        assertFalse(policy.admitsAndroidAuto(oldAa))
+        assertTrue(policy.admitsAndroidAuto(policy.aaWirelessTicket()))
+        assertTrue(policy.admits(carPlay))
+    }
+
     @Test fun failedRetirementKeepsOffClosedUntilExactRevisionAcknowledges() {
         val policy = ProjectionConnectionPolicy()
         assertFalse(policy.wirelessAllowed)

@@ -68,21 +68,21 @@ class CarPlaySettingsUiPolicyTest {
             "availableDisplays.any { profile -> profile.resolution == resolution }", "true")) }
     }
 
-    @Test fun connectionUsesSystemBluetoothAndCollapsesAuthenticationRecovery() {
+    @Test fun connectionUsesSystemBluetoothAndKeepsAuthenticationInAdvanced() {
         val ui = source()
         assertTrue(ui.contains("Text(\"Bluetooth settings\")"))
         assertFalse(ui.contains("Text(\"Pair a phone\")"))
-        assertTrue(ui.contains("Pair your iPhone in GM / iPhone Bluetooth settings. No extra OAL pairing is needed."))
-        assertTrue(ui.contains("var authenticationExpanded by remember { mutableStateOf(false) }"))
-        val block = ui.substringAfter("if (authenticationExpanded) {").substringBefore("TextButton(onClick = { advanced")
-        assertTrue("Import/replacement stays inside collapsed Authentication", block.contains("setupHelp = true"))
-        assertTrue(block.contains("Replace authentication identity"))
+        assertTrue(ui.contains("No extra OAL pairing is needed."))
+        val essentials = ui.substringAfter("internal fun CarPlayConnectionEssentials(").substringBefore("internal fun ConnectionBluetoothSettings(")
+        assertFalse(essentials.contains("CarPlayAuthenticationRecovery("))
+        val advanced = ui.substringAfter("internal fun CarPlayConnectionAdvanced(").substringBefore("private fun CarPlayReceiverAddress(")
+        assertTrue(advanced.contains("CarPlayAuthenticationRecovery(viewModel, enabled)"))
+        val recovery = ui.substringAfter("private fun CarPlayAuthenticationRecovery(").substringBefore("fun CarPlayDisplaySettingsSection(")
+        assertTrue(recovery.contains("setupHelp = true"))
+        assertTrue(recovery.contains("Replace authentication identity"))
         assertEquals("Only recovery may open the import dialog", 1, Regex("setupHelp = true").findAll(ui).count())
         assertTrue(ui.contains("context.assets.list(\"offline-mfi\")"))
         assertFalse("Settings must not bootstrap credentials", ui.contains("CarPlayMfiAssetBootstrap("))
-        assertFalse(ui.contains("\"\${it.name} · \${it.address}\""))
-        assertFalse(ui.contains("\"\${phone.name} · \${phone.address}\""))
-        assertTrue(ui.contains("if (phoneDetails)"))
     }
 
     @Test fun sizingExplainsDirectionKeepsCalibrationAndMarksAndroidAutoSeparate() {
@@ -99,12 +99,12 @@ class CarPlaySettingsUiPolicyTest {
         assertFalse(ui.contains("another AP client could race first enrollment."))
     }
 
-    @Test fun phoneDetailsAllowsExactSelectionWhenFriendlyNamesCollide() {
-        val details = source().substringAfter("if (phoneDetails) {").substringBefore("HorizontalDivider()")
-        assertTrue(details.contains("OutlinedButton(onClick = {"))
-        assertTrue(details.contains("it.copy(phoneAddress = phone.address)"))
-        assertTrue(details.contains("enabled = !saving"))
-        assertTrue(details.contains("phone.address}"))
+    @Test fun phonePickerDisambiguatesIdenticalNamesAndStagesTheExactAddress() {
+        val picker = source().substringAfter("DropdownMenu(expanded = phoneMenu").substringBefore("if (draft.phoneAddress.isNotBlank()")
+        assertTrue(picker.contains("(duplicateNames[phone.name] ?: 0) > 1"))
+        assertTrue(picker.contains("\"\$name · \${phone.address}\" else name"))
+        assertTrue(picker.contains("it.copy(phoneAddress = phone.address)"))
+        assertTrue(picker.contains("enabled = enabled"))
     }
 
     private fun assertResolutionWiring(ui: String) {

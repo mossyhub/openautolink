@@ -16,6 +16,7 @@
 #include "openautolink/gear_mapping.h"
 
 #include <android/log.h>
+#include <algorithm>
 #include <cmath>
 #include <utility>
 #include <sstream>
@@ -342,7 +343,8 @@ void JniSession::start(JNIEnv* env, jobject transportPipe, jobject callback, job
             if(!field || env->ExceptionCheck()){env->ExceptionClear();optionalOk=false;return 0;}
             return static_cast<int>(env->GetIntField(object,field));
         };
-        if(secondary){value.channelId=read("channelId");value.protocolDisplayId=read("protocolDisplayId");value.displayType=read("displayType");value.realDensity=read("realDensity");}
+        if(secondary){value.channelId=read("channelId");value.protocolDisplayId=read("protocolDisplayId");value.displayType=read("displayType");value.realDensity=read("realDensity");
+            value.codedWidth=read("codedWidth");value.codedHeight=read("codedHeight");value.codecType=read("codecType");}
         value.density=read("density");
         value.cropLeft=read("cropLeft");value.cropTop=read("cropTop");
         value.cropRight=read("cropRight");value.cropBottom=read("cropBottom");
@@ -1889,6 +1891,9 @@ void JniSession::startAllHandlers()
     videoChannel_->receive(shared_from_this());
 
     for (auto& [channelId, output] : optionalVideos_) {
+      const auto offer = std::find_if(sdrConfig_.secondaryOffers.begin(), sdrConfig_.secondaryOffers.end(),
+          [channelId](const ClusterVideoOffer& value) { return value.channelId == channelId; });
+      if (offer == sdrConfig_.secondaryOffers.end()) continue;
       if(output.input)output.input->start();
       try {
         output.handler = std::make_shared<ClusterVideoHandler>(
@@ -1938,7 +1943,7 @@ void JniSession::startAllHandlers()
             }, [this](const std::string& fields) {
                 const auto line="OPTIONAL_AA_V1 nativeSession="+std::to_string(nativeGeneration_.load())+" "+fields;
                 LOGI("%s",line.c_str());nativeDiag(1,"secondary-video",line);
-            });
+            }, offer->codecType);
         output.handler->start();
       } catch(const std::exception& e) {
         nativeDiag(2,"secondary-video","OPTIONAL_AA_V1 stage=handler_start_failed reason=native_exception");

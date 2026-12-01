@@ -2,7 +2,9 @@ package com.openautolink.app.ui.settings
 
 import com.openautolink.app.ui.components.OalAlertDialog
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.text.KeyboardOptions
@@ -62,27 +65,33 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -91,6 +100,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.openautolink.app.session.SessionState
 import com.openautolink.app.cluster.ClusterProjectionProtocol
 import com.openautolink.app.data.AppPreferences
+import com.openautolink.app.data.CarPlaySettings
+import com.openautolink.app.data.PhoneProjectionMode
 import com.openautolink.app.transport.aasdk.GalProtocolPolicy
 import com.openautolink.app.ui.components.LocalEchoTextField
 import androidx.compose.material3.FilterChip
@@ -99,9 +110,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.openautolink.app.ui.theme.OalUiScale
+import com.openautolink.app.ui.theme.ConnectionVisuals
 
-// Standard MAC form aa:bb:cc:dd:ee:ff. gearhead rejects anything else
-// (WIFI_INVALID_BSSID) before it will attempt projection.
+// Match the BSSID format required by AaWirelessBtControl.startFromPreferences.
 private val BSSID_PATTERN = Regex("^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
 
 internal enum class SettingsTab(
@@ -133,12 +144,12 @@ private data class SecondaryDirectionsEditorEntry(
 private val displayModes = listOf(
     DisplayModeOption(
         "system_ui_visible",
-        "Keep system bars",
+        "System UI visible",
         "Video stays inside the app area, clear of system bars. Recommended."
     ),
     DisplayModeOption(
         "fullscreen_immersive",
-        "Request edge-to-edge",
+        "Fullscreen",
         "Requests hidden system bars. The vehicle decides the available app area."
     ),
 )
@@ -196,6 +207,7 @@ private fun SettingsScreenContent(
     val applyError by viewModel.carPlayApplyError.collectAsStateWithLifecycle()
     val audioError by viewModel.audioSaveError.collectAsStateWithLifecycle()
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (initialSecondaryDisplays) SettingsTab.INSTRUMENT_CLUSTER else SettingsTab.CONNECTION) }
+    var connectionAdvanced by rememberSaveable { mutableStateOf(false) }
     var secondaryTargetId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var showControlAreaEditor by remember { mutableStateOf(false) }
     if (showControlAreaEditor) {
@@ -227,6 +239,9 @@ private fun SettingsScreenContent(
             previewContext = entry.context)
         return
     }
+    val onConnectionTab = selectedTab == SettingsTab.CONNECTION
+    val onSettingsBack = { if (connectionAdvanced && onConnectionTab) connectionAdvanced = false else onBack() }
+    BackHandler(enabled = connectionAdvanced && onConnectionTab, onBack = onSettingsBack)
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -240,8 +255,11 @@ private fun SettingsScreenContent(
         ) {
             SettingsTabRail(
                 selectedTab = selectedTab,
-                onSelectTab = { selectedTab = it },
-                onBack = onBack,
+                onSelectTab = {
+                    if (it != selectedTab) connectionAdvanced = false
+                    selectedTab = it
+                },
+                onBack = onSettingsBack,
                 backEnabled = !carPlaySaving,
             )
 
@@ -250,7 +268,7 @@ private fun SettingsScreenContent(
                 modifier = Modifier
                     .fillMaxHeight()
                     .weight(1f, fill = false)
-                    .widthIn(max = 784.dp)
+                    .widthIn(max = if (onConnectionTab) 1040.dp else 784.dp)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 // Status and transaction guidance stay outside the scrolling tab content.
@@ -261,6 +279,7 @@ private fun SettingsScreenContent(
                     saving = carPlaySaving,
                     ready = carPlayLoaded && (clusterBindings == null || clusterLoaded),
                     showSave = selectedTab != SettingsTab.AUDIO,
+                    useConnectionColors = onConnectionTab,
                 )
                 if (selectedTab == SettingsTab.AUDIO && audioError.isNotEmpty()) {
                     Text(audioError, color = MaterialTheme.colorScheme.error,
@@ -268,22 +287,22 @@ private fun SettingsScreenContent(
                         modifier = Modifier.testTag("audioSaveError"))
                 }
                 if (selectedTab != SettingsTab.AUDIO && applyError.isNotEmpty()) {
-                    Text(applyError, color = MaterialTheme.colorScheme.error,
+                    Text(applyError, color = if (onConnectionTab) ConnectionVisuals.Attention else MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.testTag("settingsApplyError"))
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                if (selectedTab == SettingsTab.CONNECTION) {
-                    SupportOpenAutoLink()
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-
                 // Tab content
                 Box(modifier = Modifier.weight(1f)) {
                     when (selectedTab) {
-                        SettingsTab.CONNECTION -> ConnectionTab(viewModel, uiState)
+                        SettingsTab.CONNECTION -> ConnectionTab(
+                            viewModel, uiState, carPlayDraft, carPlayLoaded, carPlaySaving,
+                            advanced = connectionAdvanced,
+                            onOpenAdvanced = { connectionAdvanced = true },
+                            onCloseAdvanced = { connectionAdvanced = false },
+                        )
                         SettingsTab.DISPLAY -> DisplayTab(
                             viewModel, uiState,
                             { showControlAreaEditor = true },
@@ -399,6 +418,7 @@ private fun ConnectionStatusBar(
     saving: Boolean,
     ready: Boolean,
     showSave: Boolean,
+    useConnectionColors: Boolean = false,
 ) {
     val statusColor = if (activeProtocolStatus != null) MaterialTheme.colorScheme.primary else when (sessionState) {
         SessionState.STREAMING -> Color(0xFF4CAF50) // Green
@@ -427,7 +447,10 @@ private fun ConnectionStatusBar(
             if (showSave) Button(
                 onClick = onSaveAndConnect,
                 enabled = ready && !saving,
-                modifier = Modifier.testTag("saveAndConnectButton"),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("saveAndConnectButton"),
+                colors = if (useConnectionColors) ButtonDefaults.buttonColors(
+                    containerColor = ConnectionVisuals.Action, contentColor = ConnectionVisuals.OnAction,
+                ) else ButtonDefaults.buttonColors(),
             ) {
                 Icon(
                     imageVector = Icons.Default.Save,
@@ -443,7 +466,7 @@ private fun ConnectionStatusBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
+                if (!useConnectionColors) Box(
                     modifier = Modifier
                         .size(12.dp)
                         .background(statusColor, shape = MaterialTheme.shapes.small),
@@ -452,7 +475,8 @@ private fun ConnectionStatusBar(
                     text = statusText,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (useConnectionColors && sessionState == SessionState.ERROR && activeProtocolStatus == null)
+                        ConnectionVisuals.Attention else MaterialTheme.colorScheme.onSurface,
                 )
                 if (sessionState == SessionState.CONNECTING) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -468,259 +492,357 @@ private fun ConnectionStatusBar(
 }
 
 @Composable
-private fun ConnectionTab(viewModel: SettingsViewModel, uiState: SettingsUiState) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        SettingsVersionInfo()
-        val wiredOnly by viewModel.wiredOnly.collectAsStateWithLifecycle()
-        SettingsToggleRow(label = "Wired-only projection (USB)", checked = wiredOnly,
-            onCheckedChange = viewModel::updateWiredOnly,
-            controlModifier = Modifier.testTag("wiredOnlyProjection")) {
-            Text("Wired-only projection (USB)", style = MaterialTheme.typography.titleMedium)
-            Text("Use USB for Android Auto and CarPlay. Stops OpenAutoLink automatic wireless discovery and pairing/bootstrap. Leaves the car Wi-Fi available for internet and updates. Explicit diagnostic network experiments are separate. Vehicle/OnStar prompts are controlled by the vehicle and may still appear.")
-        }
-        SectionHeader("Normal connections")
-        Text("Android Auto and CarPlay keep separate normal connections. A USB phone can temporarily take over after you confirm; saved modes stay unchanged.",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        CarPlaySettingsSection(viewModel)
-        SectionHeader("Android Auto")
-        SettingsGroup {
-            Text("Android Auto connection", style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 16.dp))
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(
-                    AppPreferences.DIRECT_TRANSPORT_USB to "USB",
-                    AppPreferences.DIRECT_TRANSPORT_WPP to "Wireless",
-                ).forEach { (mode, label) ->
-                    FilterChip(
-                        selected = uiState.directTransport == mode,
-                        enabled = !wiredOnly,
-                        onClick = { viewModel.updateDirectTransport(mode) },
-                        label = { Text(label) },
-                    )
-                }
-            }
-            SettingsHelp(
-                text = when (uiState.directTransport) {
-                    AppPreferences.DIRECT_TRANSPORT_USB -> "Android Auto normally connects by USB. Allow USB access when prompted. This choice does not change CarPlay's normal connection."
-                    else -> "Android Auto normally connects wirelessly using the companion app and the car Wi-Fi. Pair your Android phone in the car Bluetooth settings. This choice does not change CarPlay's normal connection."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
+private fun ConnectionTab(
+    viewModel: SettingsViewModel,
+    uiState: SettingsUiState,
+    carPlaySettings: CarPlaySettings,
+    carPlayLoaded: Boolean,
+    saving: Boolean,
+    advanced: Boolean,
+    onOpenAdvanced: () -> Unit,
+    onCloseAdvanced: () -> Unit,
+) {
+    val wiredOnly by viewModel.wiredOnly.collectAsStateWithLifecycle()
+    val protocol = PhoneProjectionMode.fromSaved(uiState.androidAutoEnabled, carPlaySettings.enabled)
+    val aaWireless = !wiredOnly && protocol.androidAuto && uiState.directTransport == AppPreferences.DIRECT_TRANSPORT_WPP
+    val carPlayWireless = !wiredOnly && protocol.carPlay && carPlaySettings.connectionMode == "wireless"
+    val savedUsbPath = !wiredOnly && ((protocol.androidAuto && !aaWireless) || (protocol.carPlay && !carPlayWireless))
 
-        if (!wiredOnly && uiState.directTransport == AppPreferences.DIRECT_TRANSPORT_WPP) {
-            val wppConfigBtStatus by viewModel.wppConfigBtStatus.collectAsStateWithLifecycle()
-            val appliedWppConfig by viewModel.wppConfigBtAppliedConfig.collectAsStateWithLifecycle()
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Wi-Fi details sent to the phone",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            SettingsHelp(
-                text = "Enter the network the phone should join to reach this head unit — normally the car's own hotspot. " +
-                    "Enter the SSID, password, and BSSID manually, or send SSID/BSSID from the companion app over Bluetooth.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            LocalEchoTextField(
-                value = uiState.hotspotSsid,
-                onValueChange = { viewModel.updateHotspotSsid(it) },
-                externalValue = appliedWppConfig?.ssid,
-                externalValueVersion = appliedWppConfig?.version ?: 0L,
-                label = { Text("Network name (SSID)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            LocalEchoTextField(
-                value = uiState.hotspotPassword,
-                onValueChange = { viewModel.updateHotspotPassword(it) },
-                label = { Text("Password") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                supportingText = { Text("Leave empty only if the network is genuinely open") },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            LocalEchoTextField(
-                value = uiState.wppChannelMhz,
-                onValueChange = { viewModel.updateWppChannelMhz(it) },
-                label = { Text("Hotspot frequency in MHz (optional)") },
-                singleLine = true,
-                supportingText = {
-                    Text(
-                        "e.g. 5805. Leave blank to advertise the common 5GHz channels. " +
-                            "The phone compares this against its own scan and refuses to " +
-                            "connect if there is no overlap — set it if the log shows " +
-                            "\"WiFi channels not supported\"."
-                    )
-                },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            var wppInterfaceMenuOpen by remember { mutableStateOf(false) }
-            var wppInterfaces by remember { mutableStateOf(viewModel.listCarHotspotInterfaces()) }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("WPP network interface", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        uiState.wppApInterface.ifBlank { AppPreferences.DEFAULT_WPP_AP_INTERFACE },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "All WPP advertising, discovery, and traffic is restricted to this interface. " +
-                            "GM EVs normally use ${AppPreferences.DEFAULT_WPP_AP_INTERFACE}.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Box {
-                    FilledTonalButton(onClick = {
-                        wppInterfaces = viewModel.listCarHotspotInterfaces()
-                        wppInterfaceMenuOpen = true
-                    }) { Text("Choose") }
-                    androidx.compose.material3.DropdownMenu(
-                        expanded = wppInterfaceMenuOpen,
-                        onDismissRequest = { wppInterfaceMenuOpen = false },
-                    ) {
-                        if (wppInterfaces.isEmpty()) {
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text("No active IPv4 interfaces") },
-                                onClick = { wppInterfaceMenuOpen = false },
-                                enabled = false,
-                            )
-                        } else {
-                            wppInterfaces.forEach { (name, ip) ->
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text("$name  ($ip)") },
-                                    onClick = {
-                                        viewModel.updateWppApInterface(name)
-                                        wppInterfaceMenuOpen = false
-                                    },
-                                )
+    val mainScroll = rememberScrollState()
+    val scroll = if (advanced) rememberScrollState() else mainScroll
+    // Never use saveable state or load a stored secret into a text field. Retain only the
+    // user's current echo across the in-tab Advanced route and width/font changes.
+    var wifiPassword by remember { mutableStateOf("") }
+
+    MaterialTheme(colorScheme = ConnectionVisuals.Scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
+        Surface(Modifier.fillMaxSize(), color = ConnectionVisuals.Surface, contentColor = ConnectionVisuals.Text) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val split = maxWidth >= 568.dp && LocalDensity.current.fontScale <= 1.2f
+                val sidePadding = if (maxWidth >= 400.dp) 24.dp else 12.dp
+                Column(
+                    Modifier.fillMaxSize().testTag("connectionPanelScroll").verticalScroll(scroll)
+                        .padding(horizontal = sidePadding, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (advanced) {
+                        TextButton(onClick = onCloseAdvanced, modifier = Modifier.heightIn(min = 48.dp).testTag("connectionAdvancedBack")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Connection setup")
+                        }
+                        AdvancedConnectionSettings(viewModel, uiState, carPlaySettings, carPlayLoaded,
+                            aaWireless, carPlayWireless, protocol, saving)
+                    } else {
+                        Text("Connection setup", style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.semantics { heading() })
+                        val advancedEntry: @Composable () -> Unit = {
+                            OutlinedButton(onClick = onOpenAdvanced, enabled = !saving && carPlayLoaded,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("advancedConnection")) {
+                                Text("Advanced connection settings")
                             }
                         }
+                        val choices: @Composable (Modifier) -> Unit = { modifier ->
+                            Column(modifier.testTag("connectionChoices"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                ConnectionChoices(viewModel, protocol, wiredOnly, savedUsbPath, uiState.askAtStartup,
+                                    !saving && carPlayLoaded, split)
+                                if (split) advancedEntry()
+                            }
+                        }
+                        val essentials: @Composable (Modifier) -> Unit = { modifier ->
+                            Column(modifier.testTag("connectionEssentials"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ConnectionEssentials(viewModel, uiState, carPlaySettings, protocol, carPlayLoaded,
+                                    aaWireless, carPlayWireless, saving, wifiPassword) { value ->
+                                    wifiPassword = value
+                                    viewModel.updateCommonWifiPassword(value)
+                                }
+                            }
+                        }
+                        if (split) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                                choices(Modifier.weight(1f))
+                                essentials(Modifier.weight(1.12f))
+                            }
+                        } else {
+                            choices(Modifier.fillMaxWidth())
+                            HorizontalDivider()
+                            essentials(Modifier.fillMaxWidth())
+                            advancedEntry()
+                        }
+                        HorizontalDivider()
+                        SettingsVersionInfo()
+                        SupportOpenAutoLink()
                     }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilledTonalButton(
-                    onClick = {
-                        if (wppConfigBtStatus.contains("Listening", ignoreCase = true)) {
-                            viewModel.stopWppConfigListener()
-                        } else {
-                            viewModel.startWppConfigListener()
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        if (wppConfigBtStatus.contains("Listening", ignoreCase = true)) {
-                            "Stop WPP config listener"
-                        } else {
-                            "Start WPP config listener"
-                        }
-                    )
+        }
+    }
+}
+
+@Composable
+private fun ConnectionChoices(
+    viewModel: SettingsViewModel,
+    protocol: PhoneProjectionMode,
+    wiredOnly: Boolean,
+    savedUsbPath: Boolean,
+    askAtStartup: Boolean,
+    enabled: Boolean,
+    compactChoices: Boolean,
+) {
+    ConnectionChoiceGroup("Phones", protocol, enabled, compactChoices, viewModel::updatePhoneProjectionMode,
+        listOf(Triple(PhoneProjectionMode.ANDROID_AUTO, "Android Auto", "phoneMode_${PhoneProjectionMode.ANDROID_AUTO.tag}"),
+            Triple(PhoneProjectionMode.CARPLAY, "CarPlay", "phoneMode_${PhoneProjectionMode.CARPLAY.tag}"),
+            Triple(PhoneProjectionMode.BOTH, "Both", "phoneMode_${PhoneProjectionMode.BOTH.tag}")))
+    ConnectionChoiceGroup("How to connect", wiredOnly, enabled, compactChoices, viewModel::updateWiredOnly,
+        listOf(Triple(false, "Wireless & USB", "transport_wirelessUsb"), Triple(true, "USB only", "transport_usbOnly")),
+        // Wireless & USB may already be highlighted while one saved route is USB.
+        repeatSelection = savedUsbPath)
+    if (wiredOnly) {
+        SettingsHelp("Only USB connections are allowed. Wireless setup is kept.")
+    } else if (savedUsbPath) {
+        SettingsHelp("One or more saved phone types use USB. Tap Wireless & USB, then save, to enable wireless for them.")
+    }
+    if (protocol == PhoneProjectionMode.BOTH && !wiredOnly) {
+        ConnectionChoiceGroup("At startup", askAtStartup, enabled, compact = false, onSelect = viewModel::updateAskAtStartup,
+            options = listOf(Triple(false, "Connect automatically", "startup_connectAutomatically"),
+                Triple(true, "Ask which phone to use", "startup_askWhichPhone")))
+    }
+}
+
+@Composable
+private fun <T> ConnectionChoiceGroup(
+    label: String,
+    selected: T,
+    enabled: Boolean,
+    compact: Boolean,
+    onSelect: (T) -> Unit,
+    options: List<Triple<T, String, String>>,
+    repeatSelection: Boolean = false,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        if (compact) {
+            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                options.forEach { (value, text, tag) ->
+                    ConnectionChoice(text, tag, value == selected, enabled, true, Modifier.weight(1f)) {
+                        if (value != selected || repeatSelection) onSelect(value)
+                    }
                 }
             }
-
-            LocalEchoTextField(
-                value = uiState.wppBssid,
-                onValueChange = { viewModel.updateWppBssid(it) },
-                externalValue = appliedWppConfig?.bssid,
-                externalValueVersion = appliedWppConfig?.version ?: 0L,
-                label = { Text("Access point BSSID") },
-                singleLine = true,
-                isError = uiState.wppBssid.isNotBlank() && !BSSID_PATTERN.matches(uiState.wppBssid),
-                supportingText = {
-                    Text(
-                        if (uiState.wppBssid.isNotBlank() && !BSSID_PATTERN.matches(uiState.wppBssid)) {
-                            "Must look like aa:bb:cc:dd:ee:ff"
-                        } else {
-                            "The AP's MAC address. Required — the phone rejects the connection without it."
-                        }
-                    )
-                },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            val wppStatusColor = when {
-                wppConfigBtStatus.contains("Listening") || wppConfigBtStatus.contains("Applied") ->
-                    MaterialTheme.colorScheme.primary
-                wppConfigBtStatus.contains("failed", ignoreCase = true) ||
-                    wppConfigBtStatus.contains("not granted", ignoreCase = true) ||
-                    wppConfigBtStatus.contains("disabled", ignoreCase = true) ->
-                    MaterialTheme.colorScheme.error
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .background(wppStatusColor, shape = MaterialTheme.shapes.small),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "WPP BT config listener: $wppConfigBtStatus",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        } else {
+            Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                options.forEach { (value, text, tag) ->
+                    ConnectionChoice(text, tag, value == selected, enabled, false, Modifier.fillMaxWidth()) {
+                        if (value != selected || repeatSelection) onSelect(value)
+                    }
+                }
             }
         }
-        AdvancedSettingsSection("Advanced connection", "advancedConnection") {
-            // BT MAC override — used in the SDR's bluetooth_service.car_address.
-            // Some phones won't enter wireless AA pairing without a valid car MAC.
-            // Does NOT affect call audio routing.
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            ) {
-                Text(
-                    text = "Bluetooth MAC override",
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Override the Bluetooth MAC reported to the phone in the AA Service Discovery " +
-                        "Response. Leave blank to auto-detect. Some phones won't enter wireless AA pairing " +
-                        "if auto-detect returns empty or 02:00:00:00:00:00. Read the head unit's BT MAC from " +
-                        "Settings → About → Bluetooth address and paste it here (format AA:BB:CC:DD:EE:FF). " +
-                        "Does NOT affect call audio routing. Save changes, then reconnect your phone.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                LocalEchoTextField(
-                    value = uiState.btMacOverride,
-                    onValueChange = { filtered -> viewModel.updateBtMacOverride(filtered) },
-                    filter = { it.filter { c -> c.isLetterOrDigit() || c == ':' || c == '-' }.take(17).uppercase() },
-                    placeholder = { Text("AA:BB:CC:DD:EE:FF") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("btMacOverride"),
-                )
+    }
+}
+
+@Composable
+private fun ConnectionChoice(
+    text: String,
+    tag: String,
+    selected: Boolean,
+    enabled: Boolean,
+    compact: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        modifier.heightIn(min = 48.dp).clip(shape)
+            .background(if (selected) ConnectionVisuals.Selection else Color.Transparent)
+            .then(if (compact) Modifier.border(1.dp,
+                if (selected && enabled) ConnectionVisuals.Action else ConnectionVisuals.Outline, shape) else Modifier)
+            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .testTag(tag).padding(horizontal = if (compact) 6.dp else 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (compact) Arrangement.Center else Arrangement.spacedBy(12.dp),
+    ) {
+        if (!compact) RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Text(text, style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            textAlign = if (compact) TextAlign.Center else TextAlign.Start,
+            color = when {
+                !enabled -> ConnectionVisuals.Muted.copy(alpha = 0.65f)
+                selected -> ConnectionVisuals.Action
+                else -> ConnectionVisuals.Text
+            })
+    }
+}
+
+@Composable
+private fun ConnectionEssentials(
+    viewModel: SettingsViewModel,
+    uiState: SettingsUiState,
+    carPlay: CarPlaySettings,
+    protocol: PhoneProjectionMode,
+    loaded: Boolean,
+    aaWireless: Boolean,
+    carPlayWireless: Boolean,
+    saving: Boolean,
+    wifiPassword: String,
+    onWifiPasswordChange: (String) -> Unit,
+) {
+    Text("What you need", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+    if (protocol.androidAuto && !aaWireless) SettingsHelp("Android Auto: plug in your Android phone with a data cable.")
+    if (protocol.carPlay && loaded && !carPlayWireless) {
+        SettingsHelp("CarPlay: plug in your iPhone. Allow USB/VPN access and tap Trust if asked.",
+            modifier = Modifier.testTag("carPlayNetworkRequirements"))
+    }
+    if (aaWireless || carPlayWireless) {
+        SettingsHelp("Pair the phone with the car in Bluetooth settings, then join the car’s Wi-Fi on the phone.",
+            modifier = if (carPlayWireless) Modifier.testTag("carPlayNetworkRequirements") else Modifier)
+        ConnectionBluetoothSettings(enabled = !saving,
+            tag = if (carPlayWireless) "carPlayBluetoothSettings" else "connectionBluetoothSettings")
+        CommonWirelessNetworkSettings(viewModel, uiState, saving,
+            needsBssid = aaWireless,
+            wifiPassword = wifiPassword, onWifiPasswordChange = onWifiPasswordChange)
+        if (aaWireless) SettingsHelp("Android Auto connects directly. Uninstall OpenAutoLink Companion from your Android phone if you still have it. No phone IP is needed.")
+    }
+    if (protocol.carPlay && !loaded) SettingsHelp("Loading CarPlay settings…")
+    if (carPlayWireless && loaded) {
+        CarPlayConnectionEssentials(viewModel, carPlay, wireless = true, enabled = !saving)
+    }
+}
+
+@Composable
+private fun CommonWirelessNetworkSettings(
+    viewModel: SettingsViewModel,
+    uiState: SettingsUiState,
+    saving: Boolean,
+    needsBssid: Boolean,
+    wifiPassword: String,
+    onWifiPasswordChange: (String) -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val uiWifiSsid by viewModel.commonWifiSsidDraft.collectAsStateWithLifecycle()
+    val commonWifiDraftReady by viewModel.commonWifiDraftReady.collectAsStateWithLifecycle()
+    val enabled = commonWifiDraftReady && !saving
+    var wifiSettingsUnavailable by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().testTag("commonWifiSettings"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Wireless network", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        if (!commonWifiDraftReady) SettingsHelp("Loading saved Wi-Fi settings…")
+        val missingSsid = commonWifiDraftReady && uiWifiSsid.isBlank()
+        LocalEchoTextField(value = uiWifiSsid, onValueChange = viewModel::updateCommonWifiSsid,
+            enabled = enabled, label = { Text("Network name (SSID)") }, singleLine = true,
+            isError = missingSsid,
+            supportingText = if (missingSsid) ({ Text("Enter the car’s Wi-Fi network name.") }) else null,
+            modifier = Modifier.fillMaxWidth().testTag("commonWifiSsid"))
+        LocalEchoTextField(value = wifiPassword, onValueChange = onWifiPasswordChange,
+            enabled = enabled, label = { Text("Wi-Fi passphrase") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            visualTransformation = PasswordVisualTransformation(),
+            supportingText = { Text("Leave blank to keep the saved passphrase.") },
+            modifier = Modifier.fillMaxWidth().testTag("commonWifiPassphrase"))
+        if (needsBssid) {
+            val bssid = uiState.wppBssid.trim() // AppPreferences trims before the advertiser reads it.
+            val bssidError = when {
+                !commonWifiDraftReady -> null
+                bssid.isBlank() -> "Enter the car hotspot’s Wi-Fi MAC. It’s required for wireless Android Auto."
+                !BSSID_PATTERN.matches(bssid) -> "Use six pairs of hex digits separated by colons, like 02:11:22:33:44:55."
+                bssid == "00:00:00:00:00:00" || bssid.equals("ff:ff:ff:ff:ff:ff", ignoreCase = true) ->
+                    "All-zero and broadcast addresses are invalid. Use the car hotspot’s Wi-Fi MAC."
+                else -> null
             }
+            LocalEchoTextField(value = uiState.wppBssid, onValueChange = viewModel::updateWppBssid,
+                enabled = enabled, label = { Text("Car Wi-Fi BSSID") }, singleLine = true, isError = bssidError != null,
+                supportingText = { Text(bssidError ?: "Required for wireless Android Auto.") },
+                modifier = Modifier.fillMaxWidth().testTag("aaWifiBssid"))
+            SettingsHelp("Use the access point’s Wi-Fi MAC, not the Bluetooth address. Check the car’s Wi-Fi details or the Android phone’s network details after joining it.")
+            TextButton(onClick = {
+                wifiSettingsUnavailable = runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isFailure
+            }, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp).testTag("openWifiSettings")) { Text("Open Wi-Fi settings") }
+            if (wifiSettingsUnavailable) SettingsHelp("Open Wi-Fi from the car’s Settings app instead.", color = ConnectionVisuals.Attention)
+        }
+    }
+}
 
+@Composable
+private fun AdvancedConnectionSettings(
+    viewModel: SettingsViewModel,
+    uiState: SettingsUiState,
+    carPlay: CarPlaySettings,
+    loaded: Boolean,
+    aaWireless: Boolean,
+    carPlayWireless: Boolean,
+    protocol: PhoneProjectionMode,
+    saving: Boolean,
+) {
+    Text("Advanced connection settings", style = MaterialTheme.typography.headlineSmall,
+        modifier = Modifier.testTag("connectionAdvancedPage").semantics { heading() })
+    SettingsHelp("Use these settings for recovery or a custom network. Save changes to apply connection edits.")
+    if (protocol.androidAuto) AndroidAutoAdvancedSettings(viewModel, uiState, aaWireless, saving)
+    if (protocol.carPlay && loaded) {
+        if (protocol.androidAuto) HorizontalDivider()
+        Text("CarPlay", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        CarPlayConnectionAdvanced(viewModel, carPlay, carPlayWireless, enabled = !saving, showScopedNetworkCredentials = false)
+    }
+}
 
+@Composable
+private fun AndroidAutoAdvancedSettings(
+    viewModel: SettingsViewModel,
+    uiState: SettingsUiState,
+    wireless: Boolean,
+    saving: Boolean,
+) {
+    Text("Android Auto", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+    if (wireless) {
+        SettingsHelp("Use the car Wi-Fi BSSID on Connection setup. No phone IP is needed.")
+        LocalEchoTextField(value = uiState.wppChannelMhz, onValueChange = viewModel::updateWppChannelMhz,
+            enabled = !saving, label = { Text("Hotspot frequency in MHz (optional)") }, singleLine = true,
+            supportingText = { Text("Leave blank unless the phone rejects the advertised channels.") },
+            modifier = Modifier.fillMaxWidth().testTag("aaWifiFrequency"))
+        AndroidAutoInterfaceSetting(viewModel, uiState, saving)
+    }
+    LocalEchoTextField(value = uiState.btMacOverride, onValueChange = viewModel::updateBtMacOverride,
+        enabled = !saving, label = { Text("Bluetooth MAC override (optional)") },
+        filter = { it.filter { c -> c.isLetterOrDigit() || c == ':' || c == '-' }.take(17).uppercase() },
+        placeholder = { Text("AA:BB:CC:DD:EE:FF") }, singleLine = true,
+        supportingText = { Text("Leave blank for automatic detection. If detection fails, copy the car’s address from Settings → About. This doesn’t affect call audio.") },
+        modifier = Modifier.fillMaxWidth().testTag("btMacOverride"))
+}
 
+@Composable
+private fun AndroidAutoInterfaceSetting(viewModel: SettingsViewModel, uiState: SettingsUiState, saving: Boolean) {
+    var menuOpen by remember { mutableStateOf(false) }
+    var interfaces by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
+    SettingsGroup(Modifier.testTag("aaWifiInterface")) {
+        Text("Android Auto network interface", style = MaterialTheme.typography.titleMedium)
+        Text(uiState.wppApInterface.ifBlank { AppPreferences.DEFAULT_WPP_AP_INTERFACE })
+        SettingsHelp("Use the interface serving the network above. GM EVs normally use ${AppPreferences.DEFAULT_WPP_AP_INTERFACE}.")
+        Box {
+            FilledTonalButton(
+                onClick = {
+                    interfaces = viewModel.listCarHotspotInterfaces()
+                    menuOpen = true
+                },
+                enabled = !saving,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Choose network interface") }
+            androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                if (interfaces.isEmpty()) {
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("No active IPv4 interfaces") }, onClick = {}, enabled = false,
+                    )
+                } else {
+                    interfaces.forEach { (name, ip) ->
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("$name ($ip)") },
+                            onClick = {
+                                viewModel.updateWppApInterface(name)
+                                menuOpen = false
+                            },
+                            enabled = !saving,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -749,8 +871,7 @@ private fun OverlayButtonToggle(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-
-    }
+        }
 }
 
 /** Stateless production control: no projection ViewModel or reconnect dependency. */
@@ -843,6 +964,11 @@ private fun DisplayTab(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (mode.key == "fullscreen_immersive") {
+                        Text("In Fullscreen, swipe down from the top of the screen to show the GM bar again.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -870,7 +996,7 @@ private fun DisplayTab(
 
         Text(
             if (uiState.displayMode == "system_ui_visible")
-                "Keep system bars mode does not send custom edges to the phone. Choose Request edge-to-edge to use them."
+                "System UI visible does not send custom edges to the phone. Choose Fullscreen to use them."
             else "Try the editor if the default area doesn’t fit your screen. Done keeps your edits as a draft; " +
                 "tap Save changes to apply them and reconnect.",
             style = MaterialTheme.typography.bodyMedium,
@@ -2251,50 +2377,56 @@ private fun InputTab(viewModel: SettingsViewModel, uiState: SettingsUiState) {
 
 @Composable
 internal fun AudioTab(viewModel: SettingsViewModel, uiState: SettingsUiState, bindings: AudioSettingsBindings? = null) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        AudioMicrophoneSettings(uiState.micSource, viewModel::updateMicSource, bindings)
-        CarPlayCallSettings(bindings)
-        AudioSectionTitle("Both")
-        OutlinedButton(onClick = { bindings?.onOpenVehicleAudio?.invoke() }, enabled = bindings != null,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("openVehicleAudio")) {
-            Text("Open OpenAutoLink in vehicle Audio")
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val split = maxWidth >= 568.dp && LocalDensity.current.fontScale <= 1.2f
+        val sidePadding = if (maxWidth >= 400.dp) 24.dp else 12.dp
+        Column(Modifier.fillMaxSize().testTag("audioPanelScroll").verticalScroll(rememberScrollState())
+            .padding(horizontal = sidePadding, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Audio setup", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+            SettingsHelp("Changes save automatically. Some apply on the next call or connection.")
+            val androidAuto: @Composable (Modifier) -> Unit = { modifier ->
+                Column(modifier.testTag("audioAndroidAutoPane"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Android Auto", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+                    AndroidAutoMicrophoneSettings(uiState.micSource, viewModel::updateMicSource)
+                    SettingsGroup {
+                        Text("Volume offsets", style = MaterialTheme.typography.titleMedium)
+                        SettingsHelp("Applies on the next Android Auto connection. 0 is the default.")
+                        VolumeOffsetSlider("Media", uiState.volumeOffsetMedia, viewModel::updateVolumeOffsetMedia)
+                        VolumeOffsetSlider("Navigation", uiState.volumeOffsetNavigation, viewModel::updateVolumeOffsetNavigation)
+                        VolumeOffsetSlider("Assistant / Speech", uiState.volumeOffsetAssistant, viewModel::updateVolumeOffsetAssistant)
+                    }
+                }
+            }
+            val carPlay: @Composable (Modifier) -> Unit = { modifier ->
+                Column(modifier.testTag("audioCarPlayPane"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("CarPlay", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+                    CarPlayMicrophoneSettings(bindings)
+                    CarPlayHotspotAudioSettings(viewModel)
+                    CarPlayCallSettings(bindings)
+                }
+            }
+            if (split) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                    androidAuto(Modifier.weight(1f))
+                    carPlay(Modifier.weight(1.12f))
+                }
+            } else {
+                androidAuto(Modifier.fillMaxWidth())
+                HorizontalDivider()
+                carPlay(Modifier.fillMaxWidth())
+            }
+            HorizontalDivider()
+            Column(Modifier.fillMaxWidth().testTag("audioSharedPane"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Shared", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+                SettingsHelp("The vehicle Audio shortcut works with either projection type.")
+                OutlinedButton(onClick = { bindings?.onOpenVehicleAudio?.invoke() }, enabled = bindings != null,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("openVehicleAudio")) {
+                    Text("Open OpenAutoLink in vehicle Audio")
+                }
+                if (bindings?.actionMessage?.isNotBlank() == true)
+                    Text(bindings.actionMessage, modifier = Modifier.testTag("audioActionMessage"))
+            }
         }
-        if (bindings?.actionMessage?.isNotBlank() == true)
-            Text(bindings.actionMessage, modifier = Modifier.testTag("audioActionMessage"))
-
-        // --- Per-Purpose Volume Offsets ---
-        SectionHeader("Android Auto · Volume offsets")
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Text(
-            text = "Saved for the next Android Auto connection; 0 is the default.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 12.dp)
-        )
-
-        VolumeOffsetSlider(
-            label = "Media",
-            value = uiState.volumeOffsetMedia,
-            onValueChange = { viewModel.updateVolumeOffsetMedia(it) }
-        )
-        VolumeOffsetSlider(
-            label = "Navigation",
-            value = uiState.volumeOffsetNavigation,
-            onValueChange = { viewModel.updateVolumeOffsetNavigation(it) }
-        )
-        VolumeOffsetSlider(
-            label = "Assistant / Speech",
-            value = uiState.volumeOffsetAssistant,
-            onValueChange = { viewModel.updateVolumeOffsetAssistant(it) }
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
@@ -2388,9 +2520,14 @@ private fun formatInsetLabel(top: Int, bottom: Int, left: Int, right: Int): Stri
 
 /** Rare tuning only; prerequisites and ordinary setup stay outside this section. */
 @Composable
-private fun AdvancedSettingsSection(title: String, tag: String, content: @Composable () -> Unit) {
+private fun AdvancedSettingsSection(
+    title: String,
+    tag: String,
+    buttonModifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag(tag)) {
+    OutlinedButton(onClick = { expanded = !expanded }, modifier = buttonModifier.testTag(tag).then(Modifier.semantics { contentDescription = tag })) {
         Text(if (expanded) "Hide $title" else title)
     }
     if (expanded) content()

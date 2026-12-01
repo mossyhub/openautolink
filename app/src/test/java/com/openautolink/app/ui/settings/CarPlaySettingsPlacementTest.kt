@@ -45,7 +45,8 @@ class CarPlaySettingsPlacementTest {
         val connection = function(screen, "ConnectionTab")
         val display = function(screen, "DisplayTab")
         val video = function(screen, "VideoTab")
-        assertTrue(connection.contains("SectionHeader(\"Android Auto\")"))
+        assertTrue(function(screen, "ConnectionEssentials").contains("Android Auto: plug in your Android phone with a data cable."))
+        assertTrue(function(screen, "AndroidAutoAdvancedSettings").contains("Text(\"Android Auto\""))
         assertTrue(video.contains("SectionHeader(\"Android Auto\")"))
         assertTrue(display.indexOf("SectionHeader(\"Shared\")") in 0 until display.indexOf("SectionHeader(\"Display coverage\")"))
         assertTrue(display.indexOf("SectionHeader(\"Keep controls visible\")") in 0 until display.indexOf("SectionHeader(\"AA Display Density (DPI)\")"))
@@ -55,22 +56,28 @@ class CarPlaySettingsPlacementTest {
         assertFalse(video.contains("SectionHeader(\"Video fit\")"))
         assertTrue(editor.contains("Text(\"CarPlay\""))
         assertTrue(editor.contains("SectionHeader(\"CarPlay\")"))
-        assertTrue(connection.contains("SettingsHelp("))
+        assertTrue(function(screen, "ConnectionEssentials").contains("SettingsHelp("))
         assertTrue(video.contains("SettingsHelp("))
         assertTrue(editor.contains("SettingsHelp("))
         val help = function(screen, "SettingsHelp")
         assertTrue(help.contains("Text("))
         assertFalse("Supporting help is intentionally always visible", help.contains("if (expanded)"))
         assertFalse(help.contains("mutableStateOf(false)"))
-        // Network inputs remain in the explicitly collapsed advanced block.
-        val setup = function(editor, "CarPlaySettingsSection")
-        for (field in listOf("peerAddress", "interfaceName", "networkFamily", "localAddress", "apFrequencyMhz", "apSecurity")) {
-            assertTrue("$field must remain Advanced-only",
-                setup.indexOf("if (advanced && draft.connectionMode == \"wireless\")") in 0 until setup.indexOf("draft.$field"))
+        val advanced = function(editor, "CarPlayConnectionAdvanced")
+        val manual = function(editor, "CarPlayManualNetwork")
+        val essentials = function(editor, "CarPlayConnectionEssentials")
+        assertTrue(advanced.indexOf("if (wireless)") in 0 until advanced.indexOf("CarPlayManualNetwork("))
+        for (field in listOf("interfaceName", "networkFamily", "localAddress", "apFrequencyMhz", "apSecurity")) {
+            assertTrue("$field must remain in Advanced", manual.contains("draft.$field"))
+            assertFalse(essentials.contains("draft.$field"))
         }
-        assertTrue(setup.contains("viewModel.updateCarPlayDraft"))
-        assertTrue(setup.contains("viewModel.updateCarPlayPassword"))
-        assertFalse(setup.contains("rememberSaveable"))
+        assertTrue("A required phone IP must be reachable outside Advanced",
+            essentials.contains("if (draft.sharedWifiOverride) CarPlayPhoneIp("))
+        assertTrue(manual.contains("if (!draft.sharedWifiOverride) {\n        CarPlayPhoneIp("))
+        assertTrue(manual.contains("viewModel.updateCarPlayDraft"))
+        val credentials = function(editor, "CarPlayScopedNetworkCredentials")
+        assertTrue(credentials.contains("viewModel.updateCarPlayPassword"))
+        assertFalse(credentials.contains("rememberSaveable"))
     }
 
     @Test fun carPlayUiScaleBelongsOnlyToDisplayAndKeepsVideoAndPassword() {
@@ -178,11 +185,13 @@ class CarPlaySettingsPlacementTest {
         val connection = function(screen, "ConnectionTab")
         val display = function(screen, "DisplayTab")
         val video = function(screen, "VideoTab")
-        assertTrue("Connection retains setup", connection.contains("CarPlaySettingsSection(viewModel)"))
+        assertTrue("Connection retains setup", connection.contains("ConnectionEssentials("))
+        assertTrue(function(screen, "ConnectionEssentials").contains("CarPlayConnectionEssentials("))
+        assertTrue(function(screen, "AdvancedConnectionSettings").contains("CarPlayConnectionAdvanced("))
         assertTrue("Video tab must own CarPlay video editor", video.contains("CarPlayVideoSettingsSection(viewModel)"))
         assertFalse("Connection must not own video editor", connection.contains("CarPlayVideoSettingsSection("))
         assertFalse("Display must not own video editor", display.contains("CarPlayVideoSettingsSection("))
-        val setup = function(editor, "CarPlaySettingsSection")
+        val setup = function(editor, "CarPlayConnectionEssentials") + function(editor, "CarPlayConnectionAdvanced")
         assertFalse("Setup must not edit resolution", setup.contains("copy(resolution ="))
         assertFalse("Setup must not edit FPS", setup.contains("copy(fps ="))
         val carPlayVideo = function(editor, "CarPlayVideoSettingsSection")

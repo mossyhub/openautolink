@@ -89,7 +89,7 @@ class ProductionAudioTransactionsTest {
                 if (mounted) {
                     val actual = rememberProductionAudioBindings { reconnects++ }
                     SideEffect { bindings = actual }
-                    MaterialTheme { AudioMicrophoneSettings("car", {}, actual) }
+                    MaterialTheme { CarPlayMicrophoneSettings(actual) }
                 }
             }
         }
@@ -612,7 +612,7 @@ class PermissionLaunchFailureActivity : androidx.activity.ComponentActivity() {
             }) {
                 val actual = rememberProductionAudioBindings { reconnects++ }
                 SideEffect { binding = actual }
-                MaterialTheme { AudioMicrophoneSettings("car", {}, actual) }
+                MaterialTheme { CarPlayMicrophoneSettings(actual) }
             }
         }
     }
@@ -634,7 +634,7 @@ class ProductionAudioTransactionsActivity : androidx.activity.ComponentActivity(
         setContent {
             val actual = rememberProductionAudioBindings { reconnects++ }
             SideEffect { binding = actual }
-            MaterialTheme { AudioMicrophoneSettings("car", {}, actual) }
+            MaterialTheme { CarPlayMicrophoneSettings(actual) }
         }
     }
 }

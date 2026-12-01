@@ -5,7 +5,6 @@ on:
     branches: [main]
     paths:
       - 'app/**'
-      - 'companion/**'
       - 'carplay-lab/**'
       - 'README.md'
       - 'docs/experimental-gal6.md'
@@ -108,7 +107,7 @@ jobs:
       - name: Run unit tests
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :companion:testDebugUnitTest :carplay-lab:testDebugUnitTest --no-daemon \
+          ./gradlew :app:testDebugUnitTest :carplay-lab:testDebugUnitTest --no-daemon \
             --init-script .github/workflows/ci-test-memory.gradle --max-workers=1 \
             -Pkotlin.compiler.execution.strategy=in-process \
             '-Dorg.gradle.jvmargs=-Xmx1536m -XX:ActiveProcessorCount=2'
@@ -120,9 +119,7 @@ jobs:
           name: unit-test-results
           path: |
             app/build/reports/tests/testDebugUnitTest/
-            companion/build/reports/tests/testDebugUnitTest/
             carplay-lab/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
-            companion/build/test-results/testDebugUnitTest/
             carplay-lab/build/test-results/testDebugUnitTest/
           retention-days: 14

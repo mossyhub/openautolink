@@ -103,7 +103,7 @@ class CarPlayCallSettingsTest {
             microphoneMessage = "Reconnect CarPlay when not in a call to enable microphone input.",
             microphoneAction = "Reconnect CarPlay", onMicrophoneAction = { invoked++ })
         compose.setContent { MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
-            AudioMicrophoneSettings("car", {}, bindings)
+            CarPlayMicrophoneSettings(bindings)
         } } }
         compose.onNodeWithTag("carPlayMicrophoneStatus").assertExists()
         compose.onNodeWithTag("carPlayMicrophoneAction").performScrollTo().performClick()
@@ -173,12 +173,12 @@ class CarPlayCallSettingsTest {
         } }
         compose.onNodeWithTag("settingsTab_AUDIO").performScrollTo().performClick()
         screenshot("audio-narrow-large-text-top")
+        compose.onNodeWithTag("carPlayBluetoothPrerequisite").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("callSetup").performScrollTo().assertIsDisplayed().assertTextEquals("Set up calls")
+        compose.onNodeWithTag("callSetup").assertHeightIsAtLeast(48.dp)
         compose.onNodeWithTag("extraCarRingtoneHelper").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("carPlayBluetoothPrerequisite").assertIsDisplayed()
-        compose.onNodeWithTag("callSetup").assertIsDisplayed().assertTextEquals("Set up calls")
         compose.onNodeWithTag("extraCarRingtone").assertIsOff()
         screenshot("audio-narrow-large-text-setup")
-        compose.onNodeWithTag("callSetup").assertHeightIsAtLeast(48.dp)
         compose.onNodeWithTag("volumeOffset_Assistant / Speech").performScrollTo()
         compose.onAllNodesWithText("+0%")[2].assertWidthIsAtLeast(20.dp)
         screenshot("audio-narrow-large-text-volume")

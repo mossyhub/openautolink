@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build and attach APKs to (e.g. v0.1.384)'
+        description: 'Release tag to build and attach the car APK to (e.g. v0.1.620)'
         required: true
         type: string
 
@@ -39,7 +39,7 @@ jobs:
           echo "Building $TAG"
 
       # Check out the TAG, not the default branch. A manual re-run must build
-      # the code the tag points at, otherwise the APKs would not match the
+      # the code the tag points at, otherwise the APK would not match the
       # release they are attached to.
       - uses: actions/checkout@v4
         with:
@@ -91,9 +91,9 @@ jobs:
           printf '%s' "$UPLOAD_KEYSTORE_BASE64" | base64 -d > secrets/upload-key.jks
           test -s secrets/upload-key.jks
 
-      # Derive the version from the release tag so both APKs are stamped with a
-      # real, increasing version. Without this both modules fall back to their
-      # defaults (versionCode 1) and every release APK looks identical to
+      # Derive the version from the release tag so the car APK is stamped with a
+      # real, increasing version. Without this the app falls back to its
+      # default (versionCode 1) and every release APK looks identical to
       # Android, making installed builds impossible to tell apart.
       #
       # versionCode is the bare PATCH component (v0.1.372 -> 372) so CI shares
@@ -148,56 +148,41 @@ jobs:
             -PoalVersionCode=${{ steps.version.outputs.code }} \
             -PoalVersionName=${{ steps.version.outputs.name }}
 
-      - name: Build companion release APK
-        env:
-          UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
-          UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
-          UPLOAD_STORE_PASSWORD: ${{ secrets.UPLOAD_STORE_PASSWORD }}
-        run: |
-          ./gradlew :companion:assembleRelease --no-daemon \
-            -PoalVersionCode=${{ steps.version.outputs.code }} \
-            -PoalVersionName=${{ steps.version.outputs.name }}
-
-      - name: Rename APKs
+      - name: Rename car APK
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
         run: |
           TAG="$RELEASE_TAG"
           mv app/build/outputs/apk/release/app-release.apk \
              "app/build/outputs/apk/release/openautolink-car-${TAG}.apk"
-          mv companion/build/outputs/apk/release/companion-release.apk \
-             "companion/build/outputs/apk/release/openautolink-companion-${TAG}.apk"
 
-      # Fail closed on the exact final files attached below, including assets
+      # Fail closed on the exact final file attached below, including assets
       # accidentally introduced through sources, dependencies or Gradle config.
-      - name: Verify public APKs contain no private CarPlay identity
+      - name: Verify public APK contains no private CarPlay identity
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
         run: |
           # Unsigned builder output is not an installable public release APK.
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify \
             "app/build/outputs/apk/release/openautolink-car-${RELEASE_TAG}.apk"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify \
-            "companion/build/outputs/apk/release/openautolink-companion-${RELEASE_TAG}.apk"
           python3 - <<'PY'
           import os
           from pathlib import Path
           from zipfile import ZipFile
 
           tag = os.environ['RELEASE_TAG']
-          for module, label in (('app', 'car'), ('companion', 'companion')):
-              apk = Path(f'{module}/build/outputs/apk/release/openautolink-{label}-{tag}.apk')
-              with ZipFile(apk) as archive:
-                  forbidden = [name for name in archive.namelist()
-                               if 'offline-mfi' in name.replace('\\', '/').casefold().split('/')
-                               or name.replace('\\', '/').casefold().split('/')[-1]
-                               in ('identity.pk8', 'certificate.p7b')]
-              if forbidden:
-                  raise SystemExit(f'Private CarPlay identity found in {apk}; refusing public upload')
-              print(f'Verified credential-free public APK: {apk}')
+          apk = Path(f'app/build/outputs/apk/release/openautolink-car-{tag}.apk')
+          with ZipFile(apk) as archive:
+              forbidden = [name for name in archive.namelist()
+                           if 'offline-mfi' in name.replace('\\', '/').casefold().split('/')
+                           or name.replace('\\', '/').casefold().split('/')[-1]
+                           in ('identity.pk8', 'certificate.p7b')]
+          if forbidden:
+              raise SystemExit(f'Private CarPlay identity found in {apk}; refusing public upload')
+          print(f'Verified credential-free public APK: {apk}')
           PY
 
-      - name: Upload APKs to release
+      - name: Upload car APK to release
         uses: softprops/action-gh-release@v2
         with:
           # Explicit: on workflow_dispatch there is no release in the event
@@ -206,4 +191,3 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             app/build/outputs/apk/release/openautolink-car-${{ steps.tag.outputs.value }}.apk
-            companion/build/outputs/apk/release/openautolink-companion-${{ steps.tag.outputs.value }}.apk

@@ -33,6 +33,7 @@ class EvContributionOptInComposeTest {
         every { it.carPlaySettingsLoaded } returns MutableStateFlow(true)
         every { it.carPlayApplyError } returns MutableStateFlow("")
         every { it.wiredOnly } returns MutableStateFlow(false)
+
         every { it.carPlaySettings } returns MutableStateFlow(CarPlaySettings())
         every { it.carPlayPhones } returns MutableStateFlow(emptyList())
         every { it.carPlayIdentityReady } returns MutableStateFlow(false)

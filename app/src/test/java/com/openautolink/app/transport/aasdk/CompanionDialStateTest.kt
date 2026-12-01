@@ -53,7 +53,7 @@ class CompanionDialStateTest {
         val source = projectFile(
             "app/src/main/java/com/openautolink/app/transport/aasdk/AasdkSession.kt",
         ).readText()
-        val body = source.substringAfter("fun dialCompanion(ip: String)")
+        val body = source.substringAfter("fun dialCompanion(ip: String, peerAddress: String? = null)")
             .substringBefore("private fun startTcp")
 
         assertTrue(body.contains("companionDialState.shouldIgnoreActiveDial(ip, existingIsActive)"))
@@ -61,7 +61,7 @@ class CompanionDialStateTest {
             .substringBefore("private fun startUsb")
         val lockIndex = startTcpBody.indexOf("synchronized(connectionStartLock)")
         val ownerCheckIndex = startTcpBody.indexOf("if (_tcpConnector !== connector)")
-        val nativeStartIndex = startTcpBody.indexOf("handleConnection(tcpSocket)")
+        val nativeStartIndex = startTcpBody.indexOf("handleConnection(tcpSocket, wppPeerAddress)")
         assertTrue(lockIndex >= 0)
         assertTrue(ownerCheckIndex > lockIndex)
         assertTrue(nativeStartIndex > ownerCheckIndex)

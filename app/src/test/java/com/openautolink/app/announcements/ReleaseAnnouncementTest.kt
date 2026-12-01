@@ -60,6 +60,10 @@ class ReleaseAnnouncementTest {
         for (quiet in listOf(573, 574, 576, 1000)) assertNull(ReleaseAnnouncements.forVersion(quiet))
     }
 
+    @Test fun retiredPilotAndGoldenReleaseDoNotShowAnAutomaticAnnouncement() {
+        for (quiet in listOf(612, 619, 620, 621)) assertNull(ReleaseAnnouncements.forVersion(quiet))
+    }
+
     @Test fun assistantReleaseIsExplicitAndNamesItsExternalSystemAction() {
         val announcement = requireNotNull(ReleaseAnnouncements.forVersion(608))
         assertEquals(ReleaseAnnouncementAction.ASSISTANT_SETTINGS, announcement.action)

@@ -1,7 +1,11 @@
 package com.openautolink.app.ui.components
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,10 +20,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark
 import com.openautolink.app.ui.projection.LogUploadState
 import com.openautolink.app.ui.projection.ProjectionUiState
 import com.openautolink.app.ui.testing.createOalComposeRule
 import com.openautolink.app.ui.theme.LocalOalUiScalePercent
+import io.mockk.every
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -27,6 +35,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 
@@ -36,7 +45,7 @@ import org.robolectric.annotation.ConscryptMode
 class ProjectionOverlayLayoutTest {
     @get:Rule val compose = createOalComposeRule()
     private val prefs get() = RuntimeEnvironment.getApplication().getSharedPreferences("overlay_positions", Context.MODE_PRIVATE)
-    private val labels = listOf("Settings", "Switch Phone", "Stats for nerds", "Reconnect",
+    private val labels = listOf("Settings", "Stats for nerds", "Reconnect",
         "File Logging", "Upload Logs", "Simulate ignition cycle")
 
     @Before fun clearPositions() {
@@ -63,7 +72,7 @@ class ProjectionOverlayLayoutTest {
                                 overlayReconnectButton = false, simulateIgnitionButton = true,
                                 fileLoggingEnabled = true, uploadEnabled = true),
                             onSettings = { clicked += "Settings" }, onStats = { clicked += "Stats for nerds" },
-                            onReconnect = { clicked += "Reconnect" }, onSwitchPhone = { clicked += "Switch Phone" },
+                            onReconnect = { clicked += "Reconnect" },
                             onFileLogging = { clicked += "File Logging" }, onUpload = { clicked += "Upload Logs" },
                             onSimulateIgnition = { clicked += "Simulate ignition cycle" },
                         )
@@ -138,6 +147,7 @@ class ProjectionOverlayLayoutTest {
         openMenu()
         compose.onNodeWithText("Settings").assertIsDisplayed()
         compose.onNodeWithText("Stats for nerds").assertIsDisplayed()
+        compose.onNodeWithTag("overlayRecoveryAction:Switch phone").assertDoesNotExist()
         for (label in labels - setOf("Settings", "Stats for nerds")) {
             compose.onNodeWithTag("overlayRecoveryAction:$label").assertDoesNotExist()
         }
@@ -151,12 +161,12 @@ class ProjectionOverlayLayoutTest {
                     ProjectionOverlayControls(ProjectionUiState(showStats = true, fileLoggingEnabled = true,
                         fileLoggingActive = true, uploadEnabled = true, uploadState = upload.value),
                         onSettings = {}, onStats = {}, onReconnect = null,
-                        onSwitchPhone = {}, carHotspotSwitching = true, onFileLogging = {}, onUpload = {})
+                        onSwitchPhone = { _, _, _ -> }, onFileLogging = {}, onUpload = {})
                 }
             }
         }
         openMenu()
-        for ((label, status) in listOf("Switch Phone" to "Switching phone", "Stats for nerds" to "Visible",
+        for ((label, status) in listOf("Switch phone" to "Ends the current projection and opens the car’s phone settings.", "Stats for nerds" to "Visible",
                 "File Logging" to "Recording", "Upload Logs" to "Uploading")) {
             compose.onNodeWithTag("overlayRecoveryAction:$label").performScrollTo()
             compose.onNodeWithText(status, useUnmergedTree = true).assertIsDisplayed()
@@ -165,6 +175,52 @@ class ProjectionOverlayLayoutTest {
             compose.runOnIdle { upload.value = state }
             compose.onNodeWithTag("overlayRecoveryAction:Upload Logs").performScrollTo()
             compose.onNodeWithText(status, useUnmergedTree = true).assertIsDisplayed()
+        }
+    }
+
+    @Test fun `shared switch phone action rechecks Park on tap and opens GM Phones without the AA chooser`() {
+        val app = RuntimeEnvironment.getApplication()
+        val gm = ComponentName("com.gm.hmi.connection", "com.gm.connection.phones.PhonesActivity")
+        val action = "com.gm.settings.app.PHONES"
+        val pm = shadowOf(app.packageManager)
+        pm.addActivityIfNotPresent(gm).apply {
+            exported = true
+            enabled = true
+            applicationInfo.enabled = true
+            applicationInfo.flags = applicationInfo.flags or ApplicationInfo.FLAG_SYSTEM
+        }
+        pm.addIntentFilterForActivity(gm, IntentFilter(action).apply { addCategory(Intent.CATEGORY_DEFAULT) })
+        var parked = false
+        var release: (() -> Unit)? = null
+        mockkObject(MicrophoneDiagnosticPark)
+        try {
+            every { MicrophoneDiagnosticPark.isFreshPark(any(), any(), any()) } answers { parked }
+            compose.setContent {
+                MaterialTheme {
+                    ProjectionOverlayControls(ProjectionUiState(), {}, {}, onReconnect = null,
+                        onSwitchPhone = { _, open, _ -> release = open })
+                }
+            }
+            openMenu()
+            compose.onNodeWithTag("overlayRecoveryAction:Choose Android Auto phone").assertDoesNotExist()
+            assertNull(shadowOf(app).nextStartedActivity)
+            tapAction("Switch phone")
+            compose.onNodeWithText("Park couldn’t be confirmed. Safely park and try again.", useUnmergedTree = true)
+                .assertIsDisplayed()
+            assertNull(shadowOf(app).nextStartedActivity)
+            assertNull(release)
+            compose.runOnIdle { parked = true }
+            tapAction("Switch phone")
+            assertNull(shadowOf(app).nextStartedActivity)
+            compose.runOnIdle { checkNotNull(release).invoke() }
+            val started = shadowOf(app).nextStartedActivity
+            assertEquals(gm, started?.component)
+            assertEquals(action, started?.action)
+            assertNull(started?.extras)
+            assertNull(shadowOf(app).nextStartedActivity)
+            compose.onNodeWithTag("overlayRecoveryAction:Switch phone").assertDoesNotExist()
+        } finally {
+            unmockkObject(MicrophoneDiagnosticPark)
         }
     }
 

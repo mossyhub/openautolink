@@ -55,8 +55,31 @@ class SaveReconnectWiringContractTest {
         val retirement = dispatch.indexOf("retireUsbProjection(preserveClusterHostForReconnect = retainedClusterHost)")
         val connect = dispatch.indexOf("carPlayCoordinator.connectForExplicitReconnect(")
         assertTrue("USB retirement must precede context-aware CarPlay dispatch", retirement >= 0 && connect > retirement)
-        assertTrue(dispatch.contains("preferences.effectiveDirectTransport.first() != AppPreferences.DIRECT_TRANSPORT_USB"))
+        assertTrue(dispatch.contains("val aaTransport = preferences.effectiveDirectTransport.first()"))
+        assertTrue(dispatch.contains("aaTransport != AppPreferences.DIRECT_TRANSPORT_USB"))
         assertFalse("Global Save keeps the passive USB watcher alive", dispatch.contains("stopUnifiedUsb()"))
+    }
+
+    @Test fun ordinaryBothSaveKeepsLiveAaOnItsReconnectPath() {
+        val dispatch = source("ui/projection/ProjectionViewModel.kt")
+            .substringAfter("fun reconnectAfterSettingsSave(").substringBefore("private fun cancelCarPlayWakeRestart(")
+        val live = dispatch.substringAfter("if (keepLiveAa) {").substringBefore("} else if (bothWireless)")
+        assertTrue("Only a saved mode that still permits AA can keep its live owner", dispatch.contains("val keepLiveAa = aaEnabled && aaActive"))
+        assertTrue("Reconnect must reach AA with its existing owner intact", live.contains("reconnectAndroidAuto()"))
+        assertFalse(live.contains("retireUsbProjection("))
+        assertFalse(live.contains("connectSavedWirelessCarPlay("))
+        assertFalse(live.contains("connectForExplicitReconnect("))
+        assertTrue("Full retirement must exclude both retained AA and the guarded Both path",
+            dispatch.contains("if (!keepLiveAa && !bothWireless) {"))
+        val both = dispatch.substringAfter("} else if (bothWireless) {").substringBefore("} else if (wirelessCarPlay)")
+        assertTrue(both.indexOf("rearmAndroidAuto()") in 0 until both.indexOf("queueWirelessCarPlay(saved)"))
+        val rearm = dispatch.substringAfter("fun rearmAndroidAuto() {").substringBefore("if (!wirelessCarPlay")
+        assertTrue(rearm.contains("permitsWireless(WirelessDriveChoice.Phone.ANDROID_AUTO)) reconnectAndroidAuto()"))
+        val liveCheck = dispatch.substringAfter("val aaActive =").substringBefore("val actualUsb =")
+        assertTrue(liveCheck.contains("sessionManager.admittedWppPeer() != null"))
+        assertFalse("A listener alone must never establish a live AA owner", liveCheck.contains("hasCurrentWppOwner()"))
+        assertTrue(both.contains("connectSavedWirelessCarPlay(saved)"))
+        assertFalse(both.contains("connectForExplicitReconnect("))
     }
 
     @Test fun globalSaveDoesNotReuseSelectedOnlyOverlayReconnect() {
