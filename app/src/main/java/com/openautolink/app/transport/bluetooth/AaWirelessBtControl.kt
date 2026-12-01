@@ -100,15 +100,23 @@ object AaWirelessBtControl {
     @Volatile private var usbHandoff: UsbHandoffToken? = null
     private val advertiserRetirementMutex = kotlinx.coroutines.sync.Mutex()
     private fun wiredPolicyAllowsWireless(): Boolean = appContext?.let {
-        com.openautolink.app.data.AppPreferences.getInstance(it).projectionConnectionPolicy.wirelessAllowed
+        com.openautolink.app.data.AppPreferences.getInstance(it).projectionConnectionPolicy.permitsAndroidAuto("wpp")
     } ?: true
-    @Volatile private var ownerPolicyTicket: Long? = null
+    @Volatile private var ownerPolicyTicket: com.openautolink.app.transport.ProjectionConnectionPolicy.AaWirelessTicket? = null
     private fun ownerPolicyCurrent(): Boolean = appContext?.let {
-        com.openautolink.app.data.AppPreferences.getInstance(it).projectionConnectionPolicy.admits(ownerPolicyTicket)
+        com.openautolink.app.data.AppPreferences.getInstance(it).projectionConnectionPolicy.admitsAndroidAuto(ownerPolicyTicket)
     } ?: true
     private fun wirelessAdmissionBlocked() = baseWirelessAdmissionBlocked() ||
         (sessionAdmission.currentWppOwner() != null && !ownerPolicyCurrent())
-    private fun baseWirelessAdmissionBlocked() = !wiredPolicyAllowsWireless() || com.shilapi.xcertplay.media.MicrophoneCaptureFence.projectionPaused() || usbHandoff != null ||
+    private fun driveAllowsWirelessAa(): Boolean = appContext?.let {
+        val policy = com.openautolink.app.data.AppPreferences.getInstance(it).projectionConnectionPolicy
+        com.openautolink.app.ui.projection.WirelessDriveChoice.process.permits(
+            com.openautolink.app.input.IgnitionMonitor.gmProjectionEpoch().generation,
+            policy.state.value.askForWirelessProtocol,
+            com.openautolink.app.ui.projection.WirelessDriveChoice.Phone.ANDROID_AUTO)
+    } ?: true
+    private fun baseWirelessAdmissionBlocked() = !wiredPolicyAllowsWireless() || !driveAllowsWirelessAa() ||
+        com.shilapi.xcertplay.media.MicrophoneCaptureFence.projectionPaused() || usbHandoff != null ||
         com.openautolink.app.carplay.CarPlayOwnership.process.blocksAndroidAuto
 
     @Synchronized fun reserveUsbHandoff(generation: Long): UsbHandoffToken =
@@ -121,20 +129,11 @@ object AaWirelessBtControl {
         return true
     }
 
-    /**
-     * Last IPv4 we saw the companion on, used to ask it for its proxy port.
-     *
-     * Set by whoever discovers or connects to the phone. Null until then, in
-     * which case we advertise the car's own address.
-     */
-    /**
-     * Invoked with the companion's address the moment the handshake decides to
-     * advertise its proxy, so the session can dial it before Android Auto is told
-     * to connect.
-     */
+    /** Historical relay handoff; no production session installs this callback. */
     @Volatile
-    var onCompanionSelected: ((String) -> Unit)? = null
+    private var onCompanionSelected: ((String, String) -> Unit)? = null
 
+    /** Last outbound LAN target; not used by the direct WPP resolver. */
     @Volatile
     var lastKnownPhoneIp: String? = null
         set(value) {
@@ -186,25 +185,6 @@ object AaWirelessBtControl {
         }
     }
 
-    /** Reload persisted addresses at startup, before the first handshake. */
-    fun restoreKnownIps(context: Context) {
-        scope.launch {
-            runCatching {
-                val saved = com.openautolink.app.data.AppPreferences.getInstance(context)
-                    .knownPhoneIps.first()
-                    .split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                if (saved.isEmpty()) return@runCatching
-                synchronized(recentPhoneIps) {
-                    saved.forEach { if (it !in recentPhoneIps) recentPhoneIps.add(it) }
-                    while (recentPhoneIps.size > 4) recentPhoneIps.removeAt(recentPhoneIps.size - 1)
-                }
-                if (lastKnownPhoneIp == null) lastKnownPhoneIp = saved.first()
-                OalLog.i(TAG, "Restored known phone addresses: ${saved.joinToString()}")
-            }
-        }
-    }
-
-
     @Volatile
     private var started = false
 
@@ -248,7 +228,7 @@ object AaWirelessBtControl {
      * Set while the ignition-cycle simulation is in its "off" window.
      *
      * The app stays awake during the simulation, so without this the ordinary
-     * reconnect logic dials the companion partway through the "off" period and
+     * reconnect logic can restart projection partway through the "off" period and
      * the simulation ends up tearing down a session it just created.
      */
     @Volatile
@@ -266,11 +246,11 @@ object AaWirelessBtControl {
     fun installSessionOwner(
         transportMode: String,
         wppInterfaceName: String? = null,
-        directEndpoint: ((String) -> java.net.InetSocketAddress?)? = null,
+        directEndpoint: ((String, () -> Boolean) -> DirectWppOffer?)? = null,
     ): WppSessionAdmission.Token {
         val token = synchronized(this) {
             check(transportMode != "wpp" || !baseWirelessAdmissionBlocked()) { "Wireless admission reserved" }
-            ownerPolicyTicket = appContext?.let { com.openautolink.app.data.AppPreferences.getInstance(it).projectionConnectionPolicy.wirelessTicket() }
+            ownerPolicyTicket = appContext?.let { com.openautolink.app.data.AppPreferences.getInstance(it).projectionConnectionPolicy.aaWirelessTicket() }
             sessionAdmission.installSession(transportMode, wppInterfaceName, directEndpoint)
         }
         OalLog.i(TAG, "Session admission installed: generation=${token.generation} " +
@@ -514,7 +494,7 @@ object AaWirelessBtControl {
         bootstrapAttempt.get() === attempt && bootstrapContextStillOwned(attempt)
 
     private fun bootstrapContextStillOwned(attempt: BootstrapAttempt): Boolean =
-        !wirelessAdmissionBlocked() && !attempt.controlClosed && isCurrentSessionOwner(attempt.owner) && btServer === attempt.server &&
+        !wirelessAdmissionBlocked() && attempt.vehiclePeerCurrent() && !attempt.controlClosed && isCurrentSessionOwner(attempt.owner) && btServer === attempt.server &&
             attempt.server.isRunning && !simulatedIgnitionOff &&
             selectedWppInterfaceName == attempt.interfaceName &&
             currentSelectedWppIpv4() == attempt.localIpv4 &&
@@ -567,10 +547,13 @@ object AaWirelessBtControl {
         reportedPhoneId: String? = null,
         reportedFriendlyName: String? = null,
     ) {
+        // Legacy PhoneDiscovery can still report results, but direct WPP never
+        // creates a relay attempt. Do not resolve an interface, probe or dial.
+        val attempt = bootstrapAttempt.get() ?: return
         readvertiseForNewCompanionAddress(
             host = host,
             reportedProxyPort = reportedProxyPort,
-            expectedAttempt = null,
+            expectedAttempt = attempt,
             reportedPhoneId = reportedPhoneId,
             reportedFriendlyName = reportedFriendlyName,
         )
@@ -630,7 +613,7 @@ object AaWirelessBtControl {
                         activePhoneCompanionIp = host
                         OalLog.i(TAG, "Companion became reachable at $host after AP association — " +
                                 "dialling it into advertised loopback port $proxyPort; no second WPP exchange")
-                        onCompanionSelected?.invoke(host)
+                        onCompanionSelected?.invoke(host, attempt.phoneBtAddress)
                         true
                     }
                 } }
@@ -684,9 +667,10 @@ object AaWirelessBtControl {
         val createdAtMs: Long = android.os.SystemClock.elapsedRealtime(),
         @Volatile var discoveryDeadlineMs: Long? = null,
         @Volatile var controlClosed: Boolean = false,
+        val vehiclePeerCurrent: () -> Boolean = { true },
     )
 
-    private val bootstrapAttemptSequence = java.util.concurrent.atomic.AtomicLong(0)
+    // Historical relay transactions below have no producer in this app's resolver.
     private val bootstrapAttempt =
         java.util.concurrent.atomic.AtomicReference<BootstrapAttempt?>(null)
 
@@ -865,7 +849,7 @@ object AaWirelessBtControl {
     var activePhoneBt: String? = null
 
     private val phoneClaimLock = Any()
-    private var phoneClaimGeneration = 0L
+    @Volatile private var phoneClaimGeneration = 0L
 
     /** When [activePhoneBt] took the session, for ageing out a stale claim. */
     @Volatile
@@ -912,7 +896,7 @@ object AaWirelessBtControl {
      * Discovery's global address history is intentionally excluded: it can contain
      * every nearby phone and was the source of cross-phone speculative dials.
      */
-    fun withIdentityValidatedCompanion(action: (String) -> Unit): String? {
+    fun withIdentityValidatedCompanion(action: (String, String) -> Unit): String? {
         val selectedLocalIpv4 = currentSelectedWppIpv4() ?: return null
         return synchronized(phoneClaimLock) {
             val btAddress = activePhoneBt ?: return null
@@ -923,80 +907,20 @@ object AaWirelessBtControl {
                         "WPP interface subnet ($selectedLocalIpv4)")
                 return null
             }
-            action(address)
+            action(address, btAddress)
             address
         }
     }
 
-    /**
-     * Reset attempt ownership on ignition off while retaining address hints.
-     *
-     * Address hints are retained because the AP is stable across ordinary ignition
-     * cycles and stale hints cost only a bounded probe before the attempt-owned
-     * scan. The subnet can still change across longer epochs, so every hint is
-     * filtered against the interfaces the car holds now.
-     *
-     * The companion proxy port is reserved and stable; reset only attempt-owned
-     * endpoint state while retaining address hints for the next ignition.
-     */
+    /** Revoke the WPP claim and outstanding handshake leases on ignition off. */
     fun resetForNextIgnition() {
-        // Snapshot the addresses BEFORE clearing them — the notify is async and
-        // would otherwise race the clear and find nothing to send to.
-        val selectedLocalIpv4 = currentSelectedWppIpv4()
-        val targets = buildList {
-            lastKnownPhoneIp?.let { add(it) }
-            synchronized(recentPhoneIps) { addAll(recentPhoneIps) }
-        }.distinct().filter { target ->
-            selectedLocalIpv4 != null &&
-                WppInterfacePolicy.isPeerOnSelectedSubnet(selectedLocalIpv4, target)
-        }
-        notifyCompanionOfShutdown(targets, selectedLocalIpv4)
         releaseActivePhone()
-        // Keep address hints across ignition. A stale address costs one bounded
-        // probe before the attempt-owned scan; clearing every address forces every
-        // restart to begin with a full blind /24 scan. Proxy ports are no longer
-        // cached: current companions reserve 5280, while an older companion's
-        // dynamic value is accepted only from a live identity reply.
-        bootstrapAttempt.set(null)
-        pendingLegacyReadvertise.set(null)
         synchronized(handshakeStateLock) {
             activeHandshakeCount.set(0)
             handshakeStartedAtMs = 0L
             handshakeEpoch++
-            // Do not clear an owned compatibility admission barrier here. Its
-            // re-advertise job is NonCancellable and only its generation token
-            // may reopen handshakes after the listener replacement completes.
         }
-        OalLog.i(TAG, "Reset WPP attempt state, keeping known addresses " +
-                "(${(listOfNotNull(lastKnownPhoneIp) + recentPhoneIps).distinct().joinToString()})")
-    }
-
-    /**
-     * Tell the companion we are powering down, so it drops the bridge.
-     *
-     * Strictly fire-and-forget on a very short timeout. Measured on a real
-     * power-down, the app had about 800ms of life left after IGNITION_STATE
-     * reached OFF — the last log line was 816ms later. Anything that blocks
-     * longer than that simply never happens.
-     *
-     * Best-effort by design: failing to deliver this costs nothing, because the
-     * companion still discovers the loss the slow way. Delivering it saves the
-     * next connection from a pooled socket to a car that no longer exists.
-     */
-    private fun notifyCompanionOfShutdown(targets: List<String>, sourceIpv4: String?) {
-        if (targets.isEmpty() || sourceIpv4 == null) return
-        for (ip in targets) {
-            scope.launch {
-                runCatching {
-                    java.net.Socket().use { s ->
-                        s.bind(java.net.InetSocketAddress(sourceIpv4, 0))
-                        s.connect(java.net.InetSocketAddress(ip, IDENTITY_PORT), 250)
-                        s.getOutputStream().apply { write("BYE!\n".toByteArray()); flush() }
-                    }
-                    OalLog.i(TAG, "Told the companion at $ip we are shutting down")
-                }
-            }
-        }
+        OalLog.i(TAG, "Reset WPP claim and handshake state for the next ignition")
     }
 
     /** Release the session claim so another phone can take it. */
@@ -1086,14 +1010,13 @@ object AaWirelessBtControl {
         appContext = context.applicationContext
         scope.launch {
             com.openautolink.app.data.AppPreferences.getInstance(context).projectionConnectionPolicy.state.collect { policy ->
-                if (!policy.wirelessAllowed || !ownerPolicyCurrent()) {
+                if (!policy.wirelessAllowed || !policy.androidAutoAllowed || !ownerPolicyCurrent()) {
                     try { awaitAdvertiserRetirement() }
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { OalLog.w(TAG, "Wireless advertiser retirement pending; admission remains closed") }
                 }
             }
         }
-        restoreKnownIps(context)
         registerBtDisconnectReceiver(context)
         synchronized(this) {
             if (started) return
@@ -1564,15 +1487,9 @@ object AaWirelessBtControl {
             OalLog.i(TAG, "SDP publish cancelled — no current WPP session owner")
             return
         }
-        // Switching the session into WPP mode is what binds the listener — see
-        // AasdkSession.startWpp(). Doing it here rather than starting our own
-        // server avoids two components racing for the same port.
-        //
-        // The session must already be running in "wpp" transport mode for the
-        // advertised port to be listening when the phone dials in. Set
-        // Settings -> Direct transport -> wpp (or DEBUG_SET_TRANSPORT) first.
-        OalLog.i(TAG, "Advertising ${creds.ip}:${creds.port} — session must be in 'wpp' " +
-                "transport mode for that port to be bound")
+        // The current WPP session owns port preparation; SDP only announces
+        // Bluetooth readiness, not a TCP endpoint. The offer follows dial-back.
+        OalLog.i(TAG, "Publishing direct WPP over Bluetooth for interface $apInterface")
 
         val bt = AaWirelessBtServer(
             context = context,
@@ -1604,151 +1521,53 @@ object AaWirelessBtControl {
         // stated plainly in the log, not inferred later from the phone's silence.
         val canAdvertise = bt.canAdvertise()
         OalLog.i(TAG, "SDP advertise capability: $canAdvertise")
-        // Re-resolve the exact selected interface on every handshake. No fallback.
-        bt.setAddressResolver { localIpv4Address(apInterface) }
-
-        // Endpoint selection, evaluated per handshake.
-        //
-        // Prefer the companion's loopback proxy: the phone connects to itself, so
-        // the car's access point is never asked to accept an inbound connection —
-        // which it refuses. Falling back to the car's own address preserves the
-        // shared-network case (proven working on a tablet) and costs nothing.
-        bt.setEndpointResolver { phoneBtAddress, phoneBtName ->
-            if (expectedOwner.directEndpoint != null) {
-                val bonded = runCatching {
-                    val manager = context.getSystemService(android.bluetooth.BluetoothManager::class.java)
-                    manager?.adapter?.bondedDevices?.any { it.address.equals(phoneBtAddress, ignoreCase = true) } == true
-                }.getOrDefault(false)
-                if (!bonded || !isCurrentSessionOwner(expectedOwner))
-                    return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
+        // Every production handshake resolves an offer from the exact selected car interface.
+        bt.setEndpointResolver { phoneBtAddress, _ ->
+            val drive = com.openautolink.app.input.IgnitionMonitor.gmProjectionEpoch().generation
+            if (!com.openautolink.app.ui.projection.WirelessDriveChoice.process.permitsPeer(drive,
+                    com.openautolink.app.ui.projection.WirelessDriveChoice.Phone.ANDROID_AUTO, phoneBtAddress,
+                    android.os.SystemClock.elapsedRealtime())) {
+                OalLog.i(TAG, "Manual phone switch: ignoring reconnect from the previous Android Auto phone")
+                return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
             }
-            // Only serve the phone the head unit is actually paired-and-connected
-            // to for projection. Two phones can dial the SDP record concurrently,
-            // and the endpoint is per-phone: 127.0.0.1:<port> only means anything
-            // on the device whose companion owns that port. Handing phone B the
-            // port belonging to phone A's companion sends B's Android Auto to a
-            // closed socket on its own loopback.
-            //
-            // Android Auto is single-session per head unit, so serving one phone
-            // is correct — but the choice must be deliberate, not first-to-dial.
-            // A claim only means something while it is fresh. Observed
-            // in-vehicle: a phone claimed at 14:33 was still blocking a different
-            // phone at 18:20, hours after that session had ended — the claim
-            // outlived the thing it was protecting.
-            //
-            // A phone that dials the SDP record IS present and IS trying to
-            // connect, so an old claim should lose to a live handshake.
-            val holderIsStreaming = sessionIsStreaming?.invoke() == true
+            val selectedVehiclePeer = VehiclePhoneWppGate.process.admit(phoneBtAddress)
+                ?: return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
+            if (creds.psk.isBlank()) {
+                OalLog.w(TAG, "Direct WPP requires a password-protected Wi-Fi network; no endpoint offered")
+                return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
+            }
+            val bonded = try {
+                val manager = context.getSystemService(android.bluetooth.BluetoothManager::class.java)
+                manager?.adapter?.bondedDevices?.any { it.address.equals(phoneBtAddress, ignoreCase = true) } == true
+            } catch (_: SecurityException) {
+                false
+            } catch (_: Throwable) {
+                false // Fail closed if Android cannot verify the bond.
+            }
+            if (!bonded || !isCurrentSessionOwner(expectedOwner) || !selectedVehiclePeer())
+                return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
             val claimGeneration = claimPhoneForHandshake(
                 phoneBtAddress = phoneBtAddress,
-                holderIsStreaming = holderIsStreaming,
-            ) ?: return@setEndpointResolver if (expectedOwner.directEndpoint != null)
-                AaWirelessBtServer.Endpoint.Unavailable else null
+                holderIsStreaming = sessionIsStreaming?.invoke() == true,
+            ) ?: return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
 
             val selectedLocalIpv4 = localIpv4Address(apInterface)
-                ?: return@setEndpointResolver if (expectedOwner.directEndpoint != null)
-                    AaWirelessBtServer.Endpoint.Unavailable else null
+                ?: return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
             selectedWppInterfaceIpv4 = selectedLocalIpv4
-            if (expectedOwner.directEndpoint != null) {
-                fun current() = isCurrentSessionOwner(expectedOwner) &&
-                    phoneClaimStillOwned(phoneBtAddress, claimGeneration)
-                if (!current()) return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
-                val bound = sessionAdmission.directEndpointFor(expectedOwner, selectedLocalIpv4, phoneBtAddress)
-                    ?: return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
-                if (!current()) return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
-                return@setEndpointResolver AaWirelessBtServer.Endpoint.CarDirect(selectedLocalIpv4, bound.port) {
-                    current() && localIpv4Address(apInterface) == selectedLocalIpv4
-                }
-            }
-            // The address this phone used last time goes first.
-            //
-            // The address history is shared across phones, so with two phones in
-            // the car the other one's address can sit at the front of the list
-            // and waste a probe. Keying the preferred address by Bluetooth MAC
-            // costs nothing and makes the common case — same phone, same
-            // address — a single fast probe.
-            val preferredForThisPhone = lastAddressByPhone[phoneBtAddress]
-            val allKnown = buildList {
-                preferredForThisPhone?.let { add(it) }
-                lastKnownPhoneIp?.let { add(it) }
-                synchronized(recentPhoneIps) { addAll(recentPhoneIps) }
-            }.distinct()
-            val candidates = allKnown.filter { ip ->
-                WppInterfacePolicy.isPeerOnSelectedSubnet(selectedLocalIpv4, ip)
-            }
-            val dropped = allKnown - candidates.toSet()
-            if (dropped.isNotEmpty()) {
-                OalLog.i(TAG, "Ignoring ${dropped.joinToString()} — outside selected WPP " +
-                        "interface $apInterface subnet ($selectedLocalIpv4)")
-            }
-            // Reserve the stable local proxy before asking the phone to associate.
-            // All identity probes run asynchronously; unreachable pre-association
-            // addresses must not hold up WifiVersion/WifiStart.
-            if (!phoneClaimStillOwned(phoneBtAddress, claimGeneration)) {
-                OalLog.i(TAG, "Not starting bootstrap for superseded phone claim $phoneBtAddress")
-                return@setEndpointResolver null
-            }
-            // The phone is not on the car AP yet, so the companion cannot
-            // answer. Use the port both new apps reserve in advance. WPP
-            // moves the phone onto the AP, Android Auto can attach to its
-            // local proxy immediately, and discovery then supplies the
-            // car-side socket to that same waiting bridge.
-            // A legacy compatibility refresh may carry forward only the
-            // exact phone/owner/interface's bounded proven loopback port.
-            // It does not authorize a target dial: discovery must re-prove
-            // the identity and matching port in this new attempt.
-            val legacy = legacyEndpointForHandshake.getAndSet(null)?.takeIf {
-                it.attempt.owner === expectedOwner &&
-                    it.attempt.phoneBtAddress.equals(phoneBtAddress, ignoreCase = true) &&
-                    it.attempt.interfaceName == apInterface &&
-                    it.attempt.localIpv4 == selectedLocalIpv4 &&
-                    (it.attempt.discoveryDeadlineMs ?: 0L) > android.os.SystemClock.elapsedRealtime()
-            }
-            val offeredPort = legacy?.proxyPort ?: OalProtocol.WPP_PROXY_PORT
-            val attempt = BootstrapAttempt(
-                phoneBtAddress = phoneBtAddress,
-                phoneBtName = phoneBtName,
-                expectedPhoneId = phoneIdByBtAddress[phoneBtAddress],
-                claimGeneration = claimGeneration,
-                generation = bootstrapAttemptSequence.incrementAndGet(),
-                owner = expectedOwner,
-                server = bt,
-                interfaceName = apInterface,
-                localIpv4 = selectedLocalIpv4,
-                advertisedProxyPort = offeredPort,
-            )
-            val published = synchronized(phoneClaimLock) {
-                if (!activePhoneBt.equals(phoneBtAddress, ignoreCase = true) ||
-                    phoneClaimGeneration != claimGeneration
-                ) {
-                    false
-                } else {
-                    bootstrapAttempt.set(attempt)
-                    true
-                }
-            }
-            if (!published) {
-                OalLog.i(TAG, "Not publishing bootstrap for superseded phone claim $phoneBtAddress")
-                return@setEndpointResolver null
-            }
-            OalLog.i(TAG, "CONNECT SUMMARY: endpoint=bootstrap-loopback " +
-                    "127.0.0.1:$offeredPort phone=$phoneBtAddress " +
-                    "knownAddrs=${allKnown.joinToString().ifEmpty { "none" }} " +
-                    "usable=${candidates.joinToString().ifEmpty { "none" }} — " +
-                    "waiting for companion discovery after AP association")
-            AaWirelessBtServer.Endpoint.PhoneLoopback(
-                offeredPort,
-                onAssociationReady = {
-                    startBootstrapCompanionDiscovery(attempt, candidates, selectedLocalIpv4)
-                },
-                onControlClosed = {
-                    synchronized(this) {
-                        synchronized(phoneClaimLock) {
-                            attempt.controlClosed = true
-                            bootstrapAttempt.compareAndSet(attempt, null)
-                        }
-                    }
-                },
+            fun current() = isCurrentSessionOwner(expectedOwner) &&
+                selectedVehiclePeer() &&
+                // The socket/native commit gates must not take phoneClaimLock.
+                phoneClaimGeneration == claimGeneration &&
+                activePhoneBt.equals(phoneBtAddress, ignoreCase = true) &&
+                phoneClaimGeneration == claimGeneration
+            if (!current()) return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
+            val offer = sessionAdmission.directEndpointFor(expectedOwner, selectedLocalIpv4, phoneBtAddress, ::current)
+                ?: return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
+            if (!current()) return@setEndpointResolver AaWirelessBtServer.Endpoint.Unavailable
+            AaWirelessBtServer.Endpoint.CarDirect(
+                selectedLocalIpv4, offer.endpoint.port,
+                isCurrent = { current() && offer.isCurrent() && localIpv4Address(apInterface) == selectedLocalIpv4 },
+                openWindow = offer.openWindow,
             )
         }
         bt.updateCredentials(creds)
@@ -1771,6 +1590,8 @@ object AaWirelessBtControl {
         }
     }
     private var carPlayRetiringAdvertiser: AaWirelessBtServer? = null
+    /** Read only; the guarded SessionManager teardown will revoke this exact resource. */
+    internal fun currentAdvertiserForAutomaticRetirement(): AaWirelessBtServer? = synchronized(this) { btServer }
     /** Off UI, after CP admission reservation. Failed-stop server is retained for retry. */
     suspend fun retireForCarPlay() {
         check(com.openautolink.app.carplay.CarPlayOwnership.process.blocksAndroidAuto)

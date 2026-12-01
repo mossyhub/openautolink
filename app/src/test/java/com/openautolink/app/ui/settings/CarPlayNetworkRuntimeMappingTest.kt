@@ -32,9 +32,12 @@ class CarPlayNetworkRuntimeMappingTest {
         assertEquals("wlan0", shared.interfaceName)
         assertEquals("", shared.localAddress)
         val vm = source("ui/projection/ProjectionViewModel.kt")
-            .substringAfter("private fun createCarPlayRuntime(").substringBefore("fun reconnectCarPlay()")
+            .substringAfter("private fun createProjectionCarPlayRuntime(", "").substringBefore("fun reconnectCarPlay()")
+        assertTrue(vm.contains("val saved = preferences.effectiveCarPlaySettings.first()"))
+        assertTrue(vm.contains("val target = if (gmPeer == null) saved else saved.copy(phoneAddress = gmPeer)"))
+        assertTrue(vm.contains("CarPlaySettingsPolicy.runtimeConfig(target, display)"))
         assertFalse(vm.contains("preferences.wppChannelMhz"))
-        assertTrue(vm.contains("CarPlaySettingsPolicy.runtimeConfig(saved, display)"))
+        assertFalse(vm.contains("preferences.wppApInterface"))
     }
 
     @Test fun disabledConfigurationCannotProduceRuntimeSnapshot() {

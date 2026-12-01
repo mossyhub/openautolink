@@ -112,6 +112,8 @@ class SettingsGroupingQualificationTest {
     @Test fun disabledControlsKeepHelpersAndOneTapChangesOnlyOneDraft() {
         try {
             mount(restrictions = false); tab("CONNECTION")
+            compose.onNodeWithTag("phoneMode_carPlay").performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithTag("advancedConnection").performScrollTo().performClick()
             compose.onNodeWithTag("carPlayAlwaysInPark").assertDoesNotExist()
             compose.onNodeWithTag("carPlayDrivingRestrictions").performScrollTo().assertIsOff()
             tab("INPUT")
@@ -122,6 +124,7 @@ class SettingsGroupingQualificationTest {
                 runBlocking { prefs.alwaysInPark.first() && prefs.carPlaySettings.first().alwaysInPark }
             }
             tab("CONNECTION")
+            compose.onNodeWithTag("advancedConnection").performScrollTo().performClick()
             compose.onNodeWithTag("carPlayAlwaysInPark").assertDoesNotExist()
             compose.onNodeWithTag("carPlayDrivingRestrictions").performScrollTo().assertIsOff()
             compose.onNodeWithText("Always in Park is shared with Android Auto in Input. CarPlay applies it after reconnecting your phone.").assertExists()
@@ -153,11 +156,12 @@ class SettingsGroupingQualificationTest {
             val before = snapshot()
             val observed = StringBuilder()
             for ((destination, control) in listOf(
-                "CONNECTION" to "carPlayEnabled", "DISPLAY" to "oalUiScale_125",
+                "CONNECTION" to "transport_wirelessUsb", "DISPLAY" to "oalUiScale_125",
                 "INSTRUMENT_CLUSTER" to "clusterDisplay_MAP_VIDEO", "VIDEO" to "carPlayFitToWindow",
                 "AUDIO" to "micSource_car", "INPUT" to "keyMap_85", "EV" to "carPlayEvData",
                 "DIAGNOSTICS" to "liveDiagnosticsServer")) {
                 tab(destination)
+                if (destination == "CONNECTION") compose.onNodeWithTag("phoneMode_carPlay").performScrollTo().assertIsDisplayed().performClick()
                 compose.onNodeWithTag(control).performScrollTo().assertIsDisplayed()
                 val box = bounds(control)
                 assertTrue("$destination lost its control: $box", box.height >= 48f * 1.25f)

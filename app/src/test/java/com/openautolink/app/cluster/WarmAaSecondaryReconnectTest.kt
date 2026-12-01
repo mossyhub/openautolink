@@ -92,7 +92,7 @@ class WarmAaSecondaryReconnectTest {
             val policy = f.preferences.projectionConnectionPolicy
             policy.observe(false)
             AasdkSession::class.java.getDeclaredField("wirelessTicket").apply { isAccessible = true }
-                .set(session, requireNotNull(policy.wirelessTicket()))
+                .set(session, requireNotNull(policy.aaWirelessTicket()))
             session.onNativeSessionStarting = { prepare.invoke(f.manager, session) as Boolean }
 
             if (parking != Parking.NONE) {

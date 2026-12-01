@@ -27,5 +27,12 @@ class CarPlayOwnership {
         token.capture.release()
         return true
     }
+    /** Cancellation before touching AA releases only the fresh CarPlay reservation. */
+    @Synchronized internal fun abandonUnretiredReservation(token: Token): Boolean {
+        if (current !== token || aaRetired || !carPlayRetired) return false
+        current = null
+        token.capture.release()
+        return true
+    }
     companion object { val process = CarPlayOwnership() }
 }

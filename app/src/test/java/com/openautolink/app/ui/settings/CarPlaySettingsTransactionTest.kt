@@ -7,12 +7,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CarPlaySettingsTransactionTest {
-    @Test fun bluetoothAudioChoiceIsExplicitAndOnlyEffectiveOnWirelessCarHotspot() {
+    @Test fun projectedAudioRemainsDefaultAndTheBluetoothMediaFallbackIsCarHotspotOnly() {
         val settings = CarPlaySettings(connectionMode = "wireless", hotspotBluetoothAudio = true)
         assertTrue(CarPlaySettings.decode(CarPlaySettings.encode(settings)).useCarBluetoothAudio)
         assertFalse(CarPlaySettings(connectionMode = "wireless").useCarBluetoothAudio)
+        assertFalse(CarPlaySettings.decode("""{"connectionMode":"wireless"}""").useCarBluetoothAudio)
+        assertFalse(CarPlaySettings.decode(CarPlaySettings.encode(settings.copy(hotspotBluetoothAudio = false))).useCarBluetoothAudio)
         assertFalse(settings.copy(sharedWifiOverride = true).useCarBluetoothAudio)
         assertFalse(settings.copy(connectionMode = "usb").useCarBluetoothAudio)
+        assertFalse(settings.copy(enabled = false).useCarBluetoothAudio)
         assertFalse(CarPlaySettings.decode("""{"connectionMode":"wireless","hotspotBluetoothAudio":"true"}""").useCarBluetoothAudio)
     }
 

@@ -23,45 +23,47 @@ def function(text, name):
 
 
 class IndependentConnectionUiContract(unittest.TestCase):
-    def test_protocol_modes_are_independent_without_implicit_enable(self):
-        connection = function(source("settings/SettingsScreen.kt"), "ConnectionTab")
-        carplay = function(source("settings/CarPlaySettings.kt"), "CarPlaySettingsSection")
-        self.assertNotIn('SectionHeader("Connection mode")', connection)
-        self.assertIn('Text("Android Auto connection"', connection)
-        self.assertIn('AppPreferences.DIRECT_TRANSPORT_USB to "USB"', connection)
-        self.assertIn('AppPreferences.DIRECT_TRANSPORT_WPP to "Wireless"', connection)
-        self.assertIn('viewModel.updateDirectTransport(mode)', connection)
-        self.assertIn('Text("CarPlay connection"', carplay)
-        self.assertIn('listOf("usb" to "USB", "wireless" to "Wireless")', carplay)
-        self.assertIn('selected = settings.connectionMode == mode', carplay)
-        self.assertIn('viewModel.updateCarPlayDraft { it.copy(connectionMode = mode) }', carplay)
-        self.assertLess(carplay.index('Text("CarPlay connection"'), carplay.index('if (!settings.enabled) return'))
-        self.assertNotIn('copy(enabled =', carplay)
-        self.assertNotIn('updateDirectTransport', carplay)
-        self.assertNotIn('saveCarPlaySettings', carplay)
+    def test_adaptive_panel_keeps_draft_choices_and_one_content_scroll(self):
+        screen = source("settings/SettingsScreen.kt")
+        connection = function(screen, "ConnectionTab")
+        self.assertEqual(1, connection.count('.verticalScroll('))
+        self.assertIn('testTag("connectionChoices")', connection)
+        self.assertIn('testTag("connectionEssentials")', connection)
+        self.assertIn('LocalDensity.current.fontScale', connection)
+        choices = function(screen, "ConnectionChoices")
+        self.assertIn('PhoneProjectionMode.fromSaved(uiState.androidAutoEnabled, carPlaySettings.enabled)', connection)
+        self.assertIn('viewModel::updatePhoneProjectionMode', choices)
+        self.assertIn('viewModel::updateWiredOnly', choices)
+        self.assertIn('protocol == PhoneProjectionMode.BOTH && !wiredOnly', choices)
+        self.assertIn('viewModel::updateAskAtStartup', choices)
+        self.assertNotIn('updateDirectTransport(', connection + choices)
 
 
-    def test_wired_carplay_does_not_present_wireless_fields_as_requirements(self):
-        carplay = function(source("settings/CarPlaySettings.kt"), "CarPlaySettingsSection")
-        paired = carplay.index('Text("Paired iPhone"')
-        self.assertTrue('if (draft.connectionMode == "wireless")' in carplay,
-                        'Wireless-only pairing must not be required for USB')
-        wireless_gate = carplay.index('if (draft.connectionMode == "wireless")')
-        self.assertLess(wireless_gate, paired)
-        self.assertIn('if (advanced && draft.connectionMode == "wireless")', carplay)
-        self.assertIn('wireless CarPlay is unverified in the car', carplay)
-        self.assertIn('Selecting a connection does not enable CarPlay', carplay)
-        connection = function(source("settings/SettingsScreen.kt"), "ConnectionTab")
-        self.assertNotIn('DIRECT_TRANSPORT_HOTSPOT', connection)
-        self.assertNotIn('"Car Hotspot"', connection)
-        self.assertNotIn('"Phone Hotspot"', connection)
-        self.assertIn('temporarily take over after you confirm; saved modes stay unchanged', connection)
+    def test_required_wireless_fields_do_not_depend_on_advanced(self):
+        screen = source("settings/SettingsScreen.kt")
+        carplay = source("settings/CarPlaySettings.kt")
+        self.assertIn('fun ConnectionEssentials(', screen)
+        essentials = function(screen, "ConnectionEssentials")
+        advanced = function(screen, "AdvancedConnectionSettings")
+        self.assertIn('CommonWirelessNetworkSettings(', essentials)
+        self.assertIn('CarPlayConnectionEssentials(', essentials)
+        self.assertNotIn('CommonWirelessNetworkSettings(', advanced)
+        self.assertIn('CarPlayConnectionAdvanced(', advanced)
+        self.assertIn('CarPlayReceiverAddress(', function(carplay, 'CarPlayConnectionEssentials'))
+        self.assertIn('if (!wireless) CarPlayReceiverAddress(', function(carplay, 'CarPlayConnectionAdvanced'))
+        self.assertEqual(1, screen.count('testTag("advancedConnection")'))
+        self.assertNotIn('testTag("carPlayAdvancedNetwork")', carplay)
 
     def test_usb_confirmation_has_priority_over_other_connection_modals(self):
         projection = function(source("projection/ProjectionScreen.kt"), "ProjectionScreen")
-        self.assertRegex(projection,
-                         r'if \(!showSettings && !showDiagnostics && !showCarPlaySafeEditor && usbHotPlugPrompt == null && usbSwitchFailure == null\) carPlayState\.failure',
-                         'CarPlay failure dialog must not cover a pending USB confirmation or retirement failure')
+        failure = projection.split('carPlayState.failure?.let { failure', 1)[0].rsplit('if (!showSettings', 1)[1]
+        guard = " ".join(failure.split())
+        self.assertEqual(
+            '&& !showDiagnostics && !showCarPlaySafeEditor && usbHotPlugPrompt == null && '
+            'usbSwitchFailure == null && (carPlayState.selected || uiState.sessionState !in '
+            'setOf(SessionState.CONNECTED, SessionState.STREAMING)))', guard,
+            'CarPlay failure must not cover USB recovery or active Android Auto',
+        )
         picker = projection.split('val showUsbPicker =', 1)[1].split('LaunchedEffect', 1)[0]
         self.assertIn('usbHotPlugPrompt == null &&', picker,
                       'Existing USB picker must not compete with the confirmation')
@@ -73,7 +75,10 @@ class IndependentConnectionUiContract(unittest.TestCase):
 
     def test_wired_timeout_does_not_offer_an_impossible_same_attachment_retry(self):
         projection = function(source("projection/ProjectionScreen.kt"), "ProjectionScreen")
-        self.assertIn('failure.kind != com.openautolink.app.carplay.CarPlayFailureKind.USB_STARTUP_TIMEOUT', projection)
+        dialog = projection.split('testTag("carPlayFailure")', 1)[1].split('if (showWirelessSwitch', 1)[0]
+        self.assertIn('val wiredFailure = failure.kind.name.startsWith("USB_")', projection)
+        self.assertIn('val retry = !wiredFailure && savedWirelessIphoneAvailable', dialog)
+        self.assertIn('if (retry) connectSavedIphone() else showSettings = true', dialog)
 
     def test_usb_confirmation_is_common_to_both_projection_branches(self):
         screen = source("projection/ProjectionScreen.kt")

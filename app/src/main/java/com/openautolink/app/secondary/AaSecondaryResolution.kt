@@ -43,6 +43,11 @@ enum class AaSecondaryResolution(val codedSize: PixelSize, val codec: VideoCodec
         entries.subList(1, ordinal + 1).asReversed().firstNotNullOfOrNull { size ->
             size.decoderName(probe)?.let { AaSecondaryVideoSelection(size, it) }
         } ?: AaSecondaryVideoSelection(HD, null)
+
+    companion object {
+        /** The preferred size, before decoder qualification. Never materialize it in storage. */
+        internal fun requested(saved: AaSecondaryResolution?): AaSecondaryResolution = saved ?: FULL_HD
+    }
 }
 
 /** What one output advertises. [hevcDecoderName] is null exactly for 720p H.264. */

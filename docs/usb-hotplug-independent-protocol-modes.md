@@ -1,23 +1,23 @@
 # Independent normal modes and transient USB hotplug
 
-Owner contract supersedes the former shared/global USB/Wireless selector.
+Current setup has one shared transport control. Legacy transports stay unchanged until you explicitly choose and save a transport.
 
-## Current shipped CarPlay policy
+## Phone and transport choices
 
-USB CarPlay is supported in the real OAL app. Fresh settings permit iPhone projection with USB mode; there is no separate manual-enable step for normal setup. Explicit saved disabled choices and wireless modes are preserved. Malformed stored settings fail closed. The iPhone-projection switch remains available for disabling the feature or restoring a previously disabled choice; choosing a transport does not change it. Earlier default-off/experimental handoffs are historical, not current onboarding. See [CarPlay setup](../README.md#carplay-setup).
+USB CarPlay is supported in the real OAL app. Fresh settings permit iPhone projection with USB mode; there is no separate manual-enable step for normal setup. Explicit saved disabled choices and wireless modes are preserved. Malformed stored settings fail closed. Under **Phones**, choose **Android Auto**, **CarPlay**, or **Both**, then save. Choosing a transport does not change which phone types are enabled. Earlier default-off/experimental handoffs are historical, not current onboarding. See [CarPlay setup](../README.md#carplay-setup).
 
 ## Exact storage migration
 
 * `direct_transport` remains Android Auto's **normal** selection, with the same `usb` / `wpp` IDs. Default remains `wpp`. No startup, cable consent, Stay, switch, failure, detach, or restoration writes this key. Its pre-existing read normalization of retired AA transport IDs to WPP is unchanged; stored bytes are not rewritten by this change.
 * `carplay_settings_v1` gains `connectionMode`, a String restricted to `usb` / `wireless`. New installations, missing records, legacy records missing this member, and unknown mode strings decode as `usb`. This is explicitly **not** inferred from the Android Auto normal mode. Existing enabled/disabled status and all other valid record fields are retained. Existing enabled CarPlay with no mode therefore becomes wired-only normal CarPlay, not implicit wireless opt-in.
-* Decoding is read-only. The next explicit CarPlay Save/enable edit serializes the defaulted mode in the same atomic record. Explicit `wireless` round-trips; unknown modes cannot be encoded. USB CarPlay is supported; fresh settings permit iPhone projection while explicit saved enable/disable choices are retained. No shared/global transport preference is introduced or consulted.
+* Decoding is read-only. The next explicit CarPlay Save/enable edit serializes the defaulted mode in the same atomic record. Explicit `wireless` round-trips; unknown modes cannot be encoded. USB CarPlay is supported; fresh settings permit iPhone projection while explicit saved enable/disable choices are retained. **USB only** prevents wireless starts without replacing these saved choices. Explicitly saving **Wireless & USB** selects both wireless transports and keeps USB available.
 * A cable switch is an in-memory generation lease only. Neither protocol's normal mode is changed, including after successful USB projection.
 
 ## Candidate consent and lifecycle
 
 The ViewModel keeps one USB manager observing while normal Android Auto/WPP runs, including while wired CarPlay is enabled. Observation does not stop SessionManager, mark external USB ownership, request permission, issue AOA, open endpoints, Pair, or stop an existing receiver. Apple remains excluded from AOA independently of enablement.
 
-One exact attachment produces a generation-qualified candidate. Active/connecting AA, selected/connecting CP, or an existing transient USB override produces `usbHotPlugPrompt`. An idle selection may start automatically, but it rechecks owner activity after its disk read and promotes itself to a prompt if startup won the race. Disabled or invalidly configured CarPlay cannot admit an Apple candidate; Android remains eligible.
+One exact attachment produces a generation-qualified candidate. Active/connecting AA, selected/connecting CP, or an existing transient USB override produces `usbHotPlugPrompt`. An idle selection may start automatically, but it rechecks owner activity after its disk read and promotes itself to a prompt if startup won the race. Disabled or invalidly configured CarPlay cannot admit an Apple candidate; an Android candidate requires Android Auto to be enabled.
 
 Public UI contract:
 

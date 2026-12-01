@@ -31,13 +31,15 @@ class ProjectionReceiverSharedIpv4Test {
     @Test fun sharedIpv4RetirementRejectsPendingM5() = runReconnect(retireBeforeM5 = true)
     @Test fun sharedIpv4RejectsInvalidExistingSignature() = runReconnect(invalidSignature = true)
     @Test fun manualSharedIpv4FirstEnrollmentIsBoundedAndRequiresPairVerify() = runReconnect(firstEnrollment = true)
+    @Test fun deferredListenerRejectsPreConsentSocketsWithoutSpendingTheReceiverBudget() =
+        runReconnect(firstEnrollment = true, deferFirstEnrollment = true)
     @Test fun eachAcceptedControlGetsItsOwnClaimAndOldTokenCannotAuthorizeSuccessor() = runReconnect(reconnect = true)
     @Test fun secondPhoneCanEnrollThroughRealReceiverWithoutReplacingFirstPhone() = runReconnect(additionalEnrollment = true)
 
     private fun runReconnect(replacement: Boolean = false, unrelated: Boolean = false,
         invalidSignature: Boolean = false, retireBeforeM5: Boolean = false,
         firstEnrollment: Boolean = false, reconnect: Boolean = false, additionalEnrollment: Boolean = false,
-        checkStartup: Boolean = false, rejectPeer: Boolean = false) {
+        checkStartup: Boolean = false, rejectPeer: Boolean = false, deferFirstEnrollment: Boolean = false) {
         // Use a real unicast host endpoint: the production policy deliberately rejects loopback.
         val ip = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp }
             .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>()
@@ -87,7 +89,8 @@ class ProjectionReceiverSharedIpv4Test {
                 receiver.setRuntimeIdentification(Iap2IdentificationConfig(name = "test", modelIdentifier = "test",
                     manufacturer = "test", serialNumber = "test", firmwareVersion = "test", hardwareVersion = "test",
                     wireless = Iap2WirelessIdentification("02:00:00:00:00:01", "test")))
-                if (firstEnrollment || additionalEnrollment) receiver.authorizeControllerEnrollment(120_000)
+                if (deferFirstEnrollment) receiver.prepareWirelessListener()
+                else if (firstEnrollment || additionalEnrollment) receiver.authorizeControllerEnrollment(120_000)
                 fun assertStartup(expected: String) {
                     val expectedGetter = ProjectionReceiver::class.java.methods.singleOrNull { it.name == "getWirelessStartupOutcome" }
                     assertNotNull("Receiver must expose real socket startup evidence", expectedGetter)
@@ -96,6 +99,16 @@ class ProjectionReceiverSharedIpv4Test {
                 val selectedPeer = if (rejectPeer) InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 1)) else peer
                 receiver.startSharedIpv4(CarPlayNetworkSelection(ip, NetworkInterface.getByInetAddress(ip).index, selectedPeer))
                 if (checkStartup) assertStartup("no-tcp")
+                if (deferFirstEnrollment) {
+                    repeat(33) {
+                        Socket().use { client ->
+                            client.soTimeout = 5_000
+                            client.bind(InetSocketAddress(ip, 0)); client.connect(InetSocketAddress(ip, receiver.port))
+                            assertEquals("Pre-consent socket must close before obtaining a control owner", -1, client.getInputStream().read())
+                        }
+                    }
+                    receiver.authorizeControllerEnrollment(120_000)
+                }
                 if (rejectPeer) {
                     assertNotEquals(selectedPeer, peer)
                     Socket().use { client ->

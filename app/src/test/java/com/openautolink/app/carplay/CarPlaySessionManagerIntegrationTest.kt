@@ -5,10 +5,14 @@ import com.openautolink.app.session.SessionState
 import com.openautolink.app.transport.aasdk.AasdkSession
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -18,6 +22,35 @@ import java.util.concurrent.TimeUnit
  * No Bluetooth hardware, Surface decode, iPhone trust or vehicle network proof is implied.
  */
 class CarPlaySessionManagerIntegrationTest {
+    @Test fun automaticStopRevalidatesAfterWaitingForAaLifecycleOwner() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        val manager = SessionManager(scope)
+        val native = mockk<AasdkSession>(relaxed = true)
+        val session = SessionManager::class.java.getDeclaredField("aasdkSession").apply { isAccessible = true }
+        val lifecycle = SessionManager::class.java.getDeclaredField("startMutex")
+            .apply { isAccessible = true }.get(manager) as Mutex
+        session.set(manager, native)
+        try {
+            var admitted = true
+            lifecycle.lock()
+            val waiting = try {
+                async(start = CoroutineStart.UNDISPATCHED) { manager.stopForAutomaticCarPlay { admitted } }
+                    .also { assertFalse(it.isCompleted); admitted = false }
+            } finally { lifecycle.unlock() }
+            assertFalse(waiting.await())
+            assertSame("stale attempt must preserve the exact AA owner", native, session.get(manager))
+            verify(exactly = 0) { native.cancelPendingWppTransportStart(any()) }
+            verify(exactly = 0) { native.stop() }
+
+            assertTrue(manager.stopForAutomaticCarPlay { true })
+            assertNull(session.get(manager))
+            verify(exactly = 1) { native.stop() }
+        } finally {
+            scope.cancel()
+            cancelManagerScope(manager)
+        }
+    }
+
     @Test fun reservedCarPlayOwnerRejectsRealAaStartAndColdReconnect() = runBlocking {
         val scope = CoroutineScope(SupervisorJob())
         val manager = SessionManager(scope)

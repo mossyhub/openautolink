@@ -528,13 +528,11 @@ class SecondaryOutputRuntime internal constructor(
                 var output: RuntimeOutput? = null
                 try {
                     if (!current(token)) return@async null
-                    val owner = RuntimeOutput(descriptor, token, projectionEpoch, authority)
+                    val finalPreference = preferences.outputs[descriptor.id]
+                    val owner = RuntimeOutput(descriptor, token, projectionEpoch, authority,
+                        savedAaResolution = finalPreference?.aaResolution)
                     output = owner
                     owner.experimentalHevc = carPlay && experimentalHevc
-                    val finalPreference = preferences.outputs[descriptor.id]
-                    // Both direct routes use the modern offer; a missing preference stays AVC.
-                    if (!carPlay)
-                        finalPreference?.aaResolution?.let { owner.aaResolution = it }
                     owner.driveCardEnabled = finalPreference?.driveCardEnabled == true
                     owner.driveCardLayout = finalPreference?.driveCardLayout
                     owner.trace("settings_snapshot", "enabled=${finalPreference?.enabled == true} aa=${finalPreference?.androidAuto == true} cp=${finalPreference?.carPlay == true} role=${finalPreference?.aaRole} protocol=${if (carPlay) "CP" else "AA"}")
@@ -721,6 +719,7 @@ class SecondaryOutputRuntime internal constructor(
     internal inner class RuntimeOutput(
         val descriptor: SecondaryDisplayDescriptor, val token: Long, val projectionEpoch: Long,
         private val authority: () -> Boolean = { true },
+        private val savedAaResolution: AaSecondaryResolution? = null,
     ) {
         val restoreAuthority = RestoreAuthority().also { it.install(this,null,null,null) }
         val guard = restoreAuthority.monitor
@@ -732,8 +731,6 @@ class SecondaryOutputRuntime internal constructor(
         var driveCardLayout: com.openautolink.app.drivecard.DriveCardLayout? = null
         /** Explicit caller opt-in, frozen before readiness; never inferred from main HEVC defaults. */
         var experimentalHevc = false
-        /** Saved Android Auto video size; [attach] advertises the largest one up to it that this car can decode. */
-        var aaResolution = AaSecondaryResolution.HD
         var directWindow = false
         var initialHostGeometry: SecondaryHostGeometry? = null
         var layout: SecondaryLayoutPreference? = null
@@ -800,14 +797,15 @@ class SecondaryOutputRuntime internal constructor(
             val target = SecondaryRuntimeLayouts.target(descriptor, layout, panel, measured.safe,
                 android.os.Build.PRODUCT, android.os.Build.FINGERPRINT, carPlay = carPlay, safeOnly = directWindow,
                 carPlayCodedSize = video?.let { PixelSize(it.width, it.height) } ?: panel)
-            // No decoder for the saved size means the next one down, not no stream.
-            val aaSelection = when {
-                carPlay -> null
-                aaResolution == AaSecondaryResolution.HD -> AaSecondaryVideoSelection(AaSecondaryResolution.HD, null)
-                else -> aaResolution.select(videoDecoderProbe())
+            // Only qualify Android Auto's requested size; 720p uses the existing AVC path.
+            val aaSelection = if (carPlay) null else {
+                val requested = AaSecondaryResolution.requested(savedAaResolution)
+                val selected = if (requested == AaSecondaryResolution.HD) AaSecondaryVideoSelection(requested, null)
+                    else requested.select(videoDecoderProbe())
+                if (selected.resolution != requested)
+                    trace("aa_resolution_fallback", "requested=$requested saved=$savedAaResolution advertised=${selected.resolution}")
+                selected
             }
-            if (aaSelection != null && aaSelection.resolution != aaResolution)
-                trace("aa_resolution_fallback", "saved=$aaResolution advertised=${aaSelection.resolution}")
             val baseMapping = if (aaSelection == null) SecondaryVideoMapping.carPlay(target,PixelSize(video!!.width,video.height))
                 else SecondaryVideoMapping.androidAuto(target, aaSelection.resolution.codedSize)
             val mapping = if (directWindow) RetainedWindowMapping(baseMapping) else baseMapping

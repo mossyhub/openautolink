@@ -60,16 +60,8 @@ class ReleaseAnnouncementTest {
         for (quiet in listOf(573, 574, 576, 1000)) assertNull(ReleaseAnnouncements.forVersion(quiet))
     }
 
-    @Test fun companionFreePilotAnnouncementRequiresSuccessfulReconnectBeforeUninstall() {
-        assertNull(ReleaseAnnouncements.forVersion(611))
-        assertNull(ReleaseAnnouncements.forVersion(613))
-        val announcement = requireNotNull(ReleaseAnnouncements.forVersion(612))
-        assertEquals("wireless-aa-without-companion-612", announcement.id)
-        assertEquals("CONNECTION_SETTINGS", announcement.action.name)
-        assertTrue(announcement.body.contains("Keep Bluetooth paired"))
-        assertTrue(announcement.body.contains("Force stop Companion"))
-        assertTrue(announcement.body.contains("uninstall Companion only after Android Auto connects and reconnects without it"))
-        assertTrue(announcement.body.contains("switch back to Companion"))
+    @Test fun retiredPilotAndGoldenReleaseDoNotShowAnAutomaticAnnouncement() {
+        for (quiet in listOf(612, 619, 620, 621)) assertNull(ReleaseAnnouncements.forVersion(quiet))
     }
 
     @Test fun assistantReleaseIsExplicitAndNamesItsExternalSystemAction() {

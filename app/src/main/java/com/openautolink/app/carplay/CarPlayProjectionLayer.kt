@@ -62,6 +62,7 @@ fun CarPlayProjectionLayer(
     showSettings: Boolean,
     showDiagnostics: Boolean,
     onSettings: () -> Unit,
+    onSwitchPhone: ((() -> Boolean, () -> Unit, (String) -> Unit) -> Unit)? = null,
 ) {
     val receiptGate = remember(viewModel) { CarPlaySurfaceReceiptGate() }
     val currentDisplayMode = androidx.compose.runtime.rememberUpdatedState(controls.displayMode)
@@ -138,6 +139,7 @@ fun CarPlayProjectionLayer(
             onSettings = onSettings,
             onStats = viewModel::toggleStats,
             onReconnect = if (enabled) onReconnect else null,
+            onSwitchPhone = onSwitchPhone,
             modifier = Modifier.align(Alignment.BottomEnd),
             onFileLogging = viewModel::toggleFileLogging,
             onUpload = viewModel::uploadLogsNow,

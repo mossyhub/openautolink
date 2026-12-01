@@ -11,7 +11,9 @@ class OalDialogWiringTest {
             "settings/SettingsScreen.kt" to listOf("Assign key to:", "Share expanded EV observations?"),
             "diagnostics/DiagnosticsScreen.kt" to listOf("Enable ADB via RDMS?"),
             "settings/CarPlaySettings.kt" to listOf("Import authentication identity"),
-            "projection/ProjectionScreen.kt" to listOf("USB phone connected", "USB switch paused", "CarPlay connection failed"),
+            "projection/ProjectionScreen.kt" to listOf(
+                "USB phone connected", "USB switch paused", "CarPlay couldn’t connect",
+            ),
         )
         for ((path, titles) in sites) {
             val source = uiFile(path).readText()
@@ -32,15 +34,25 @@ class OalDialogWiringTest {
         val auth = uiFile("settings/CarPlaySettings.kt").readText().substringAfter("OalAlertDialog(")
             .substringBefore("fun CarPlayDisplaySettingsSection")
         assertFalse("whole-dialog scrolling must not nest an unbounded body scroller", auth.contains("verticalScroll"))
-        assertTrue(auth.contains("enabled = !saving && !importing && selectedKey != null && selectedCertificate != null"))
+        assertTrue(auth.contains("enabled = enabled && !importing && selectedKey != null && selectedCertificate != null"))
         assertTrue(auth.contains("viewModel.importCarPlayCredentials(requireNotNull(selectedKey), requireNotNull(selectedCertificate))"))
         assertTrue(auth.contains("if (!importing) { setupHelp = false; selectedKey = null; selectedCertificate = null }"))
         val projection = uiFile("projection/ProjectionScreen.kt").readText()
         listOf("onDismissRequest = onStay", "onClick = onSwitch", "onClick = onStay",
             "onDismissRequest = viewModel::dismissUsbSwitchFailure", "onClick = viewModel::retryUsbSwitch",
-            "onDismissRequest = viewModel::dismissCarPlayFailure", "onClick = viewModel::returnToAndroidAuto",
-            "onClick = retryCarPlay,", "enabled = carPlayEnabled && failure.kind != com.openautolink.app.carplay.CarPlayFailureKind.USB_STARTUP_TIMEOUT")
+            "onDismissRequest = viewModel::dismissCarPlayFailure", "if (retry) connectSavedIphone() else showSettings = true",
+            "val retry = !wiredFailure && savedWirelessIphoneAvailable")
             .forEach { assertTrue(it, projection.contains(it)) }
+    }
+
+    @Test fun `CarPlay wake recovery uses the same connection panel and never creates a second modal`() {
+        val source = uiFile("projection/ProjectionScreen.kt").readText()
+        assertFalse(source.contains("Reconnect CarPlay?"))
+        assertFalse(source.contains("testTag(\"carPlayWakeReconnect\")"))
+        val recovery = source.substringAfter("guidance = carPlayStartupGuidance ?: if (carPlayWakeReconnect)")
+            .substringBefore("androidx.activity.compose.BackHandler")
+        assertTrue(recovery.contains("onRetry = connectSavedIphone"))
+        assertTrue(source.contains("!carPlayState.evidence.videoRendered && carPlayState.failure == null"))
     }
 
     @Test fun `support applies sizing inside its actual window while retaining a fixed Close footer`() {

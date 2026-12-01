@@ -173,17 +173,17 @@ class SessionManager(
         transportMode: String,
         wppInterfaceName: String,
         expectedGeneration: Long,
-        directEndpoint: ((String) -> java.net.InetSocketAddress?)? = null,
+        directEndpoint: ((String, () -> Boolean) -> com.openautolink.app.transport.bluetooth.DirectWppOffer?)? = null,
     ): com.openautolink.app.transport.bluetooth.WppSessionAdmission.Token? =
         synchronized(transportStartInterruptLock) {
-            if (transportStartInterruptGeneration != expectedGeneration) null
+            if (transportStartInterruptGeneration != expectedGeneration || !transportPermitted(transportMode)) null
             else installWirelessSessionAdmission(transportMode, wppInterfaceName, directEndpoint)
         }
 
     private fun installWirelessSessionAdmission(
         transportMode: String,
         wppInterfaceName: String,
-        directEndpoint: ((String) -> java.net.InetSocketAddress?)?,
+        directEndpoint: ((String, () -> Boolean) -> com.openautolink.app.transport.bluetooth.DirectWppOffer?)?,
     ): com.openautolink.app.transport.bluetooth.WppSessionAdmission.Token =
         synchronized(wirelessAdmissionLock) {
             wirelessSessionAdmission?.let {
@@ -1408,9 +1408,14 @@ class SessionManager(
         else session.detachUsbTransport(pipe, retired)
     }
 
-    private fun transportPermitted(mode: String): Boolean = mode == "usb" || context?.let {
-        AppPreferences.getInstance(it).projectionConnectionPolicy.wirelessAllowed
-    } == true
+    private fun transportPermitted(mode: String): Boolean = context?.let {
+        val policy = AppPreferences.getInstance(it).projectionConnectionPolicy
+        policy.permitsAndroidAuto(mode) && (mode == AppPreferences.DIRECT_TRANSPORT_USB ||
+            com.openautolink.app.ui.projection.WirelessDriveChoice.process.permits(
+                com.openautolink.app.input.IgnitionMonitor.gmProjectionEpoch().generation,
+                policy.state.value.askForWirelessProtocol,
+                com.openautolink.app.ui.projection.WirelessDriveChoice.Phone.ANDROID_AUTO))
+    } ?: (mode == "usb")
 
     /** Discovery hint only; never stops vehicle HFP or projected call audio. */
     suspend fun stopWirelessPresence() {
@@ -2009,14 +2014,8 @@ class SessionManager(
         session.transportMode = directTransport
         session.externalUsbTransport = externalUsbTransport && directTransport == AppPreferences.DIRECT_TRANSPORT_USB
         session.wppInterfaceName = wppInterfaceName
-        if (directTransport == AppPreferences.DIRECT_TRANSPORT_WPP) {
-            val approved = AppPreferences.getInstance(ctx).wppDirectPeerIpv4.first()
-            if (approved.isNotEmpty()) {
-                session.directWppPeerIpv4 = requireNotNull(
-                    com.openautolink.app.transport.WppInterfacePolicy.directPeerIpv4(approved)
-                ) { "Enter the phone’s current hotspot IPv4 address in Connection settings" }
-            }
-        }
+        // Select the inbound transport before start or recovery can create any WPP socket.
+        session.directWppEnabled = directTransport == AppPreferences.DIRECT_TRANSPORT_WPP
         // Effective AA content_insets:
         //  - In `system_ui_visible` mode, the SurfaceView is already inside
         //    the chrome-free area (Compose padding handles it), so AA's
@@ -2094,13 +2093,6 @@ class SessionManager(
             sessionState.value == SessionState.STREAMING
         }
 
-        // Let the Bluetooth handshake dial the companion the instant it selects
-        // the loopback endpoint. Waiting until session start is too early — the
-        // companion's address is not known yet — and any later is too late, since
-        // Android Auto connects to the proxy within about two seconds of the
-        // handshake completing.
-        com.openautolink.app.transport.bluetooth.AaWirelessBtControl.onCompanionSelected =
-            { ip -> if (ip.isNotBlank()) session.dialCompanion(ip) }
         // Answer the phone's SensorStartRequest with current vehicle state.
         // Without this, a parked car never sends driving status and the phone
         // stays FULLY_RESTRICTED (no Maps keyboard). Issue #61.
@@ -2179,15 +2171,13 @@ class SessionManager(
             )
         }
         // Publish SDP only after this exact protocol owner has installed all
-        // callbacks and bound its transport. This closes the cold-start and
-        // USB→WPP preference races without delaying native negotiation itself.
+        // callbacks and proved an exact-interface bind. The actual listening
+        // port is not opened until the admitted Bluetooth exchange reaches Start.
         val ownerToken = installWirelessSessionAdmissionIfCurrent(
             directTransport,
             wppInterfaceName,
             transportStartGeneration,
-            directEndpoint = session.directWppPeerIpv4?.let {
-                { _: String -> session.directWppListener() }
-            },
+            directEndpoint = if (session.directWppEnabled) session::directWppListener else null,
         ) ?: throw IllegalStateException("Session start interrupted before admission")
         wppRearmSource?.let { source ->
             val ownerInstalled = AaWirelessBtControl.isCurrentSessionOwner(ownerToken)
@@ -2321,45 +2311,63 @@ class SessionManager(
      * forwarders), which is safe to do after the native session has gone.
      */
     fun shutdownGracefully(reason: String, timeoutMs: Int = BYEBYE_TIMEOUT_MS) {
+        val shutdownOwner = aasdkSession ?: return
+        val shutdownGeneration = shutdownOwner.currentNativeSessionGeneration()
         val dispatched = runCatching {
-            aasdkSession?.shutdownGracefully(reason, timeoutMs) ?: error("no active session")
+            shutdownOwner.shutdownGracefully(reason, timeoutMs)
         }.onFailure {
-            OalLog.w(TAG, "ByeBye dispatch failed (${it.message}) — stopping immediately")
+            OalLog.w(TAG, "ByeBye dispatch failed (${it.message}) — stopping the ending owner")
         }.isSuccess
 
         if (!dispatched) {
-            scope.launch { stop() }
+            scope.launch { stopAfterGracefulShutdown(shutdownOwner, shutdownGeneration) }
             return
         }
 
         scope.launch {
-            // Give the ByeBye its bounded window to flush and be acknowledged.
-            // The native watchdog uses the same budget, so by the time this
-            // returns the native session has already torn itself down.
+            // This timer belongs to the ending owner, not whoever streams after wake.
             delay(timeoutMs.toLong())
-            stop()
+            stopAfterGracefulShutdown(shutdownOwner, shutdownGeneration)
         }
-    }
-
-    /**
-     * Dial a companion at [ip] on the live session, without restarting it.
-     *
-     * Used by the phone picker in WPP mode: the user tapping a phone must be able
-     * to recover a stuck session, and restarting would destroy the socket the
-     * phone is about to connect to.
-     */
-    fun dialCompanionNow(ip: String) {
-        val session = aasdkSession
-        if (session == null) {
-            OalLog.w(TAG, "No active session — cannot dial $ip")
-            return
-        }
-        session.dialCompanion(ip)
     }
 
     suspend fun stop() = stopWithClusterHostRetention(false)
     /** Only the explicit UI handoff may retain an exact acknowledged live cluster host. */
     suspend fun stopForExplicitReconnect() = stopWithClusterHostRetention(true)
+
+    internal fun admittedWppPeer(): com.openautolink.app.transport.aasdk.AdmittedWppPeer? = aasdkSession?.admittedWppPeer()
+    internal fun currentWppSession(): AasdkSession? = aasdkSession?.takeIf { it.transportMode == "wpp" }
+
+    internal fun projectionOwnerReceipt(): com.openautolink.app.ui.projection.AndroidAutoOwnerReceipt {
+        val owner = aasdkSession
+        return com.openautolink.app.ui.projection.AndroidAutoOwnerReceipt(
+            lifecycleGeneration, currentTransportStartGeneration(), owner,
+            owner?.admittedWppPeer(), _sessionState.value != SessionState.IDLE,
+            AaWirelessBtControl.handshakeInFlight,
+        )
+    }
+
+    suspend fun stopForAutomaticCarPlay(admission: () -> Boolean): Boolean = stopIfAdmitted(admission)
+
+    /** Deferred handoff/retry: a declined stop must not revoke AA or its pending start. */
+    suspend fun stopIfAdmitted(admission: () -> Boolean): Boolean {
+        startMutex.lock()
+        try {
+            return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                // Do not call the ordinary stop here: it interrupts a pending start before
+                // taking startMutex. This check authorizes the commit only for this owner.
+                if (!admission()) return@withContext false
+                interruptPendingTransportStart("stop")
+                aasdkSession?.let { EvTelemetryRecorder.instance.gap(it.evTelemetryToken, "session_stop") }
+                lifecycleGeneration += 1L
+                stopWhileLifecycleLocked()
+                true
+            }
+        } finally {
+            startMutex.unlock()
+        }
+    }
+
     private suspend fun stopWithClusterHostRetention(preserveClusterHostForReconnect: Boolean) {
         aasdkSession?.let { EvTelemetryRecorder.instance.gap(it.evTelemetryToken, "session_stop") }
         interruptPendingTransportStart("stop")
@@ -2368,6 +2376,21 @@ class SessionManager(
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 lifecycleGeneration += 1L
                 stopWhileLifecycleLocked(preserveClusterHostForReconnect = preserveClusterHostForReconnect)
+            }
+        } finally {
+            startMutex.unlock()
+        }
+    }
+
+    private suspend fun stopAfterGracefulShutdown(expected: AasdkSession, generation: Long) {
+        startMutex.lock()
+        try {
+            if (aasdkSession !== expected || expected.currentNativeSessionGeneration() != generation) return
+            interruptPendingTransportStart("graceful shutdown")
+            EvTelemetryRecorder.instance.gap(expected.evTelemetryToken, "session_stop")
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                lifecycleGeneration += 1L
+                stopWhileLifecycleLocked()
             }
         } finally {
             startMutex.unlock()
@@ -2496,6 +2519,7 @@ class SessionManager(
         galVersion: String = AppPreferences.DEFAULT_GAL_VERSION,
         seedIdrThresholds: SeedIdrThresholds = SeedIdrThresholds(),
     ) {
+        if (!transportPermitted(directTransport)) return
         // "Save & Reconnect" from Settings doesn't know the resolved Car
         // Hotspot IP — fall back to the last value we successfully used so
         // TcpConnector doesn't drop to mDNS-only mode and stall.
@@ -2566,8 +2590,8 @@ class SessionManager(
                 OalLog.i(TAG, "Reconnect request rejected — lifecycle stop completed while waiting")
                 return@withContext
             }
-            if (com.openautolink.app.carplay.CarPlayOwnership.process.blocksAndroidAuto) {
-                OalLog.i(TAG, "AA reconnect declined — explicit CarPlay owner reserved")
+            if (!transportPermitted(directTransport) || com.openautolink.app.carplay.CarPlayOwnership.process.blocksAndroidAuto) {
+                OalLog.i(TAG, "AA reconnect declined — wireless choice or CarPlay ownership blocks admission")
                 return@withContext
             }
         gpsForwardingEnabled = gpsForwarding
@@ -2918,7 +2942,7 @@ class SessionManager(
      *
      * So this runs the same steps ignition-off does, in the same order:
      *   1. graceful shutdown (ByeBye to the phone)
-     *   2. reset for the next ignition: tell the companion, clear stale ports
+     *   2. reset Bluetooth claims and WPP handshake state for the next ignition
      *   3. stop the Bluetooth advertiser, as losing the radio would
      *   4. wait, so the phone's state times out the way it does in a real park
      *   5. bring the advertiser back, exactly as the ignition-ON path does
@@ -2948,8 +2972,7 @@ class SessionManager(
                 // Hold the session down for the whole window.
                 //
                 // markGoingIdle() alone is not enough: the app stays fully awake,
-                // so the ordinary reconnect logic fired 23s into the "off" period,
-                // dialled the companion and started a native session while the
+                // so the ordinary reconnect logic restarted projection while the
                 // simulation still believed the car was off. markWake() then saw a
                 // 45s gap and force-reconnected, tearing down the session that had
                 // just come up. The simulation was breaking the thing it was

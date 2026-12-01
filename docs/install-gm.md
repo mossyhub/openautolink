@@ -2,6 +2,8 @@
 
 On a locked GM Android Automotive OS head unit, use **your own Google Play Console app and its dedicated Android Automotive OS Internal Test**. The GitHub car APK cannot be sideloaded onto these head units. Complete setup while parked.
 
+After installing, see the [animated settings walkthroughs](settings-walkthroughs.md) for in-car setup.
+
 ## Before you begin
 
 - [Create your signed AAB on the website](build-aab.md) and save its **encrypted web identity backup**, application ID and version code.
@@ -93,7 +95,7 @@ On the **dedicated Android Automotive OS Internal testing** track:
 ## 8. Finish permissions and phone setup
 
 1. While parked, open OpenAutoLink and allow the permissions needed for your features. For EV data, allow **Car information** when prompted. If the prompt doesn’t appear, go to **car Settings → Apps → OpenAutoLink → Permissions → Car information → Allow**, then return to OAL.
-2. Follow the setup for your phone: [wireless Android Auto with the companion](wireless-wpp.md), [USB Android Auto](../README.md#android-auto-setup), or [CarPlay](../README.md#carplay-setup). USB needs no companion; CarPlay requires your authorized authentication pair in the build.
+2. Follow the setup for your phone: [wireless Android Auto](wireless-wpp.md), [USB Android Auto](../README.md#usb), or [CarPlay](../README.md#carplay-setup). Android Auto does not need a separate OpenAutoLink phone app. CarPlay requires your authorized authentication pair in the build.
 
 <details>
 <summary>Missing vehicle data or permissions</summary>
@@ -111,6 +113,8 @@ OAL rechecks permissions when you return, but surviving-process refresh still ne
 3. Keep the car online under the tester account. Select **Update** in its Play Store or allow automatic updates, then check the installed OAL version.
 
 Keep the same Play app and tester membership; creating an AAB does not itself update the car.
+
+If you used **OpenAutoLink Companion**, update the car app to **0.1.620 or newer** first, then uninstall **OpenAutoLink Companion** from the Android phone. Keep **Android Auto** installed. The car app keeps its saved hotspot name, passphrase and BSSID.
 
 ## Troubleshooting
 

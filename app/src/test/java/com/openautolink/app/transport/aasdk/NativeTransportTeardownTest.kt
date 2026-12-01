@@ -97,7 +97,10 @@ class NativeTransportTeardownTest {
             .substringBefore("fun forceReconnect(reason: String)")
         val forceReconnect = source.substringAfter("fun forceReconnect(reason: String)")
             .substringBefore("// -- Input forwarding")
-        val orderedCall = "transportPipe = NativeTransportTeardown.closePipeBeforeNativeStop(transportPipe)"
+        val transportStop = source.substringAfter("fun stop(nativeStop: () -> Unit)")
+            .substringBefore("AA session backed by native")
+        assertTrue(transportStop.contains("NativeTransportTeardown.closePipeBeforeNativeStop(stream?.pipe, nativeStop)"))
+        val orderedCall = "nativeTransport.stop {"
 
         assertTrue("explicit stop must use ordered transport teardown", explicitStop.contains(orderedCall))
         assertTrue("forced reconnect must use ordered transport teardown", forceReconnect.contains(orderedCall))

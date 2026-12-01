@@ -141,12 +141,15 @@ class ControlAreaSettingsUiTest {
             root = LocalView.current.rootView
             SettingsScreen(clusterBindings = null, viewModel = vm)
         } } }
-        compose.onNodeWithText("Android Auto connection").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("phoneMode_androidAuto").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("btMacOverride").assertDoesNotExist()
         capture("connection-normal")
         compose.onNodeWithTag("advancedConnection").performScrollTo().performClick()
         compose.onNodeWithTag("btMacOverride").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("advancedConnection").performScrollTo().performClick()
+        // The override is below the fold; bring the actual Back control into the viewport.
+        compose.onNodeWithTag("connectionAdvancedBack").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("connectionAdvancedPage").assertDoesNotExist()
+        compose.onNodeWithTag("connectionChoices").assertExists()
         compose.onNodeWithTag("btMacOverride").assertDoesNotExist()
     }
 }

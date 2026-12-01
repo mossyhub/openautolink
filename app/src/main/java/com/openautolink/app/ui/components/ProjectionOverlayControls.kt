@@ -1,7 +1,11 @@
 package com.openautolink.app.ui.components
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.view.Display
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,10 +26,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.roundToInt
 import com.openautolink.app.R
+import com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark
 import com.openautolink.app.ui.projection.LogUploadState
 import com.openautolink.app.ui.projection.ProjectionUiState
+import com.openautolink.app.ui.settings.VehiclePhoneSettingsLauncher
 
 internal data class OverlayControl(
     val label: String,
@@ -48,24 +56,57 @@ fun ProjectionOverlayControls(
     onStats: () -> Unit,
     onReconnect: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    onSwitchPhone: (() -> Unit)? = null,
-    carHotspotSwitching: Boolean = false,
+    onSwitchPhone: ((stillParked: () -> Boolean, openPhoneSettings: () -> Unit, onFailure: (String) -> Unit) -> Unit)? = null,
     onFileLogging: (() -> Unit)? = null,
     onUpload: (() -> Unit)? = null,
     onSimulateIgnition: (() -> Unit)? = null,
     enableDriverVideoRestore: Boolean = false,
 ) = com.openautolink.app.ui.theme.OalUiScale {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val view = LocalView.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val activity = remember(view) {
+        generateSequence(view.context) { (it as? ContextWrapper)?.baseContext?.takeUnless { base -> base === it } }
+            .filterIsInstance<Activity>().firstOrNull()
+    }
+    var menuOpen by remember { mutableStateOf(false) }
+    var phoneSettingsStatus by remember { mutableStateOf<String?>(null) }
     val driverVideoRestore = if(enableDriverVideoRestore) rememberProductionDriverVideoRestore() else null
     // Old show-floating-button preferences do not hide actions in this menu.
     // Callback/capability availability and the actual diagnostic enable flags do.
     val controls = buildList {
         add(OverlayControl("Settings", Icons.Default.Settings, onSettings))
-        if (onSwitchPhone != null) {
-            add(OverlayControl("Switch Phone", Icons.Default.PhoneAndroid, onSwitchPhone,
-                if (carHotspotSwitching) "Switching phone" else null,
-                if (carHotspotSwitching) colors.tertiary else Color.Unspecified))
-        }
+        if (onSwitchPhone != null) add(OverlayControl(
+            label = "Switch phone",
+            icon = Icons.Default.PhoneAndroid,
+            status = phoneSettingsStatus ?: "Ends the current projection and opens the car’s phone settings.",
+            action = {
+                fun foreground() = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                    view.isAttachedToWindow && view.display?.displayId == Display.DEFAULT_DISPLAY
+                fun parked() = MicrophoneDiagnosticPark.isFreshPark()
+                fun denied() = VehiclePhoneSettingsLauncher.checkLaunch(activity, foreground(), ::parked)
+                val denial = denied()
+                if (denial != null) phoneSettingsStatus = denial.message
+                else {
+                    phoneSettingsStatus = "Disconnecting projection…"
+                    onSwitchPhone({ denied() == null }, {
+                        val result = VehiclePhoneSettingsLauncher.launch(activity, foreground(), ::parked)
+                        when (result) {
+                            VehiclePhoneSettingsLauncher.Result.GM_PHONES,
+                            VehiclePhoneSettingsLauncher.Result.BLUETOOTH_SETTINGS -> {
+                                menuOpen = false
+                                phoneSettingsStatus = null
+                                result.message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+                            }
+                            else -> phoneSettingsStatus = result.message
+                        }
+                    }, { phoneSettingsStatus = it })
+                }
+            },
+            dismissOnClick = false,
+        ))
+
         add(OverlayControl("Stats for nerds", Icons.Default.Info, onStats,
             if (uiState.showStats) "Visible" else null,
             if (uiState.showStats) colors.primary else Color.Unspecified))
@@ -107,7 +148,6 @@ fun ProjectionOverlayControls(
             add(OverlayControl("Simulate ignition cycle", Icons.Default.PowerSettingsNew, onSimulateIgnition))
         }
     }
-    val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("overlay_positions", Context.MODE_PRIVATE) }
     // Teaching is not a placement: launcher/menu resets must not teach again.
     val onboarding = remember(context) { context.getSharedPreferences("overlay_onboarding", Context.MODE_PRIVATE) }
@@ -130,8 +170,7 @@ fun ProjectionOverlayControls(
             onboarding.edit().putBoolean(MENU_DRAG_HINT_DISMISSED, true).apply()
         }
     }
-    var menuOpen by remember { mutableStateOf(false) }
-    val physicalDensity = LocalView.current.resources.displayMetrics.density
+    val physicalDensity = view.resources.displayMetrics.density
     OverlaySafeArea(modifier) {
         val origin = LocalOverlaySafeAreaOrigin.current
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
@@ -148,7 +187,7 @@ fun ProjectionOverlayControls(
             DraggableOverlayButton(
                 painter = painterResource(R.drawable.ic_oal_glyph),
                 contentDescription = "OAL controls",
-                onClick = { menuOpen = true },
+                onClick = { phoneSettingsStatus = null; menuOpen = true },
                 // A new control gets its own default, not an old Settings position.
                 positionKey = "overlay_menu", geometry = geometry,
                 modifier = Modifier.testTag("settingsButton"),

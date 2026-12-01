@@ -23,7 +23,7 @@ Use a designated personalization-ready **AAB**, not the release APK renamed to `
 The steps below follow the AAB-personalization workflow.
 
 > [!IMPORTANT]
-> **Desktop packaging preview:** downloadable desktop release files are not published yet. The Windows EXE, Linux single executable, and macOS app in a DMG are packaging targets, not currently available downloads. Do not download the car or companion APK expecting it to be the desktop builder. The steps below describe the desktop workflow; the existing [advanced Docker fallback](manual-build.md) is separate.
+> **Desktop packaging preview:** downloadable desktop release files are not published yet. The Windows EXE, Linux single executable, and macOS app in a DMG are packaging targets, not currently available downloads. The car APK is not the desktop builder. The steps below describe the desktop workflow; the existing [advanced Docker fallback](manual-build.md) is separate.
 
 The result is for **Internal Test on the dedicated Android Automotive OS track**. It is the car app, not an Android phone app. After building, follow [Install through your own Internal Test](install-gm.md).
 
@@ -92,7 +92,7 @@ Select **Build bundle** and keep the application open while it works. The deskto
 4. Signs the AAB with your saved upload key.
 5. Checks the result and shows the artifact path, package ID, source revision, and version.
 
-Wait for **Build complete** and **Your bundle is ready**, then select **Show in folder**. Use this successful result, not a partial file left after an error. Select the resulting `.aab` when Play Console asks for an app bundle. Do not upload a desktop executable, companion APK, backup archive, checksum, or metadata file instead.
+Wait for **Build complete** and **Your bundle is ready**, then select **Show in folder**. Use this successful result, not a partial file left after an error. Select the resulting `.aab` when Play Console asks for an app bundle. Do not upload a desktop executable, APK, backup archive, checksum, or metadata file instead.
 
 Before uploading, record the displayed application ID and version code and locate the AAB on disk. Keep the accompanying build metadata so you can identify the source and signing identity later. A local build is not a Play upload, a rollout, or proof that a particular car is eligible.
 

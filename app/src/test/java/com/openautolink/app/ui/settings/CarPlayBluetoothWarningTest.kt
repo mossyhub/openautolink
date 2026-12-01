@@ -28,29 +28,28 @@ import org.robolectric.annotation.GraphicsMode
 class CarPlayBluetoothWarningTest {
     @get:Rule val compose = createOalComposeRule()
 
-    @Test fun warningIsAdjacentAndErrorColoredBeforeAndAfterChoosingBluetooth() {
+    @Test fun callsOnlyGuidanceStaysAdjacentBeforeAndAfterChoosingBluetooth() {
         val state = mutableStateOf(CarPlayCallUiState(preferencesLoaded = true,
             setup = CarPlayCallSetup.READY))
         val events = mutableListOf<String>()
-        var errorColor = Color.Unspecified
+        var helperColor = Color.Unspecified
         compose.setContent { MaterialTheme {
-            errorColor = MaterialTheme.colorScheme.error
+            helperColor = MaterialTheme.colorScheme.onSurfaceVariant
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 CarPlayCallSettings(bindings(state.value, events))
             }
         } }
         val warning = compose.onNodeWithText(WARNING)
         warning.assertIsDisplayed()
-        compose.onNodeWithText("Recommended").assertIsDisplayed()
+        compose.onNodeWithText(USB_RECOMMENDATION).assertIsDisplayed()
         compose.onNodeWithTag("callHandler_CARPLAY").assertIsSelected()
         compose.onNodeWithTag("carPlayBluetoothPrerequisite").assertIsDisplayed()
         compose.onNodeWithText("Ready").assertIsDisplayed()
         compose.onNodeWithText(REASSURANCE).assertIsDisplayed()
-        assertTextColor("Car Bluetooth", errorColor)
-        assertTextColor(WARNING, errorColor)
+        assertTextColor(WARNING, helperColor)
         val optionBounds = compose.onNodeWithTag("callHandler_CAR_BLUETOOTH").fetchSemanticsNode().boundsInRoot
         val warningBounds = warning.fetchSemanticsNode().boundsInRoot
-        assertTrue("Warning immediately follows Bluetooth option", warningBounds.top >= optionBounds.bottom &&
+        assertTrue("Helper immediately follows Bluetooth option", warningBounds.top >= optionBounds.bottom &&
             warningBounds.top <= optionBounds.bottom + 16f)
         compose.runOnIdle { assertTrue("Reading advice must not alter any backend state", events.isEmpty()) }
 
@@ -62,10 +61,8 @@ class CarPlayBluetoothWarningTest {
         }
         compose.onNodeWithTag("callHandler_CAR_BLUETOOTH").assertIsSelected()
         warning.assertIsDisplayed()
-        assertTextColor("Car Bluetooth", errorColor)
-        assertTextColor(WARNING, errorColor)
-        compose.onNodeWithText("Recommended").assertIsDisplayed()
-        compose.onNodeWithText("Pair the iPhone with the car and enable Phone calls.").assertIsDisplayed()
+        assertTextColor(WARNING, helperColor)
+        compose.onNodeWithText(USB_RECOMMENDATION).assertIsDisplayed()
         compose.onNodeWithTag("callNextCall").assertIsDisplayed()
         compose.onNodeWithTag("carPlayBluetoothPrerequisite").assertDoesNotExist()
         compose.onNodeWithTag("callSetup").assertDoesNotExist()
@@ -84,7 +81,7 @@ class CarPlayBluetoothWarningTest {
             }
         } }
         compose.onNodeWithText(REASSURANCE).assertIsDisplayed()
-        compose.onNodeWithText("Recommended").assertIsDisplayed()
+        compose.onNodeWithText(USB_RECOMMENDATION).assertIsDisplayed()
         compose.onNodeWithTag("callSetup").assertIsDisplayed().assertTextEquals("Set up calls")
         compose.onNodeWithText("Ready").assertDoesNotExist()
         val reassurance = compose.onNodeWithText(REASSURANCE).fetchSemanticsNode().boundsInRoot
@@ -108,12 +105,12 @@ class CarPlayBluetoothWarningTest {
         val events = mutableListOf<String>()
         compose.setContent { MaterialTheme {
             Column {
-                AudioMicrophoneSettings(source.value, { events += it; source.value = it })
+                AndroidAutoMicrophoneSettings(source.value, { events += it; source.value = it })
             }
         } }
         compose.onNodeWithText(WARNING).assertDoesNotExist()
         compose.onNodeWithText(REASSURANCE).assertDoesNotExist()
-        compose.onNodeWithText("Recommended").assertDoesNotExist()
+        compose.onNodeWithText(USB_RECOMMENDATION).assertDoesNotExist()
         compose.onNodeWithText("Car Bluetooth").assertIsDisplayed()
         compose.onNodeWithTag("micSource_phone").performClick().assertIsSelected()
         compose.runOnIdle { assertEquals(listOf("phone"), events) }
@@ -132,6 +129,7 @@ class CarPlayBluetoothWarningTest {
 
     private companion object {
         const val REASSURANCE = "CarPlay calls still support the car microphone, steering-wheel controls and driver display/cluster. Complete call setup below."
-        const val WARNING = "Warning: Bluetooth can cause repeated media pauses. Recommended: CarPlay. Unpair the iPhone from the car and leave Bluetooth disconnected."
+        const val WARNING = "For a paired iPhone: keep Phone calls on and Media audio off to leave music and navigation on CarPlay."
+        const val USB_RECOMMENDATION = "Recommended for USB with the iPhone unpaired."
     }
 }

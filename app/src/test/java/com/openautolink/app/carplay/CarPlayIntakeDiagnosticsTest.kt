@@ -48,7 +48,7 @@ class CarPlayIntakeDiagnosticsTest {
         assertNotNull("real intake must reach diagnostic export", CarPlayAudioDiagnostics.sanitize(1,line))
         assertNotNull(CarPlayAudioDiagnostics.sanitize(1,"carplay-appearance reason=transmitted count=1"))
         assertNotNull(CarPlayAudioDiagnostics.sanitize(1,"carplay-enrollment stage=commit accepted=true"))
-        assertNotNull(CarPlayAudioDiagnostics.sanitize(1,"carplay-enrollment stage=authorized windowMs=120000 boundary=selected-bootstrap-request; first-client race remains possible"))
+        assertNotNull(CarPlayAudioDiagnostics.sanitize(1,"carplay-enrollment stage=authorized windowMs=120000 boundary=selected-bootstrap-request"))
         assertNull(CarPlayAudioDiagnostics.sanitize(1,"carplay-enrollment stage=commit accepted=true controller=private"))
         for (bad in listOf(line + " lat=123", line + "\nprivate", line.replace("transmitted","raw"),
             line.replace("65531","99999"), line.replace("fields=1","fields=4096"), "x".repeat(500)))

@@ -126,14 +126,16 @@ class AaSecondaryResolutionTest {
         val legacy = ClusterOutputPreferences(ClusterOutputSelection(), null)
         val id = SecondaryOutputId("a")
         fun raw(value: String? = null) = """{"version":1,"revision":0,"outputs":{"a":{"enabled":true,"aaRole":"AUXILIARY","androidAuto":false,"carPlay":false,"layout":null${value?.let { ",\"aaResolution\":$it" } ?: ""}}}}"""
-        // Absent means 720p, and records written before this setting keep their exact bytes.
+        // Absent remains unset on disk and prefers 1080p at runtime.
         val absent = SecondaryDisplayPreferences.read(raw(), legacy)
         assertNull(absent.error)
         assertNull(absent.outputs.getValue(id).aaResolution)
+        assertEquals(AaSecondaryResolution.FULL_HD, AaSecondaryResolution.requested(absent.outputs.getValue(id).aaResolution))
         assertEquals(raw(), SecondaryDisplayPreferences.encode(absent))
         for (size in AaSecondaryResolution.entries) {
             val saved = SecondaryDisplayPreferences.read(raw("\"${size.name}\""), legacy)
             assertEquals(size, saved.outputs.getValue(id).aaResolution)
+            assertEquals(size, AaSecondaryResolution.requested(saved.outputs.getValue(id).aaResolution))
             assertEquals(raw("\"${size.name}\""), SecondaryDisplayPreferences.encode(saved))
         }
         for (value in listOf("\"1440p\"", "\"\"", "7", "{}"))

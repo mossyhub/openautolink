@@ -2,6 +2,8 @@
 
 Open **Settings → EV & routing** to check the car’s battery and remaining range. Android Auto continues to use its existing automatic sharing. Neither reading needs a connected phone or manual calibration.
 
+[Watch the EV and routing settings walkthrough](settings-walkthroughs.md#ev-and-routing).
+
 ## Try Apple Maps EV routing
 
 1. Connect CarPlay. **CarPlay EV data** is on by default for eligible vehicle data; a previously saved Off choice stays off.

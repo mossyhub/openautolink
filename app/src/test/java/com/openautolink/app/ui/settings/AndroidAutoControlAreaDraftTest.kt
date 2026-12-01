@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
@@ -13,6 +14,8 @@ import com.openautolink.app.data.AppPreferences.Companion.SAFE_AREA_BOTTOM
 import com.openautolink.app.data.AppPreferences.Companion.SAFE_AREA_LEFT
 import com.openautolink.app.data.AppPreferences.Companion.SAFE_AREA_RIGHT
 import com.openautolink.app.data.AppPreferences.Companion.SAFE_AREA_TOP
+import com.openautolink.app.data.CarPlaySettings
+import com.openautolink.app.data.PhoneProjectionMode
 import io.mockk.every
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
@@ -49,6 +52,7 @@ class AndroidAutoControlAreaDraftTest {
     private val legacy = listOf(7, 11, 13, 17)
     private val edited = listOf(19, 23, 29, 31)
     private val safeAreaKeys = listOf(SAFE_AREA_TOP, SAFE_AREA_BOTTOM, SAFE_AREA_LEFT, SAFE_AREA_RIGHT)
+    private val aaEnabledKey = booleanPreferencesKey("android_auto_enabled")
 
     @Test fun doneIsMemoryOnlyAndOrdinarySavePersistsOnReopen() = withPreferenceFile { file ->
         openStore(file) { store ->
@@ -189,6 +193,159 @@ class AndroidAutoControlAreaDraftTest {
         openStore(file) { store -> assertEquals(listOf(41, 43, 47, 53), storedInsets(store)) }
     }
 
+    @Test fun failedGlobalSaveRetainsBothAdmissionAndRetryCommitsPhonesAndTransportTogether() = withPreferenceFile { file ->
+        val original = ConnectionRow(true, true, false, AppPreferences.DIRECT_TRANSPORT_WPP, "wireless")
+        val committed = ConnectionRow(false, true, true, AppPreferences.DIRECT_TRANSPORT_USB, "wireless")
+        val iphone = "12:34:56:78:90:12"
+        openStore(file) { store ->
+            io { store.edit { row ->
+                row[aaEnabledKey] = true
+                row[AppPreferences.WIRED_ONLY] = false
+                row[AppPreferences.DIRECT_TRANSPORT] = AppPreferences.DIRECT_TRANSPORT_WPP
+                row[AppPreferences.CARPLAY_SETTINGS] = CarPlaySettings.encode(CarPlaySettings(
+                    enabled = true, connectionMode = "wireless", phoneAddress = iphone,
+                    receiverAddress = "12:34:56:78:90:34", ssid = "original",
+                ))
+            } }
+            val writes = java.util.concurrent.ConcurrentLinkedQueue<ConnectionRow>()
+            val failSafeArea = java.util.concurrent.atomic.AtomicBoolean(false)
+            val failConnection = java.util.concurrent.atomic.AtomicBoolean(false)
+            val observed = object : DataStore<Preferences> {
+                override val data = store.data
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                    var changed: ConnectionRow? = null
+                    return store.updateData { before ->
+                        transform(before).also { after ->
+                            if (safeAreaKeys.any { before[it] != after[it] } && failSafeArea.getAndSet(false)) {
+                                throw java.io.IOException("injected safe-area prerequisite failure")
+                            }
+                            if (connectionRow(before) != connectionRow(after)) {
+                                if (failConnection.getAndSet(false)) throw java.io.IOException("injected connection write failure")
+                                changed = connectionRow(after)
+                            }
+                        }
+                    }.also { changed?.let(writes::add) }
+                }
+            }
+            withViewModelAndPreferences(observed) { vm, preferences ->
+                val policy = preferences.projectionConnectionPolicy
+                await("original wireless AA admission loaded") { policy.wirelessAllowed }
+                val originalTicket = requireNotNull(policy.aaWirelessTicket())
+                vm.updatePhoneProjectionMode(PhoneProjectionMode.CARPLAY)
+                vm.updateWiredOnly(true)
+                vm.updateDirectTransport(AppPreferences.DIRECT_TRANSPORT_USB)
+                vm.updateSafeAreaInsets(19, 23, 29, 31)
+                vm.updateCarPlayDraft { it.copy(ssid = "saved early") }
+                await("Phones and USB-only draft visible") { !vm.settingsState.value.androidAutoEnabled && vm.wiredOnly.value }
+                var reconnects = 0
+                var closes = 0
+                fun save(layout: suspend () -> Boolean) = vm.viewModelScope.async {
+                    applySettingsAndRestart({ vm.commitSettings(layout) }, { reconnects++ }, { closes++ })
+                }
+                fun assertUnchanged() {
+                    assertEquals(original, io { connectionRow(store.data.first()) })
+                    assertTrue(policy.permitsAndroidAuto("usb"))
+                    assertTrue(policy.admitsAndroidAuto(originalTicket))
+                    assertTrue(io { preferences.effectiveCarPlaySettings.first().enabled })
+                    assertFalse(vm.settingsState.value.androidAutoEnabled)
+                    assertTrue(vm.wiredOnly.value)
+                    assertTrue(writes.isEmpty())
+                    assertEquals(0, reconnects)
+                    assertEquals(0, closes)
+                    assertFalse(vm.consumeWiredOnlySaveChange())
+                }
+                val entered = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Boolean>()
+                val failedLayout = save { entered.complete(Unit); release.await() }
+                try {
+                    await("Save is held at the layout prerequisite") { entered.isCompleted }
+                    assertUnchanged()
+                    assertEquals("Unrelated CarPlay settings keep their partial-save behavior", "saved early",
+                        io { preferences.carPlaySettings.first().ssid })
+                } finally {
+                    release.complete(false)
+                }
+                await("failed layout Save completed") { failedLayout.isCompleted }
+                io { failedLayout.await() }
+                assertUnchanged()
+
+                failSafeArea.set(true)
+                val failedSafeArea = save { true }
+                await("failed safe-area Save completed") { failedSafeArea.isCompleted }
+                io { failedSafeArea.await() }
+                assertFalse("Save reached the injected safe-area failure", failSafeArea.get())
+                assertUnchanged()
+                assertEquals(List(4) { null }, storedInsets(store))
+
+                failConnection.set(true)
+                val failedConnection = save { true }
+                await("failed connection Save completed") { failedConnection.isCompleted }
+                io { failedConnection.await() }
+                assertFalse("Save reached the injected atomic-write failure", failConnection.get())
+                assertUnchanged()
+                assertEquals(edited, storedInsets(store))
+
+                val retry = save { true }
+                await("successful retry completed") { retry.isCompleted }
+                io { retry.await() }
+                assertEquals(vm.carPlayApplyError.value, listOf(committed), writes.toList())
+                assertEquals(committed, io { connectionRow(store.data.first()) })
+                assertFalse(policy.permitsAndroidAuto("usb"))
+                assertFalse(policy.admitsAndroidAuto(originalTicket))
+                assertEquals("usb", io { preferences.effectiveCarPlaySettings.first().connectionMode })
+                assertEquals(1, reconnects)
+                assertEquals(1, closes)
+                assertTrue(vm.consumeWiredOnlySaveChange())
+            }
+        }
+        openStore(file) { store ->
+            val row = io { store.data.first() }
+            assertEquals(committed, connectionRow(row))
+            assertEquals(iphone, CarPlaySettings.decode(row[AppPreferences.CARPLAY_SETTINGS]).phoneAddress)
+        }
+    }
+
+    @Test fun failedLayoutDoesNotEnableCarPlayAndOrdinaryRetryUsesTheSameDraft() = withPreferenceFile { file ->
+        openStore(file) { store ->
+            io { store.edit { row ->
+                row[AppPreferences.DIRECT_TRANSPORT] = AppPreferences.DIRECT_TRANSPORT_USB
+                row[AppPreferences.CARPLAY_SETTINGS] = CarPlaySettings.encode(CarPlaySettings(
+                    enabled = false, connectionMode = "usb", receiverAddress = "12:34:56:78:90:34",
+                ))
+            } }
+            withViewModelAndPreferences(store) { vm, preferences ->
+                await("original admission loaded and CarPlay preview ready") {
+                    preferences.projectionConnectionPolicy.state.value.loaded && vm.carPlaySettings.value.connectionMode == "usb"
+                }
+                val original = ConnectionRow(true, false, false, AppPreferences.DIRECT_TRANSPORT_USB, "usb")
+                vm.updatePhoneProjectionMode(PhoneProjectionMode.BOTH)
+                vm.updateWiredOnly(false)
+                vm.updateCarPlayDraft { it.copy(connectionMode = "wireless") }
+                val save = vm.viewModelScope.async { vm.commitSettings { false } }
+                await("failed layout Save completed") { save.isCompleted }
+                assertFalse(io { save.await() })
+                assertEquals(original, io { connectionRow(store.data.first()) })
+                assertFalse(io { preferences.effectiveCarPlaySettings.first().enabled })
+                await("CarPlay remains enabled only in the retained draft") { vm.carPlaySettings.value.enabled }
+
+                val retry = vm.viewModelScope.async { vm.commitSettings(null) }
+                await("no-layout retry completed") { retry.isCompleted }
+                assertTrue(vm.carPlayApplyError.value, io { retry.await() })
+                assertEquals(ConnectionRow(true, true, false, AppPreferences.DIRECT_TRANSPORT_WPP, "wireless"),
+                    io { connectionRow(store.data.first()) })
+                assertTrue(io { preferences.effectiveCarPlaySettings.first().enabled })
+            }
+        }
+    }
+
+    private data class ConnectionRow(val aa: Boolean, val carPlay: Boolean, val wired: Boolean, val aaMode: String, val cpMode: String)
+
+    private fun connectionRow(row: Preferences): ConnectionRow {
+        val cp = CarPlaySettings.decode(row[AppPreferences.CARPLAY_SETTINGS])
+        return ConnectionRow(row[aaEnabledKey] ?: true, cp.enabled, row[AppPreferences.WIRED_ONLY] ?: false,
+            row[AppPreferences.DIRECT_TRANSPORT] ?: AppPreferences.DEFAULT_DIRECT_TRANSPORT, cp.connectionMode)
+    }
+
     private fun SettingsUiState.insets() = listOf(safeAreaTop, safeAreaBottom, safeAreaLeft, safeAreaRight)
 
     private fun storedInsets(store: DataStore<Preferences>): List<Int?> = io {
@@ -215,7 +372,10 @@ class AndroidAutoControlAreaDraftTest {
         }
     }
 
-    private fun withViewModel(store: DataStore<Preferences>, block: (SettingsViewModel) -> Unit) {
+    private fun withViewModel(store: DataStore<Preferences>, block: (SettingsViewModel) -> Unit) =
+        withViewModelAndPreferences(store) { vm, _ -> block(vm) }
+
+    private fun withViewModelAndPreferences(store: DataStore<Preferences>, block: (SettingsViewModel, AppPreferences) -> Unit) {
         val preferences = AppPreferences::class.java.getDeclaredConstructor(DataStore::class.java)
             .apply { isAccessible = true }.newInstance(store)
         val policyScope = AppPreferences::class.java.getDeclaredField("connectionPolicyScope")
@@ -230,7 +390,7 @@ class AndroidAutoControlAreaDraftTest {
             scopeJob = vm.viewModelScope.coroutineContext[Job]
             vm.viewModelScope.launch { vm.settingsState.collect {} }
             await("Settings ready") { vm.clusterLoaded.value && vm.carPlaySettingsLoaded.value }
-            block(vm)
+            block(vm, preferences)
         } finally {
             try {
                 models.clear()

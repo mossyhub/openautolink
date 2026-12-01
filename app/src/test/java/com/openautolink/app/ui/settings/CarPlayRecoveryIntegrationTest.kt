@@ -32,6 +32,20 @@ class CarPlayRecoveryIntegrationTest {
         assertTrue(layer.contains("onSizeChanged"))
         assertTrue(layer.contains("update ="))
     }
+    @Test fun savedIphonePermissionResultUsesTheDedicatedPendingRequestNotGenericRetry() {
+        val screen = source("ui/projection/ProjectionScreen.kt")
+        val result = screen.substringAfter("val savedIphonePermissionLauncher =").substringBefore("val connectSavedIphone:")
+        assertTrue(result.contains("val request = pendingIphonePermission"))
+        assertTrue(result.contains("pendingIphonePermission = null"))
+        assertTrue(result.contains("viewModel.completeSavedIphoneConnection(request)"))
+        assertFalse(result.contains("viewModel.connectCarPlay()"))
+        val click = screen.substringAfter("val connectSavedIphone:").substringBefore("val connectionMode by")
+        val capture = click.indexOf("viewModel.beginExplicitWirelessIphoneConnection()")
+        val launch = click.indexOf("savedIphonePermissionLauncher.launch")
+        assertTrue(capture >= 0 && launch > capture)
+        assertTrue(screen.contains("onConnectIphone = connectSavedIphone"))
+    }
+
     @Test fun recoveryPanelNeverObscuresRenderedCarPlay() {
         val screen = source("ui/projection/ProjectionScreen.kt")
         val branch = screen.substringAfter("if (carPlayState.selected) {").substringBefore("return\n    }")

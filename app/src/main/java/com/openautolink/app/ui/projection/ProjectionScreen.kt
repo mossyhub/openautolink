@@ -93,15 +93,45 @@ private fun CarPlayRecoveryPanel(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.padding(24.dp).background(Color.Black.copy(alpha = 0.85f)).padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(guidance, color = Color.White, textAlign = TextAlign.Center)
-        Row {
-            androidx.compose.material3.TextButton(onClick = onSettings) { Text("Connection settings") }
-            androidx.compose.material3.TextButton(onClick = onRetry, enabled = enabled,
-                modifier = Modifier.testTag("carPlayRetry")) { Text("Retry CarPlay") }
-        }
-    }
+    PhoneConnectionPanel("Connect your iPhone", guidance,
+        primary = if (enabled) PhoneConnectionAction("Connect CarPlay", onRetry) else null,
+        additional = listOf(PhoneConnectionAction("Connection settings", onSettings)),
+        modifier = modifier.testTag("carPlayRetry"))
+}
+
+@Composable
+internal fun WirelessPhoneRecoveryPanel(
+    savedIphoneAvailable: Boolean,
+    onRetryAndroidAuto: () -> Unit,
+    onConnectIphone: () -> Unit,
+    onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    chooseAtStartup: Boolean = false,
+    showAndroidAuto: Boolean = true,
+    androidAutoFailed: Boolean = false,
+) {
+    PhoneConnectionPanel(
+        title = when {
+            chooseAtStartup -> "Choose a phone for this drive"
+            androidAutoFailed -> "Android Auto couldn’t connect"
+            else -> "Waiting for a wireless phone"
+        },
+        detail = when {
+            chooseAtStartup -> "Start Android Auto or CarPlay. Your saved connection settings stay the same."
+            androidAutoFailed -> "Check that Bluetooth and Wi-Fi are on, then try again."
+            else -> "Keep Bluetooth on, or start a connection below."
+        },
+        needsAttention = androidAutoFailed && !chooseAtStartup,
+        primary = if (showAndroidAuto) PhoneConnectionAction(if (androidAutoFailed) "Try Android Auto again" else "Connect Android Auto", onRetryAndroidAuto) else
+            if (savedIphoneAvailable) PhoneConnectionAction("Connect CarPlay", onConnectIphone) else null,
+        otherChoice = if (chooseAtStartup && showAndroidAuto && savedIphoneAvailable)
+            PhoneConnectionAction("Connect CarPlay", onConnectIphone) else null,
+        additional = buildList {
+            if (!chooseAtStartup && showAndroidAuto && savedIphoneAvailable) add(PhoneConnectionAction("Connect CarPlay", onConnectIphone))
+            add(PhoneConnectionAction("Connection settings", onSettings))
+        },
+        modifier = modifier.testTag("wirelessPhoneRecovery"),
+    )
 }
 
 /** Same compact, passive treatment as AA's keyframe wait; never owns projected input. */
@@ -110,14 +140,14 @@ private fun CarPlayVideoWaitIndicator(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x99000000))
+            .background(ConnectionSlate)
             .padding(horizontal = 20.dp, vertical = 12.dp)
             .testTag("carPlayVideoWaitIndicator"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-        Text("Waiting for video\u2026", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+        Text("Starting CarPlay video…", style = MaterialTheme.typography.bodyMedium, color = ConnectionLight)
     }
 }
 
@@ -190,22 +220,38 @@ fun ProjectionScreen(
     val usbSwitchFailure by viewModel.usbSwitchFailure.collectAsStateWithLifecycle()
     val carPlayEnabled by viewModel.carPlayEnabled.collectAsStateWithLifecycle()
     val carPlayStartupGuidance by viewModel.carPlayStartupGuidance.collectAsStateWithLifecycle()
+    val savedWirelessIphoneAvailable by viewModel.savedWirelessIphoneAvailable.collectAsStateWithLifecycle()
+    val carPlayWakeReconnect by viewModel.carPlayWakeReconnect.collectAsStateWithLifecycle()
     val settingsSaveMessage by viewModel.settingsSaveMessage.collectAsStateWithLifecycle()
     val settingsSaveNoticeExpanded by viewModel.settingsSaveNoticeExpanded.collectAsStateWithLifecycle()
-    val carPlayPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+    val carPlayPermissions = remember {
+        arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_SCAN,
+            android.Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+    var pendingIphonePermission by remember { mutableStateOf<SavedIphoneConnectionRequest?>(null) }
+    val savedIphonePermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
-        if (grants.values.all { it }) viewModel.connectCarPlay()
+        val request = pendingIphonePermission
+        pendingIphonePermission = null
+        if (request != null && carPlayPermissions.all { grants[it] == true }) {
+            viewModel.completeSavedIphoneConnection(request)
+        }
     }
-    val retryCarPlay = {
-        carPlayPermissionLauncher.launch(arrayOf(
-            android.Manifest.permission.BLUETOOTH_CONNECT,
-            android.Manifest.permission.BLUETOOTH_SCAN,
-            android.Manifest.permission.ACCESS_FINE_LOCATION,
-        ))
+    val connectSavedIphone: () -> Unit = {
+        if (pendingIphonePermission == null) {
+            viewModel.beginExplicitWirelessIphoneConnection()?.let { request ->
+                pendingIphonePermission = request
+                savedIphonePermissionLauncher.launch(carPlayPermissions)
+            }
+        }
     }
     val connectionMode by viewModel.connectionMode.collectAsStateWithLifecycle()
     val directTransport by viewModel.directTransport.collectAsStateWithLifecycle()
+    val wirelessCarPlayConfigured by viewModel.wirelessCarPlayConfigured.collectAsStateWithLifecycle()
+    val switchPhone = (viewModel::switchViaVehiclePhones).takeIf {
+        PhoneSwitcherPolicy.visible(uiState.androidAutoEnabled, directTransport, wirelessCarPlayConfigured, viewModel.usbOwnsProjection())
+    }
     val isCarHotspotMode = connectionMode == com.openautolink.app.data.AppPreferences.CONNECTION_MODE_CAR_HOTSPOT
     val carHotspotPhones by viewModel.carHotspotPhones.collectAsStateWithLifecycle()
     val carHotspotSweeping by viewModel.carHotspotSweepActive.collectAsStateWithLifecycle()
@@ -221,6 +267,7 @@ fun ProjectionScreen(
 
     // Settings overlay state
     var showSettings by rememberSaveable { mutableStateOf(false) }
+
     // Separate sibling overlay; never navigate away from or re-key the live Surface.
     var showCarPlaySafeEditor by remember { mutableStateOf(false) }
     // Diagnostics overlay state — rendered as overlay (not nav destination) so the
@@ -300,36 +347,34 @@ fun ProjectionScreen(
         }
     }
 
-    if (!showSettings && !showDiagnostics && !showCarPlaySafeEditor && usbHotPlugPrompt == null && usbSwitchFailure == null) carPlayState.failure?.let { failure ->
+    if (!showSettings && !showDiagnostics && !showCarPlaySafeEditor && usbHotPlugPrompt == null && usbSwitchFailure == null &&
+        (carPlayState.selected || uiState.sessionState !in setOf(SessionState.CONNECTED, SessionState.STREAMING))) carPlayState.failure?.let { failure ->
+        val wiredFailure = failure.kind.name.startsWith("USB_")
         OalAlertDialog(
             modifier = Modifier.testTag("carPlayFailure"),
             onDismissRequest = viewModel::dismissCarPlayFailure,
-            title = { Text("CarPlay connection failed") },
+            title = { Text(if (wiredFailure) "Check the iPhone’s USB connection" else "CarPlay couldn’t connect") },
             text = { Text(failure.userGuidance) },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = viewModel::returnToAndroidAuto) {
-                    Text(if (carPlayState.selected) "Return to Android Auto" else "Keep Android Auto")
-                }
+                val retry = !wiredFailure && savedWirelessIphoneAvailable
+                androidx.compose.material3.TextButton(onClick = {
+                    viewModel.dismissCarPlayFailure()
+                    if (retry) connectSavedIphone() else showSettings = true
+                }) { Text(if (retry) "Try CarPlay again" else "Connection settings") }
             },
             dismissButton = {
-                Row {
-                    androidx.compose.material3.TextButton(onClick = { showSettings = true; viewModel.dismissCarPlayFailure() }) {
-                        Text("Connection settings")
-                    }
-                    androidx.compose.material3.TextButton(onClick = retryCarPlay,
-                        enabled = carPlayEnabled && failure.kind != com.openautolink.app.carplay.CarPlayFailureKind.USB_STARTUP_TIMEOUT) {
-                        Text("Retry CarPlay")
-                    }
-                }
+                androidx.compose.material3.TextButton(onClick = viewModel::dismissCarPlayFailure) { Text("Close") }
             },
         )
     }
+
 
     if (carPlayState.selected) {
         ProjectionViewport(uiState.displayMode) {
             CarPlayProjectionLayer(
                 viewModel = viewModel, state = carPlayState, enabled = carPlayEnabled, controls = uiState,
-                onReconnect = onReconnect,
+                onReconnect = if (savedWirelessIphoneAvailable) connectSavedIphone else onReconnect,
+                onSwitchPhone = switchPhone,
                 showSettings = showSettings, showDiagnostics = showDiagnostics,
                 onSettings = { showSettings = true },
             )
@@ -354,9 +399,10 @@ fun ProjectionScreen(
             !carPlayState.evidence.videoRendered && carPlayState.failure == null) {
             Box(Modifier.fillMaxSize()) {
                 CarPlayRecoveryPanel(
-                    guidance = carPlayStartupGuidance ?: carPlayState.status,
-                    enabled = carPlayEnabled,
-                    onRetry = retryCarPlay,
+                    guidance = carPlayStartupGuidance ?: if (carPlayWakeReconnect) "CarPlay didn’t resume after the car turned on."
+                        else "Keep your iPhone nearby with Bluetooth and Wi-Fi on.",
+                    enabled = savedWirelessIphoneAvailable,
+                    onRetry = connectSavedIphone,
                     onSettings = { showSettings = true },
                     modifier = Modifier.align(Alignment.Center),
                 )
@@ -658,15 +704,35 @@ fun ProjectionScreen(
                     Modifier.align(Alignment.TopEnd))
         }
         // Setup/retry is secondary recovery UI, not the normal startup mechanism.
-        if (settingsSaveMessage == null && carPlayEnabled && carPlayStartupGuidance != null && !showSettings && !showDiagnostics) {
+        val androidAutoWirelessWaiting = uiState.androidAutoEnabled && directTransport != "usb" && !isCarHotspotMode
+        if (settingsSaveMessage == null &&
+            (uiState.showWirelessStartupChoice || viewModel.isGmPhoneWaiting(carPlayStartupGuidance) ||
+                androidAutoWirelessWaiting && !uiState.preparingWirelessCarPlay) &&
+            (uiState.sessionState == SessionState.IDLE || uiState.sessionState == SessionState.ERROR) &&
+            !showSettings && !showDiagnostics && !showCarPlaySafeEditor && !showUsbPicker &&
+            usbHotPlugPrompt == null && usbSwitchFailure == null && carPlayState.failure == null) {
+            WirelessPhoneRecoveryPanel(
+                savedIphoneAvailable = savedWirelessIphoneAvailable,
+                onRetryAndroidAuto = viewModel::selectWirelessAndroidAuto,
+                onConnectIphone = connectSavedIphone,
+                chooseAtStartup = uiState.showWirelessStartupChoice,
+                showAndroidAuto = uiState.androidAutoEnabled,
+                androidAutoFailed = uiState.sessionState == SessionState.ERROR,
+                onSettings = { showSettings = true },
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+            )
+        } else if (settingsSaveMessage == null && !androidAutoWirelessWaiting && carPlayEnabled && carPlayStartupGuidance != null &&
+            uiState.sessionState in setOf(SessionState.IDLE, SessionState.ERROR) &&
+            !viewModel.isGmPhoneWaiting(carPlayStartupGuidance) && !showSettings && !showDiagnostics) {
             CarPlayRecoveryPanel(
                 guidance = carPlayStartupGuidance!!,
-                enabled = true,
-                onRetry = retryCarPlay,
+                enabled = savedWirelessIphoneAvailable,
+                onRetry = connectSavedIphone,
                 onSettings = { showSettings = true },
                 modifier = Modifier.align(Alignment.Center),
             )
-        } else if (settingsSaveMessage == null && uiState.sessionState != SessionState.STREAMING) {
+        } else if (settingsSaveMessage == null && uiState.sessionState != SessionState.STREAMING &&
+            !showSettings && !showDiagnostics && !showCarPlaySafeEditor && !showUsbPicker && carPlayState.failure == null) {
             ConnectionHud(
                 uiState = uiState,
                 modifier = Modifier.align(Alignment.Center)
@@ -790,8 +856,7 @@ fun ProjectionScreen(
             onStats = viewModel::toggleStats,
             onReconnect = onReconnect,
             modifier = Modifier.align(Alignment.BottomEnd),
-            onSwitchPhone = if (PhoneSwitcherPolicy.visible(directTransport, connectionMode)) ({ viewModel.showCarHotspotChooser() }) else null,
-            carHotspotSwitching = carHotspotSwitching,
+            onSwitchPhone = switchPhone,
             onFileLogging = viewModel::toggleFileLogging,
             onUpload = viewModel::uploadLogsNow,
             onSimulateIgnition = viewModel::simulateIgnitionCycle,
@@ -1493,106 +1558,23 @@ private fun formatUptime(seconds: Long): String {
 }
 
 @Composable
-private fun ConnectionHud(
-    uiState: ProjectionUiState,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xCC000000))
-            .padding(32.dp)
-            .testTag("connectionHud"),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_logo),
-                contentDescription = "OpenAutoLink",
-                modifier = Modifier.height(120.dp),
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = "OpenAutoLink",
-                style = MaterialTheme.typography.headlineLarge,
-                color = Color.White
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            when (uiState.sessionState) {
-                SessionState.IDLE -> {
-                    // "Disconnected" on its own reads as "gave up", which is
-                    // wrong: after an ignition cycle the app sits here retrying
-                    // every few seconds and reconnects on its own. Show that it
-                    // is still working rather than leaving the user to guess.
-                    val retrying = uiState.reconnectAttempt > 0 ||
-                        uiState.statusMessage == "Disconnected"
-                    if (retrying) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(28.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 3.dp,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = "Waiting for your phone\u2026",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = if (uiState.reconnectAttempt > 1) {
-                                "Reconnecting automatically — attempt ${uiState.reconnectAttempt}"
-                            } else {
-                                "Reconnecting automatically"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF9E9E9E),
-                        )
-                    } else {
-                        Text(
-                            text = uiState.statusMessage,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color(0xFFB0B0B0)
-                        )
-                    }
-                }
-                SessionState.CONNECTING -> {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(32.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        strokeWidth = 3.dp
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = uiState.statusMessage,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                SessionState.CONNECTED -> {
-                    Text(
-                        text = "Connected",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                }
-                SessionState.STREAMING -> {
-                    // HUD is hidden during streaming
-                }
-                SessionState.ERROR -> {
-                    Text(
-                        text = uiState.statusMessage,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        }
+private fun ConnectionHud(uiState: ProjectionUiState, modifier: Modifier = Modifier) {
+    val title = when (uiState.sessionState) {
+        SessionState.IDLE -> if (uiState.preparingWirelessCarPlay) "Looking for your phones" else "Waiting for your phone"
+        SessionState.CONNECTING -> "Connecting Android Auto"
+        SessionState.CONNECTED -> "Android Auto connected"
+        SessionState.ERROR -> "Android Auto couldn’t connect"
+        SessionState.STREAMING -> return
     }
+    val detail = when (uiState.sessionState) {
+        SessionState.IDLE -> if (uiState.reconnectAttempt > 0) "Trying again automatically." else "Keep your phone nearby with Bluetooth on."
+        SessionState.ERROR -> "Check that Bluetooth and Wi-Fi are on, then try again from the OAL menu."
+        SessionState.CONNECTING -> "Getting projection ready."
+        SessionState.CONNECTED -> "Waiting for the first picture."
+        SessionState.STREAMING -> ""
+    }
+    PhoneConnectionPanel(title, detail, needsAttention = uiState.sessionState == SessionState.ERROR,
+        modifier = modifier.testTag("connectionHud"))
 }
 
 /**

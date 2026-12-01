@@ -31,8 +31,37 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/** The exact Bluetooth peer of an admitted WPP native stream, not a handshake claim. */
+internal class AdmittedWppPeer(val address: String, val nativeGeneration: Long)
+
+internal class AasdkTransportOwnership {
+    class Stream(val pipe: AasdkTransportPipe, wppPeerAddress: String?, generation: Long) {
+        val wppPeer = wppPeerAddress?.let { AdmittedWppPeer(it, generation) }
+    }
+
+    private val active = AtomicReference<Stream?>(null)
+    fun current(): Stream? = active.get()
+    fun admit(stream: Stream): Boolean = active.compareAndSet(null, stream)
+
+    // A JNI callback can run while native stop is waiting for it. Never acquire
+    // connectionStartLock here, and never close/clear a successor's pipe.
+    fun retire(stream: Stream): Boolean {
+        if (active.get() !== stream) return false
+        stream.pipe.close()
+        return active.compareAndSet(stream, null)
+    }
+
+    fun stop(nativeStop: () -> Unit) {
+        val stream = active.get()
+        NativeTransportTeardown.closePipeBeforeNativeStop(stream?.pipe, nativeStop)
+        if (stream != null) active.compareAndSet(stream, null)
+    }
+}
 
 /**
  * AA session backed by native aasdk via JNI.
@@ -164,7 +193,11 @@ class AasdkSession(
     }
     private fun telemetryCallback(): AasdkSessionCallback = telemetryCallback(sdrConfig)
 
-    private fun telemetryCallback(config: AasdkSdrConfig, start: SecondaryStart? = null): AasdkSessionCallback {
+    private fun telemetryCallback(
+        config: AasdkSdrConfig,
+        start: SecondaryStart? = null,
+        stream: AasdkTransportOwnership.Stream? = nativeTransport.current(),
+    ): AasdkSessionCallback {
         val owner = evTelemetryToken
         val geometryEpoch = synchronized(evReceiptLock) { videoGeometryEpoch }
         lastProtocolPongAtMs = 0L
@@ -233,7 +266,9 @@ class AasdkSession(
                         com.openautolink.app.diagnostics.EvTelemetryRecorder.instance.gap(owner, "phone_disconnected")
                     }
                 }
-                this@AasdkSession.onSessionStopped(reason)
+                if (stream == null || nativeTransport.retire(stream)) {
+                    this@AasdkSession.onSessionStopped(reason)
+                }
             }
             override fun onNavigationStatus(status: Int) {
                 synchronized(evReceiptLock) {
@@ -337,24 +372,43 @@ class AasdkSession(
     @Volatile private var _tcpConnector: TcpConnector? = null
     /** Serializes connector ownership, socket handoff, and synchronous teardown. */
     private val connectionStartLock = Any()
+    private var tcpConnectorWppPeer: String? = null // protected by connectionStartLock
 
     /** WPP inbound fallback while no companion-proxy endpoint has been selected. */
     @Volatile
     private var _wppServer: com.openautolink.app.transport.hotspot.WppTcpServer? = null
-    /** Frozen once, before start. Null preserves Companion and all existing recovery. */
-    internal var directWppPeerIpv4: String? = null
-    @Volatile private var directWppInvitedServer: com.openautolink.app.transport.hotspot.WppTcpServer? = null
+    /** Frozen before start; the two WPP routes never poll each other's sockets or addresses. */
+    internal var directWppEnabled = false
+    private class DirectPeerOffer(val endpoint: InetSocketAddress, val address: String)
+    private var directPeerOffer: DirectPeerOffer? = null // protected by connectionStartLock
+    private val directWpp = com.openautolink.app.transport.hotspot.DirectWppTransport(
+        scope = scope,
+        now = android.os.SystemClock::elapsedRealtime,
+        network = { com.openautolink.app.transport.WppInterfacePolicy.liveInterfaceIpv4(wppInterfaceName) },
+        permitted = { directWppEnabled && !explicitStop && wirelessPermitted() },
+        accepted = { socket, current ->
+            synchronized(connectionStartLock) {
+                val offer = directPeerOffer?.takeIf { it.endpoint == socket.localSocketAddress }
+                // current() qualifies this exact attempt/epoch even if its port was reused.
+                if (offer == null || !current() || transportPipe != null) false
+                else {
+                    OalLog.i(TAG, "Direct WPP: scoped offered socket accepted — starting AASDK")
+                    com.openautolink.app.transport.hotspot.WppTcpServer.tuneSocket(socket)
+                    handleConnection(socket, offer.address, current)
+                    transportPipe != null
+                }
+            }
+        },
+    )
 
-    internal fun directWppListener(): java.net.InetSocketAddress? {
-        val server = _wppServer ?: return null
-        val endpoint = server.liveEndpoint() ?: return null
-        val peer = directWppPeerIpv4 ?: return null
-        val current = com.openautolink.app.transport.WppInterfacePolicy.liveInterfaceIpv4(wppInterfaceName) ?: return null
-        if (endpoint.address.hostAddress != current.address || current.address == peer ||
-            current.prefixLength !in 1..30 || !com.openautolink.app.transport.WppInterfacePolicy.isPeerOnSelectedSubnet(
-                current.address, peer, current.prefixLength) || _wppServer !== server || !wirelessPermitted()) return null
-        directWppInvitedServer = server
-        return endpoint
+    internal fun directWppListener(phoneBtAddress: String, ownerCurrent: () -> Boolean): com.openautolink.app.transport.bluetooth.DirectWppOffer? {
+        val peerCurrent = com.openautolink.app.transport.bluetooth.VehiclePhoneWppGate.process.admit(phoneBtAddress) ?: return null
+        return synchronized(connectionStartLock) {
+            if (transportPipe != null) return@synchronized null
+            directWpp.prepare { ownerCurrent() && peerCurrent() }?.also {
+                directPeerOffer = DirectPeerOffer(it.endpoint, phoneBtAddress)
+            }
+        }
     }
 
     // -- (A) Video frame-flow diagnostic counters --
@@ -397,7 +451,9 @@ class AasdkSession(
     @Volatile
     private var lastFailureWasProtocolError = false
 
-    private var transportPipe: AasdkTransportPipe? = null
+    private val nativeTransport = AasdkTransportOwnership()
+    private val transportPipe: AasdkTransportPipe? get() = nativeTransport.current()?.pipe
+    internal fun admittedWppPeer(): AdmittedWppPeer? = nativeTransport.current()?.wppPeer
     private val detachedUsbTransports =
         java.util.concurrent.ConcurrentHashMap.newKeySet<AasdkTransportPipe>()
 
@@ -433,12 +489,12 @@ class AasdkSession(
     }
 
     private val wirelessPolicy by lazy { com.openautolink.app.data.AppPreferences.getInstance(context).projectionConnectionPolicy }
-    private var wirelessTicket: Long? = null
-    private fun wirelessPermitted() = wirelessPolicy.admits(wirelessTicket)
+    private var wirelessTicket: com.openautolink.app.transport.ProjectionConnectionPolicy.AaWirelessTicket? = null
+    private fun wirelessPermitted() = wirelessPolicy.admitsAndroidAuto(wirelessTicket)
 
     fun start() {
         if (transportMode != "usb") {
-            wirelessTicket = wirelessPolicy.wirelessTicket()
+            wirelessTicket = wirelessPolicy.aaWirelessTicket()
             if (!wirelessPermitted()) return
         }
         explicitStop = false
@@ -467,6 +523,13 @@ class AasdkSession(
      */
     private fun startWpp(recovery: Boolean = false) {
         if (!wirelessPermitted()) return
+        if (directWppEnabled) {
+            directWpp.start {
+                OalLog.i(TAG, "Direct WPP: selected interface ready for Bluetooth offers")
+                if (recovery) com.openautolink.app.transport.bluetooth.AaWirelessBtControl.readvertise()
+            }
+            return
+        }
         // Which side dials depends on which endpoint we advertised over Bluetooth.
         //
         //   companion loopback  -> the COMPANION is the server (it listens on 5277
@@ -488,12 +551,12 @@ class AasdkSession(
         // listening forever showing "searching for phone" while the phone showed
         // "connected". Discovery even found the phone; nothing acted on it,
         // because in WPP mode only the handshake triggers a dial.
-        if (recovery && directWppPeerIpv4 == null) {
+        if (recovery) {
             val known = com.openautolink.app.transport.bluetooth.AaWirelessBtControl
-                .withIdentityValidatedCompanion { address ->
+                .withIdentityValidatedCompanion { address, peerAddress ->
                     OalLog.i(TAG, "WPP recovery with a known companion at $address — dialling " +
                             "and refreshing SDP so Android Auto opens a replacement socket")
-                    startTcp(manualIp = address)
+                    startTcp(manualIp = address, wppPeerAddress = peerAddress)
                 }
             // One recovery owner performs exactly one refresh. If a companion is
             // known, its source-bound connector is started before publication. If
@@ -554,11 +617,7 @@ class AasdkSession(
                 }
             },
             bindInterfaceName = wppInterfaceName,
-            port = if (directWppPeerIpv4 == null) com.openautolink.app.transport.hotspot.WppTcpServer.DEFAULT_PORT else 7000,
             admissionCheck = ::wirelessPermitted,
-            inboundPeerAllowed = { address ->
-                directWppPeerIpv4?.let { it == address && directWppInvitedServer === server } ?: true
-            },
         )
         _wppServer = server
         server.start()
@@ -567,12 +626,14 @@ class AasdkSession(
     /** Wait until WPP has a real selected-interface listener before admission. */
     suspend fun awaitWppTransportReady(): Boolean {
         if (transportMode != "wpp") return true
+        if (directWppEnabled) return directWpp.awaitReady()
         return _wppServer?.awaitBound() == true
     }
 
     /** Resolve a pending bind wait before a lifecycle replacement queues on its mutex. */
     fun cancelPendingWppTransportStart(reason: String) {
         if (transportMode != "wpp") return
+        directWpp.stop()
         val server = _wppServer ?: return
         OalLog.i(TAG, "Cancelling WPP transport start before $reason")
         server.stop()
@@ -614,13 +675,15 @@ class AasdkSession(
     @Volatile
     private var selfInflictedTeardown = false
 
-    fun dialCompanion(ip: String) {
-        if (directWppPeerIpv4 != null || !wirelessPermitted()) return
+    // Manual IP-only dials remain supported but cannot assert Bluetooth ownership.
+    fun dialCompanion(ip: String, peerAddress: String? = null) = synchronized(connectionStartLock) {
+        if (directWppEnabled || explicitStop || !wirelessPermitted()) return@synchronized
+        if (transportMode == "wpp" && transportPipe != null) return@synchronized
         // The ignition-cycle simulation holds the session down deliberately;
         // reconnecting mid-window makes the test meaningless.
         if (com.openautolink.app.transport.bluetooth.AaWirelessBtControl.simulatedIgnitionOff) {
             OalLog.i(TAG, "Ignition simulation is in its off window — not dialling $ip")
-            return
+            return@synchronized
         }
         // Refuse only a same-target dial that is genuinely in flight. An active
         // connector can also be an endless retry to a phone that has left the car;
@@ -629,10 +692,11 @@ class AasdkSession(
         // permanent and is why Liz's reachable companion was ignored all day.
         val existing = _tcpConnector
         val existingIsActive = existing?.isActive == true
-        if (companionDialState.shouldIgnoreActiveDial(ip, existingIsActive)) {
+        if (companionDialState.shouldIgnoreActiveDial(ip, existingIsActive) &&
+            (transportMode != "wpp" || tcpConnectorWppPeer.equals(peerAddress, ignoreCase = true))) {
             OalLog.i(TAG, "Already dialling $ip — ignoring the same-target request while " +
                     "that connector is still active")
-            return
+            return@synchronized
         }
         // A live native session outranks a fresh handshake asking us to dial.
         //
@@ -652,7 +716,7 @@ class AasdkSession(
         if (companionDialState.shouldIgnoreRedial(ip, transportPipe != null)) {
             OalLog.i(TAG, "Already connected to $ip — ignoring the re-dial from " +
                     "this handshake rather than tearing down a live session")
-            return
+            return@synchronized
         }
         if (existing != null) {
             if (existingIsActive) {
@@ -665,13 +729,14 @@ class AasdkSession(
         OalLog.i(TAG, "Companion at $ip — dialling its proxy now (companion is the server)")
         _wppServer?.stop()
         _wppServer = null
-        startTcp(manualIp = ip)
+        startTcp(manualIp = ip, wppPeerAddress = peerAddress)
     }
 
-    private fun startTcp(manualIp: String? = null) {
+    private fun startTcp(manualIp: String? = null, wppPeerAddress: String? = null) {
         if (!wirelessPermitted()) return
         OalLog.i(TAG, "Starting TCP connector (hotspot or WPP companion-proxy transport)")
         synchronized(connectionStartLock) {
+            if (transportMode == "wpp" && (explicitStop || transportPipe != null)) return
             // Record at the common ownership boundary. WPP restart calls startTcp()
             // directly, so recording only in dialCompanion() leaves the guard stale.
             companionDialState.recordStartTcpTarget(manualIp)
@@ -693,7 +758,7 @@ class AasdkSession(
                                 runCatching { tcpSocket.close() }
                             } else {
                                 OalLog.i(TAG, "TCP socket ready — starting aasdk native session")
-                                handleConnection(tcpSocket)
+                                handleConnection(tcpSocket, wppPeerAddress)
                             }
                         }
                     }
@@ -728,6 +793,7 @@ class AasdkSession(
             // An explicit dial target wins over the configured manual IP.
             connector.manualIp = manualIp ?: manualIpAddress
             _tcpConnector = connector
+            tcpConnectorWppPeer = wppPeerAddress
             connector.start()
         }
     }
@@ -791,17 +857,15 @@ class AasdkSession(
                 _connectionState.value = ConnectionState.DISCONNECTED
                 return
             }
-            transportPipe = pipe
-
             try {
                 resetSelectedVideoGeometry()
                 nativeSessionGeneration.set(AasdkNative.nativeCreateSession())
                 primeDesiredHeadUnitMuteOnNativeSession()
+                check(nativeTransport.admit(AasdkTransportOwnership.Stream(pipe, null, nativeSessionGeneration.get())))
                 AasdkNative.nativeStartSession(pipe, telemetryCallback(), sdrConfig)
             } catch (e: Exception) {
                 OalLog.e(TAG, "Native session start failed (USB): ${e.message}")
-                pipe.close()
-                transportPipe = null
+                closeFailedNativeStart(pipe)
                 _connectionState.value = ConnectionState.DISCONNECTED
             }
         }
@@ -816,7 +880,7 @@ class AasdkSession(
             OalLog.i(TAG, "Active USB pipe detached — closing transport before native stop")
             explicitStop = true
             try {
-                transportPipe = NativeTransportTeardown.closePipeBeforeNativeStop(transportPipe) {
+                nativeTransport.stop {
                     AasdkNative.nativeStopSession()
                 }
                 detachedUsbTransports.remove(pipe)
@@ -831,9 +895,20 @@ class AasdkSession(
             }
         }
 
-    private fun handleConnection(socket: Socket) {
+    private fun closeFailedNativeStart(pipe: AasdkTransportPipe) {
+        val stream = nativeTransport.current()?.takeIf { it.pipe === pipe }
+        if (stream != null) nativeTransport.retire(stream) else pipe.close()
+    }
+
+    private fun handleConnection(socket: Socket) = handleConnection(socket, wppPeerAddress = null)
+
+    private fun handleConnection(socket: Socket, wppPeerAddress: String?, directCurrent: () -> Boolean = { true }) {
         synchronized(connectionStartLock) {
-        if (!wirelessPermitted()) { runCatching { socket.close() }; return }
+        if (!wirelessPermitted() || !directCurrent() ||
+            (transportMode == "wpp" && (explicitStop || transportPipe != null))) {
+            runCatching { socket.close() }
+            return
+        }
         _connectionState.value = ConnectionState.CONNECTING
 
         // Say goodbye to the phone before replacing a live native session.
@@ -875,35 +950,43 @@ class AasdkSession(
         // decoder-created hook never fires — and the reused decoder has no
         // surface after the old one was destroyed. Measured: video ran at 41fps
         // for 25s into a decoder with nothing to render to.
-        if (onNativeSessionStarting?.invoke() == false || !wirelessPermitted()) {
+        if (!directCurrent() || onNativeSessionStarting?.invoke() == false || !wirelessPermitted() || !directCurrent()) {
             OalLog.i(TAG, "TCP native start rejected by session owner")
             runCatching { socket.close() }
             _connectionState.value = ConnectionState.DISCONNECTED
             return
         }
 
-        transportPipe = AasdkTransportPipe(input, output)
+        val pipe = AasdkTransportPipe(input, output)
 
         try {
             resetSelectedVideoGeometry()
             nativeSessionGeneration.set(AasdkNative.nativeCreateSession())
             primeDesiredHeadUnitMuteOnNativeSession()
-            startWirelessNative(transportPipe!!)
+            val peer = wppPeerAddress.takeIf { transportMode == "wpp" }
+            val stream = AasdkTransportOwnership.Stream(pipe, peer, nativeSessionGeneration.get())
+            startWirelessNative(stream, directCurrent)
         } catch (e: Exception) {
             OalLog.e(TAG, "Native session start failed: ${e.message}")
-            transportPipe?.close()
-            transportPipe = null
+            closeFailedNativeStart(pipe)
             _connectionState.value = ConnectionState.DISCONNECTED
         }
         }
     }
 
-    private fun startWirelessNative(pipe: AasdkTransportPipe) {
+    private fun startWirelessNative(stream: AasdkTransportOwnership.Stream, directCurrent: () -> Boolean) {
+        fun startNative(callback: AasdkSessionCallback, config: AasdkSdrConfig) {
+            // Optional-host preparation can take time. Recheck the direct offer
+            // after it, before JNI gets the pipe.
+            check(wirelessPermitted() && directCurrent() && (transportMode != "wpp" || !explicitStop))
+            check(nativeTransport.admit(stream))
+            AasdkNative.nativeStartSession(stream.pipe, callback, config)
+        }
         val admission = wirelessSecondaryAdmission.also { wirelessSecondaryAdmission = null }
         val selected = sdrConfig
         synchronized(secondaryStartLock) { secondaryStart = null }
         if (admission == null || selected.secondaryOffers.isEmpty()) {
-            AasdkNative.nativeStartSession(pipe, telemetryCallback(selected), selected)
+            startNative(telemetryCallback(selected, stream = stream), selected)
             return
         }
         // Native create may have waited for the old session. Reserve this exact replacement
@@ -921,14 +1004,14 @@ class AasdkSession(
                 selected.withSecondaryOffers(start.committed)
             }
             sdrConfig = committed
-            val callback = telemetryCallback(committed, start)
+            val callback = telemetryCallback(committed, start, stream)
             val owner = checkNotNull(secondaryNativeOwner)
             val revokedBeforeCallback = synchronized(secondaryStartLock) {
                 start.owner = owner
                 start.committed.map { it.channelId }.filter { it in start.retired }
             }
             revokedBeforeCallback.forEach { retireManagedSecondary(it, owner) }
-            AasdkNative.nativeStartSession(pipe, callback, committed)
+            startNative(callback, committed)
             started = true
         } finally {
             if (!started) synchronized(secondaryStartLock) { if (secondaryStart === start) secondaryStart = null }
@@ -954,6 +1037,7 @@ class AasdkSession(
      */
     fun shutdownGracefully(reason: String, timeoutMs: Int) {
         explicitStop = true
+        directWpp.stop()
         OalLog.i(TAG, "Graceful shutdown requested (reason=$reason, timeout=${timeoutMs}ms)")
         cancelPendingReconnect("graceful shutdown")
         AasdkNative.nativeShutdownGracefully(reason, timeoutMs)
@@ -963,6 +1047,7 @@ class AasdkSession(
         beginEvTelemetryGeneration()
         closeAudioLifecycle()
         explicitStop = true
+        directWpp.stop()
         OalLog.i(TAG, "Stopping aasdk session")
         cancelPendingReconnect("explicit stop")
         synchronized(connectionStartLock) {
@@ -972,7 +1057,7 @@ class AasdkSession(
             _wppServer = null
             _usbConnectionManager?.stop()
             _usbConnectionManager = null
-            transportPipe = NativeTransportTeardown.closePipeBeforeNativeStop(transportPipe) {
+            nativeTransport.stop {
                 OalLog.i(TAG, "Transport pipe closed — stopping native session")
                 AasdkNative.nativeStopSession()
                 OalLog.i(TAG, "Native session stop completed after transport close")
@@ -1000,6 +1085,7 @@ class AasdkSession(
             // later — we're doing the restart ourselves immediately. Without this
             // both reconnects race and one fails with "Native session start failed".
             explicitStop = true
+            directWpp.stop()
             cancelPendingReconnect("force reconnect")
             synchronized(connectionStartLock) {
                 _tcpConnector?.stop()
@@ -1008,7 +1094,7 @@ class AasdkSession(
                 _wppServer = null
                 _usbConnectionManager?.stop()
                 _usbConnectionManager = null
-                transportPipe = NativeTransportTeardown.closePipeBeforeNativeStop(transportPipe) {
+                nativeTransport.stop {
                     OalLog.i(TAG, "Transport pipe closed — stopping native session")
                     AasdkNative.nativeStopSession()
                     OalLog.i(TAG, "Native session stop completed after transport close")
@@ -1027,7 +1113,7 @@ class AasdkSession(
                     // falls through to the gateway heuristic and dials the house
                     // router.
                     val known = com.openautolink.app.transport.bluetooth
-                        .AaWirelessBtControl.withIdentityValidatedCompanion { address ->
+                        .AaWirelessBtControl.withIdentityValidatedCompanion { address, _ ->
                             startTcp(manualIp = address)
                         }
                     if (known == null) startTcp(manualIp = null)
@@ -1181,9 +1267,6 @@ class AasdkSession(
     override fun onSessionStopped(reason: String) {
         OalLog.i(TAG, "AA session stopped: $reason")
         _vehicleEnergyForecast.value = null
-        // Clean up dead transport
-        transportPipe?.close()
-        transportPipe = null
 
         // Phone-initiated user exit (Exit button in AA app launcher) — treat
         // as an explicit stop so the auto-reconnect path below is skipped.
@@ -1248,7 +1331,7 @@ class AasdkSession(
                             //     Connecting to 192.168.0.1:5277 (gateway)  x10
                             // The companion is never at the gateway in WPP mode.
                             val known = com.openautolink.app.transport.bluetooth
-                                .AaWirelessBtControl.withIdentityValidatedCompanion { address ->
+                                .AaWirelessBtControl.withIdentityValidatedCompanion { address, _ ->
                                     startTcp(manualIp = address)
                                 }
                             if (known == null) startTcp(manualIp = null)

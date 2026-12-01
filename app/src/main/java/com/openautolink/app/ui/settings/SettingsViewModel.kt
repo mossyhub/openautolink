@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.openautolink.app.data.AppPreferences
+import com.openautolink.app.data.PhoneProjectionMode
 import com.openautolink.app.data.EvReceiverField
 import com.openautolink.app.data.ClusterOutputPreferences
 import com.openautolink.app.cluster.ClusterDisplayMode
@@ -16,8 +17,9 @@ import com.openautolink.app.data.CarPlayPairedPhone
 import com.openautolink.carplaylab.SavedWifiPassword as EncryptedSavedWifiPassword
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import com.openautolink.app.transport.bluetooth.WppConfigBtServer
+
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,6 +34,8 @@ import java.io.IOException
 
 data class SettingsUiState(
     val directTransport: String = AppPreferences.DEFAULT_DIRECT_TRANSPORT,
+    val androidAutoEnabled: Boolean = true,
+    val askAtStartup: Boolean = false,
     val hotspotSsid: String = AppPreferences.DEFAULT_HOTSPOT_SSID,
     val hotspotPassword: String = AppPreferences.DEFAULT_HOTSPOT_PASSWORD,
     /** AP BSSID advertised to the phone in WPP mode. */
@@ -234,32 +238,39 @@ internal suspend fun applySettingsAndRestart(
 }
 
 /** Incomplete setup is saveable; malformed entered values are not. Readiness is separate. */
-internal fun carPlayEditError(settings: CarPlaySettings): String? = when {
-    com.openautolink.carplaylab.media.CarPlayDockPosition.entries.none { it.id == settings.dockPosition } ->
-        "Choose Automatic, Bottom or Driver side for the CarPlay status bar in Display."
-    settings.networkFamily !in setOf("auto", "ipv4", "ipv6") -> "Choose Auto, IPv4 or IPv6 in Connection."
-    settings.apSecurity !in setOf("wpa2", "wpa3") -> "Choose WPA2 or WPA3 in Connection."
-    !(settings.apFrequencyMhz == 2484 ||
-        settings.apFrequencyMhz in 2412..2472 && (settings.apFrequencyMhz - 2407) % 5 == 0 ||
-        settings.apFrequencyMhz in 5000..5900 && settings.apFrequencyMhz % 5 == 0) ->
-        "Enter a supported AP frequency in MHz in Connection."
-    settings.sharedWifiOverride && settings.peerAddress.isEmpty() -> "Shared LAN requires an explicit numeric phone IP in Connection."
-    settings.peerAddress.isNotEmpty() && !com.openautolink.app.data.CarPlaySettingsPolicy.configuredEndpoint(settings.peerAddress, settings) ->
-        "Enter a numeric phone IP matching the family and interface in Connection."
-    settings.localAddress.isNotEmpty() && !com.openautolink.app.data.CarPlaySettingsPolicy.configuredEndpoint(settings.localAddress, settings) ->
-        "Enter an exact numeric local address matching the family and interface in Connection."
-    listOf(settings.phoneAddress).any {
-        it.isNotEmpty() && (!it.matches(Regex("([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")) || it == "02:00:00:00:00:00")
-    } -> "Choose a paired phone or correct the Bluetooth address in Connection."
-    com.openautolink.app.data.CarPlayReceiverAddressPolicy.canonicalOrNull(settings.receiverAddress) == null ->
-        "Enter the head unit's real Bluetooth address in CarPlay settings."
-    settings.videoError() != null -> settings.videoError()
-    settings.widthPhysicalMm !in com.openautolink.carplaylab.media.CarPlayDisplayPreferences.PHYSICAL_WIDTHS_MM ||
-        settings.physicalWidthDraft?.let { it != settings.widthPhysicalMm.toString() } == true ->
-        "Enter a whole number from 100 to 400 for UI calibration in Display."
-    else -> settings.evAverageDcChargeError() ?: settings.evConnectorError()
+internal fun carPlayEditError(settings: CarPlaySettings): String? {
+    if (settings.connectionMode == "wireless" && settings.enabled &&
+        com.openautolink.app.data.CarPlayReceiverAddressPolicy.canonicalOrNull(settings.receiverAddress) == null) {
+        return "Enter the head unit's real Bluetooth address in CarPlay settings."
+    }
+    if (settings.receiverAddress.isNotBlank() &&
+        com.openautolink.app.data.CarPlayReceiverAddressPolicy.canonicalOrNull(settings.receiverAddress) == null) {
+        return "Enter a valid head unit Bluetooth address in CarPlay settings."
+    }
+    return when {
+        com.openautolink.carplaylab.media.CarPlayDockPosition.entries.none { it.id == settings.dockPosition } ->
+            "Choose Automatic, Bottom or Driver side for the CarPlay status bar in Display."
+        settings.networkFamily !in setOf("auto", "ipv4", "ipv6") -> "Choose Auto, IPv4 or IPv6 in Connection."
+        settings.apSecurity !in setOf("wpa2", "wpa3") -> "Choose WPA2 or WPA3 in Connection."
+        !(settings.apFrequencyMhz == 2484 ||
+            settings.apFrequencyMhz in 2412..2472 && (settings.apFrequencyMhz - 2407) % 5 == 0 ||
+            settings.apFrequencyMhz in 5000..5900 && settings.apFrequencyMhz % 5 == 0) ->
+            "Enter a supported AP frequency in MHz in Connection."
+        settings.sharedWifiOverride && settings.peerAddress.isEmpty() -> "Shared LAN requires an explicit numeric phone IP in Connection."
+        settings.peerAddress.isNotEmpty() && !com.openautolink.app.data.CarPlaySettingsPolicy.configuredEndpoint(settings.peerAddress, settings) ->
+            "Enter a numeric phone IP matching the family and interface in Connection."
+        settings.localAddress.isNotEmpty() && !com.openautolink.app.data.CarPlaySettingsPolicy.configuredEndpoint(settings.localAddress, settings) ->
+            "Enter an exact numeric local address matching the family and interface in Connection."
+        listOf(settings.phoneAddress).any {
+            it.isNotEmpty() && (!it.matches(Regex("([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")) || it == "02:00:00:00:00:00")
+        } -> "Choose a paired phone or correct the Bluetooth address in Connection."
+        settings.videoError() != null -> settings.videoError()
+        settings.widthPhysicalMm !in com.openautolink.carplaylab.media.CarPlayDisplayPreferences.PHYSICAL_WIDTHS_MM ||
+            settings.physicalWidthDraft?.let { it != settings.widthPhysicalMm.toString() } == true ->
+            "Enter a whole number from 100 to 400 for UI calibration in Display."
+        else -> settings.evAverageDcChargeError() ?: settings.evConnectorError()
+    }
 }
-
 class SettingsViewModel @JvmOverloads constructor(
     application: Application,
     displayOfferStore: com.openautolink.app.carplay.CarPlayDisplayOfferStore = com.openautolink.app.carplay.CarPlayDisplayOfferStore.PROCESS,
@@ -269,7 +280,6 @@ class SettingsViewModel @JvmOverloads constructor(
 
 
     private val preferences = AppPreferences.getInstance(application)
-    private val wppConfigServer = WppConfigBtServer(application, viewModelScope)
     private data class SafeAreaDraft(val top: Int, val bottom: Int, val left: Int, val right: Int)
     private val safeAreaDraft = MutableStateFlow<SafeAreaDraft?>(null)
 
@@ -279,41 +289,49 @@ class SettingsViewModel @JvmOverloads constructor(
         safeAreaDraft.compareAndSet(draft, null)
     }
 
-    data class WppDirectDraft(val enabled: Boolean = false, val peer: String = "")
-    private val wppDirectEdit = MutableStateFlow<WppDirectDraft?>(null)
-    val wppDirectDraft = combine(preferences.wppDirectPeerIpv4, wppDirectEdit) { saved, edit ->
-        edit ?: WppDirectDraft(saved.isNotEmpty(), saved)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, WppDirectDraft())
+    private val commonWifiDraftRevision = MutableStateFlow(0)
+    private val commonWifiMutex = Mutex()
+    private val commonSsidEdit = MutableStateFlow<String?>(null)
+    private val savedCommonWifiPassword = preferences.hotspotPassword.stateIn(
+        viewModelScope, SharingStarted.Eagerly, AppPreferences.DEFAULT_HOTSPOT_PASSWORD,
+    )
+    private var commonPasswordDraft: String? = null
+    val commonWifiDraftReady = combine(preferences.hotspotSsid, savedCommonWifiPassword, preferences.carPlaySettings) { _, _, _ -> true }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val commonWifiSsidDraft = combine(preferences.hotspotSsid, preferences.carPlaySettings, commonSsidEdit, commonWifiDraftRevision) { aaSsid, carPlay, editedSsid, _ ->
+        editedSsid ?: aaSsid.ifBlank { carPlay.ssid }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
-    fun updateWppDirectEnabled(enabled: Boolean) {
-        if (!settingsEditsBlocked) wppDirectEdit.value = wppDirectDraft.value.copy(enabled = enabled)
+    fun updateCommonWifiSsid(ssid: String) {
+        if (settingsEditsBlocked || ssid.length > 32) return
+        commonSsidEdit.value = ssid
+        updateCarPlayDraft { it.copy(ssid = ssid) }
     }
 
-    fun updateWppDirectPeer(peer: String) {
-        if (!settingsEditsBlocked && peer.length <= 15) {
-            wppDirectEdit.value = wppDirectDraft.value.copy(peer = peer)
+    fun updateCommonWifiPassword(password: String) {
+        if (settingsEditsBlocked || password.length > 63) return
+        commonPasswordDraft = password
+        carPlayDraft.setPassword(password.takeIf { it.isNotEmpty() })
+    }
+
+    private suspend fun persistCommonWifiDraft() = commonWifiMutex.withLock {
+        val ssid = commonSsidEdit.value
+        val password = commonPasswordDraft?.takeIf { it.isNotEmpty() }
+        if (ssid != null || password != null) {
+            preferences.setCommonWifi(ssid, password)
         }
+        if (ssid != null) commonSsidEdit.compareAndSet(ssid, null)
+        commonPasswordDraft = null
+        commonWifiDraftRevision.value++
     }
 
-    private suspend fun persistWppDirectDraft() {
-        val draft = wppDirectEdit.value ?: return
-        preferences.setWppDirectPeerIpv4(if (draft.enabled) draft.peer.trim() else "")
-        wppDirectEdit.compareAndSet(draft, null)
-    }
+
 
     private val wiredOnlyEdit = MutableStateFlow<Boolean?>(null)
-    private var wiredOnlyChangedBySave = false
-    fun consumeWiredOnlySaveChange(): Boolean = wiredOnlyChangedBySave.also { wiredOnlyChangedBySave = false }
-    private suspend fun persistWiredOnlyDraft() {
-        val enabled = wiredOnlyEdit.value ?: return
-        val previous = preferences.wiredOnly.first()
-        preferences.setWiredOnly(enabled)
-        if (enabled) wppConfigServer.stop()
-        wiredOnlyChangedBySave = wiredOnlyChangedBySave || previous != enabled
-        wiredOnlyEdit.value = null
-    }
     val wiredOnly = combine(preferences.wiredOnly, wiredOnlyEdit) { saved, draft -> draft ?: saved }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private var wiredOnlyChangedBySave = false
+    fun consumeWiredOnlySaveChange(): Boolean = wiredOnlyChangedBySave.also { wiredOnlyChangedBySave = false }
     fun updateWiredOnly(enabled: Boolean) {
         if (!settingsEditsBlocked) wiredOnlyEdit.value = enabled
     }
@@ -421,18 +439,15 @@ class SettingsViewModel @JvmOverloads constructor(
             receipt.event("blocked", "failed", "loaded=${_clusterLoaded.value} busy=$settingsEditsBlocked")
             return@withContext false
         }
-        val directDraft = wppDirectEdit.value
-        if (directDraft?.enabled == true && com.openautolink.app.transport.WppInterfacePolicy.directPeerIpv4(directDraft.peer.trim()) == null) {
-            _carPlayApplyError.value = "Enter the Android phone’s hotspot IPv4 address in Connection."
-            return@withContext false
-        }
         if (!stageSecondaryPresentationForSave()) return@withContext false
         _clusterSaving.value = true
         var stage = "carplay"
         try {
-            val carPlaySaved = persistCarPlaySettings()
+            val carPlaySaved = persistCarPlaySettings(deferAdmission = true)
             receipt.event(stage, if (carPlaySaved) "success" else "failed")
             if (!carPlaySaved) return@withContext false
+            stage = "common-wifi"
+            persistCommonWifiDraft()
             stage = "secondary"
             val secondarySaved = secondaryDraft.commit { revision, edits ->
                 preferences.updateSecondaryDisplayPreferences(revision, edits)
@@ -454,30 +469,23 @@ class SettingsViewModel @JvmOverloads constructor(
             stage = "layout"
             if (commitLayoutDraft == null) {
                 receipt.event(stage, "unavailable", "acceptedEdits=false")
-                stage = "wired-only"
-                persistWiredOnlyDraft()
-                stage = "wpp-direct"
-                persistWppDirectDraft()
-                stage = "safe-area"
-                persistSafeAreaDraft()
-                receipt.event(stage, "success")
-                return@withContext true
+            } else {
+                val layoutSaved = try { commitLayoutDraft() }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { false }
+                receipt.event(stage, if (layoutSaved) "success" else "failed")
+                if (!layoutSaved) {
+                    _carPlayApplyError.value = "Cluster layout could not be saved. Try again."
+                    return@withContext false
+                }
             }
-            val layoutSaved = try { commitLayoutDraft() }
-                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                catch (_: Exception) { false }
-            receipt.event(stage, if (layoutSaved) "success" else "failed")
-            if (!layoutSaved) _carPlayApplyError.value = "Cluster layout could not be saved. Try again."
-            if (layoutSaved) {
-                stage = "wired-only"
-                persistWiredOnlyDraft()
-                stage = "wpp-direct"
-                persistWppDirectDraft()
-                stage = "safe-area"
-                persistSafeAreaDraft()
-                receipt.event(stage, "success")
-            }
-            layoutSaved
+            stage = "safe-area"
+            persistSafeAreaDraft()
+            receipt.event(stage, "success")
+            stage = "projection-admission"
+            val admissionSaved = persistProjectionAdmissionDraft()
+            receipt.event(stage, if (admissionSaved) "success" else "failed")
+            admissionSaved
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             _carPlayApplyError.value = "Save was interrupted. Draft retained; retry Save."
             receipt.event(stage, "cancelled")
@@ -490,6 +498,19 @@ class SettingsViewModel @JvmOverloads constructor(
     }
 
     // Shared, memory-only next-session draft. Reading it never starts either protocol.
+    private val phoneProjectionModeEdit = MutableStateFlow<PhoneProjectionMode?>(null)
+    private val askAtStartupEdit = MutableStateFlow<Boolean?>(null)
+    internal fun updateAskAtStartup(value: Boolean) {
+        if (!settingsEditsBlocked) askAtStartupEdit.value = value
+    }
+    private data class CarPlayConnectionEdit(val enabled: Boolean? = null, val transport: String? = null) {
+        val isEmpty: Boolean get() = enabled == null && transport == null
+        fun applyTo(settings: CarPlaySettings) = settings.copy(
+            enabled = enabled ?: settings.enabled,
+            connectionMode = transport ?: settings.connectionMode,
+        )
+    }
+    private val carPlayConnectionEdit = MutableStateFlow(CarPlayConnectionEdit())
     private val carPlayDraft = CarPlaySettingsDraft()
     private val carPlayDraftRevision = MutableStateFlow(0)
     private val _carPlaySettingsLoaded = MutableStateFlow(false)
@@ -497,7 +518,14 @@ class SettingsViewModel @JvmOverloads constructor(
     val carPlaySettings: StateFlow<CarPlaySettings> = combine(
         preferences.carPlaySettings.onEach { _carPlaySettingsLoaded.value = true },
         carPlayDraftRevision,
-    ) { latest, _ -> carPlayDraft.preview(latest) }.stateIn(
+        wiredOnlyEdit,
+        phoneProjectionModeEdit,
+        carPlayConnectionEdit,
+    ) { latest, _, wired, phones, connection ->
+        val draft = carPlayDraft.preview(connection.applyTo(latest))
+        draft.copy(enabled = phones?.carPlay ?: draft.enabled,
+            connectionMode = if (wired == false) "wireless" else draft.connectionMode)
+    }.stateIn(
         viewModelScope, SharingStarted.Eagerly, CarPlaySettings(),
     )
     private val carPlayMutation = Mutex()
@@ -547,6 +575,12 @@ class SettingsViewModel @JvmOverloads constructor(
         }
     }
 
+    internal fun updatePhoneProjectionMode(mode: PhoneProjectionMode) {
+        if (settingsEditsBlocked || !_carPlaySettingsLoaded.value) return
+        phoneProjectionModeEdit.value = mode
+        _carPlayApplyError.value = ""
+    }
+
     fun updateCarPlayEnabled(enabled: Boolean) {
         updateCarPlayDraft { it.copy(enabled = enabled) }
     }
@@ -592,33 +626,66 @@ class SettingsViewModel @JvmOverloads constructor(
         }
     }
 
-    /** Global Apply awaits persistence. Validation/save failure keeps the draft and overlay open. */
+    /** CarPlay-only editor commit; the shared Save always uses [commitSettings]. */
     suspend fun commitCarPlaySettings(): Boolean {
         if (settingsEditsBlocked) return false
         return persistCarPlaySettings()
     }
 
-    private suspend fun persistCarPlaySettings(): Boolean {
+    private fun carPlaySaveError(next: CarPlaySettings, wired: Boolean, qualifyVideo: Boolean): String? {
+        val error = carPlayEditError(if (wired) next.copy(connectionMode = "usb") else next)
+        if (error != null) return error
+        if (qualifyVideo && next.enabled && !next.usesWindowGeometry &&
+            !com.openautolink.carplaylab.media.CarPlayDisplayPolicy.isQualified(next.displayRequest())) {
+            return "This exact resolution and maximum FPS are not supported by the local decoder in Video."
+        }
+        return null
+    }
+
+    private suspend fun persistCarPlaySettings(deferAdmission: Boolean = false): Boolean {
         _carPlaySettingsSaving.value = true
         _carPlayApplyError.value = ""
         return try {
             kotlinx.coroutines.withContext(Dispatchers.IO) {
                 carPlayMutation.withLock {
                     var validationError: String? = null
+                    val mode = phoneProjectionModeEdit.value.takeIf { deferAdmission }
+                    val retained = if (deferAdmission) carPlayConnectionEdit.value else CarPlayConnectionEdit()
+                    var staged = retained
+                    val wired = wiredOnlyEdit.value
+                    val effectiveWired = wired ?: wiredOnly.value
+                    fun validate(next: CarPlaySettings, qualifyVideo: Boolean) {
+                        validationError = carPlaySaveError(next.copy(
+                            enabled = mode?.carPlay ?: next.enabled,
+                            connectionMode = if (wired == false) "wireless" else next.connectionMode,
+                        ), effectiveWired, qualifyVideo)
+                    }
+                    var wroteCarPlay = false
                     val saved = carPlayDraft.commit { merge, password ->
-                        preferences.updateCarPlaySettings(merge) { next ->
-                            validationError = carPlayEditError(next)
-                            if (validationError == null && next.enabled && !next.usesWindowGeometry) {
-                                val request = next.displayRequest()
-                                if (!com.openautolink.carplaylab.media.CarPlayDisplayPolicy.isQualified(request)) {
-                                    validationError = "This exact resolution and maximum FPS are not supported by the local decoder in Video."
-                                }
-                            }
+                        preferences.updateCarPlaySettings({ stored ->
+                            val next = merge(retained.applyTo(stored))
+                            validate(next, qualifyVideo = true)
                             check(validationError == null)
+                            if (deferAdmission) {
+                                // Keep the existing partial save for unrelated CarPlay fields.
+                                staged = CarPlayConnectionEdit(
+                                    next.enabled.takeIf { it != stored.enabled },
+                                    next.connectionMode.takeIf { it != stored.connectionMode },
+                                )
+                                next.copy(enabled = stored.enabled, connectionMode = stored.connectionMode)
+                            } else {
+                                next
+                            }
+                        }) {
                             if (password != null) EncryptedSavedWifiPassword(getApplication()).save(password)
                         }
+                        wroteCarPlay = true
                     }
-                    if (saved) {
+                    if (saved && !wroteCarPlay && deferAdmission && (mode != null || wired == false || !retained.isEmpty)) {
+                        validate(retained.applyTo(preferences.carPlaySettings.first()), qualifyVideo = mode != null || !retained.isEmpty)
+                    }
+                    if (saved && validationError == null) {
+                        if (deferAdmission) carPlayConnectionEdit.value = staged
                         carPlayDraftRevision.value++
                         _carPlayPasswordSaved.value = runCatching {
                             EncryptedSavedWifiPassword(getApplication()).load().isNotEmpty()
@@ -626,11 +693,56 @@ class SettingsViewModel @JvmOverloads constructor(
                     } else {
                         _carPlayApplyError.value = validationError ?: "CarPlay settings could not be saved. Check storage and try again."
                     }
-                    saved
+                    saved && validationError == null
                 }
             }
         } finally {
             _carPlaySettingsSaving.value = false
+        }
+    }
+
+    private suspend fun persistProjectionAdmissionDraft(): Boolean {
+        val phones = phoneProjectionModeEdit.value
+        val wired = wiredOnlyEdit.value
+        val aaTransport = directTransportEdit.value
+        val carPlay = carPlayConnectionEdit.value
+        val ask = askAtStartupEdit.value
+        if (phones == null && wired == null && aaTransport == null && ask == null && carPlay.isEmpty) return true
+
+        // A cancelled prerequisite never enters this last stage. Once admitted, finish the
+        // atomic write, process-policy publication and draft acknowledgement together.
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            var validationError: String? = null
+            val changed = try {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    preferences.saveProjectionAdmission(
+                        androidAuto = phones?.androidAuto, wired = wired, directTransport = aaTransport, askAtStartup = ask,
+                        transformCarPlay = { saved ->
+                            val next = carPlay.applyTo(saved)
+                            next.copy(enabled = phones?.carPlay ?: next.enabled)
+                        },
+                        validate = { next, effectiveWired ->
+                            if (phones != null || wired == false || !carPlay.isEmpty) {
+                                validationError = carPlaySaveError(next, effectiveWired,
+                                    qualifyVideo = phones != null || !carPlay.isEmpty)
+                                check(validationError == null)
+                            }
+                        },
+                    )
+                }
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException || validationError == null) throw failure
+                _carPlayApplyError.value = requireNotNull(validationError)
+                return@withContext false
+            }
+            wiredOnlyChangedBySave = wiredOnlyChangedBySave || changed
+            phoneProjectionModeEdit.value = null
+            askAtStartupEdit.value = null
+            wiredOnlyEdit.value = null
+            directTransportEdit.value = null
+            carPlayConnectionEdit.value = CarPlayConnectionEdit()
+            true
         }
     }
 
@@ -754,8 +866,6 @@ class SettingsViewModel @JvmOverloads constructor(
         AppPreferences.DEFAULT_GAL_VERSION,
     )
 
-    val wppConfigBtStatus: StateFlow<String> = wppConfigServer.status
-    val wppConfigBtAppliedConfig = wppConfigServer.appliedConfig
 
     private val _hotspotSsidOverride = MutableStateFlow(AppPreferences.DEFAULT_HOTSPOT_SSID)
     private val _hotspotPasswordOverride = MutableStateFlow(AppPreferences.DEFAULT_HOTSPOT_PASSWORD)
@@ -763,6 +873,10 @@ class SettingsViewModel @JvmOverloads constructor(
     private val _wppApInterfaceOverride = MutableStateFlow(AppPreferences.DEFAULT_WPP_AP_INTERFACE)
     private val _wppChannelMhzOverride = MutableStateFlow("")
     private val _directTransportOverride = MutableStateFlow(AppPreferences.DEFAULT_DIRECT_TRANSPORT)
+    private val directTransportEdit = MutableStateFlow<String?>(null)
+    private val directTransportPreview = combine(_directTransportOverride, directTransportEdit, wiredOnlyEdit) { saved, draft, wired ->
+        if (wired == false) AppPreferences.DIRECT_TRANSPORT_WPP else draft ?: saved
+    }
 
     private val seedIdrThresholds = preferences.seedIdrThresholds.stateIn(
         viewModelScope,
@@ -797,13 +911,15 @@ class SettingsViewModel @JvmOverloads constructor(
         uiState,
         _hotspotSsidOverride,
         _hotspotPasswordOverride,
-        _directTransportOverride,
+        directTransportPreview,
         _wppBssidOverride,
         _wppApInterfaceOverride,
         _wppChannelMhzOverride,
         galVersion,
         seedIdrThresholds,
         safeAreaDraft,
+        combine(preferences.projectionConnectionPolicy.state, phoneProjectionModeEdit) { saved, pending -> pending?.androidAuto ?: saved.androidAutoAllowed },
+        combine(preferences.projectionConnectionPolicy.state, askAtStartupEdit) { saved, pending -> pending ?: saved.askAtStartup },
     ) { arr ->
         val state = arr[0] as SettingsUiState
         val controlArea = arr[9] as SafeAreaDraft?
@@ -814,6 +930,8 @@ class SettingsViewModel @JvmOverloads constructor(
             safeAreaRight = controlArea?.right ?: state.safeAreaRight,
             hotspotSsid = arr[1] as String, hotspotPassword = arr[2] as String,
             directTransport = arr[3] as String, wppBssid = arr[4] as String,
+            androidAutoEnabled = arr[10] as Boolean,
+            askAtStartup = arr[11] as Boolean,
             wppApInterface = arr[5] as String,
             wppChannelMhz = arr[6] as String,
             galVersion = arr[7] as String,
@@ -923,16 +1041,11 @@ class SettingsViewModel @JvmOverloads constructor(
         viewModelScope.launch { preferences.setWppBssid(bssid) }
     }
 
-    fun startWppConfigListener() {
-        wppConfigServer.start()
-    }
-
-    fun stopWppConfigListener() {
-        wppConfigServer.stop()
-    }
 
     fun updateDirectTransport(transport: String) {
-        viewModelScope.launch { preferences.setDirectTransport(transport) }
+        if (settingsEditsBlocked) return
+        if (transport != AppPreferences.DIRECT_TRANSPORT_WPP && transport != AppPreferences.DIRECT_TRANSPORT_USB) return
+        directTransportEdit.value = transport
     }
 
     fun updateHotspotSsid(ssid: String) {
@@ -1001,6 +1114,12 @@ class SettingsViewModel @JvmOverloads constructor(
 
     fun updateMicSource(source: String) {
         saveAudio { preferences.setMicSource(source) }
+    }
+
+    fun updateCarPlayHotspotAudio(bluetoothMedia: Boolean) {
+        saveAudio {
+            preferences.updateCarPlaySettings(transform = { it.copy(hotspotBluetoothAudio = bluetoothMedia) })
+        }
     }
 
     fun updateBtMacOverride(mac: String) {
@@ -1214,10 +1333,6 @@ class SettingsViewModel @JvmOverloads constructor(
         viewModelScope.launch { preferences.setManualIpAddress(address) }
     }
 
-    override fun onCleared() {
-        wppConfigServer.stop()
-        super.onCleared()
-    }
 
     /** Reconnect the AA session with current settings. Called from Settings "Save changes". */
     fun saveAndReconnect() {

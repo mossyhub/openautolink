@@ -178,7 +178,7 @@ class CompanionIdentityPolicyTest {
     }
 
     @Test
-    fun `bluetooth endpoint resolution carries and enforces remote device identity`() {
+    fun `direct resolution carries Bluetooth identity and historical relay completion still checks its receipt`() {
         val server = projectFile(
             "app/src/main/java/com/openautolink/app/transport/bluetooth/AaWirelessBtServer.kt",
         ).readText()
@@ -197,7 +197,8 @@ class CompanionIdentityPolicyTest {
         assertTrue(control.contains("private val phoneClaimLock = Any()"))
         assertTrue(control.contains("private var phoneClaimGeneration = 0L"))
         assertTrue(control.contains("claimGeneration = claimPhoneForHandshake("))
-        assertTrue(control.contains("phoneClaimStillOwned(phoneBtAddress, claimGeneration)"))
+        assertTrue(control.contains("phoneClaimStillOwned(attempt.phoneBtAddress, attempt.claimGeneration)"))
+        assertTrue(control.contains("activePhoneBt.equals(phoneBtAddress, ignoreCase = true)"))
         assertTrue(control.contains("val claimGeneration: Long"))
         assertTrue(session.contains("withIdentityValidatedCompanion"))
         assertFalse(session.contains("identityValidatedCompanionIp()"))
@@ -207,9 +208,8 @@ class CompanionIdentityPolicyTest {
             .count { it == "\"wpp\" -> startWpp()" })
         assertEquals(2, session.windowed("\"wpp\" -> startWpp(recovery = true)".length)
             .count { it == "\"wpp\" -> startWpp(recovery = true)" })
-        // Resolution now reserves loopback without probing. The asynchronous
-        // completion is the identity-checked cache/dial transaction; global
-        // textual ordering relative to the matcher declaration is not its order.
+        // Historical relay completion remains identity-checked; production
+        // Bluetooth resolution no longer produces a relay attempt.
         val completion = control.substringAfter("private fun readvertiseForNewCompanionAddress(")
             .substringBefore("private data class BootstrapAttempt(")
         val matchIndex = completion.indexOf("if (!probeMatchesBluetoothOwner(")
@@ -219,7 +219,7 @@ class CompanionIdentityPolicyTest {
         assertTrue(completion.substring(matchIndex, cacheIndex).contains(
             "Ignoring late companion at ${'$'}host — identity belongs to another phone"))
         assertTrue(completion.substring(matchIndex, cacheIndex).contains("return"))
-        assertTrue(completion.contains("onCompanionSelected?.invoke(host)"))
+        assertTrue(completion.contains("onCompanionSelected?.invoke(host, attempt.phoneBtAddress)"))
     }
 
     private fun projectFile(relativePath: String): File {

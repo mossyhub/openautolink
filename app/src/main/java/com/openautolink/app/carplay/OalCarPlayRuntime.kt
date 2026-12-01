@@ -1,6 +1,7 @@
 package com.openautolink.app.carplay
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
@@ -25,7 +26,6 @@ import com.openautolink.carplaylab.network.CarPlayInterface
 import com.openautolink.carplaylab.network.CarPlayNetworkConfig
 import com.openautolink.carplaylab.network.CarPlayNetworkPolicy
 import com.openautolink.carplaylab.network.CarPlaySocketBinding
-import com.openautolink.carplaylab.network.WirelessEnrollmentConsentGate
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import com.shilapi.xcertplay.iap2.message.Iap2ControlMessages
 import com.shilapi.xcertplay.iap2.session.Iap2Session
@@ -35,7 +35,6 @@ import com.shilapi.xcertplay.transport.BluetoothRfcommDuplexStream
 import com.shilapi.xcertplay.transport.Iap2IdentificationClient
 import com.shilapi.xcertplay.transport.Iap2IdentificationConfig
 import com.shilapi.xcertplay.transport.Iap2WirelessIdentification
-import java.io.Closeable
 import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -66,7 +65,7 @@ class CarPlayRuntimeConfig(
  * Phone identity/authentication acceptance is established by the real iAP2 transcript each attempt.
  * Uses only the configured interface; ordinary-app vehicle ingress remains unverified.
  */
-class OalCarPlayRuntime(
+class OalCarPlayRuntime internal constructor(
     private val context: Context,
     private val config: CarPlayRuntimeConfig,
     private val surface: Surface,
@@ -77,6 +76,7 @@ class OalCarPlayRuntime(
     private val clusterOutput: OalCarPlayClusterOutput? = null,
     private val clusterSelection: com.openautolink.app.cluster.ClusterOutputSelection? = null,
     private val wirelessStartAdmission: () -> Boolean = { true },
+    private val preparedStartupLink: CarPlayStartupLink? = null,
 ) : CarPlayRuntime {
     private val displayOfferLease = displayOfferStore.begin()
     private val canceled = AtomicBoolean()
@@ -247,10 +247,31 @@ class OalCarPlayRuntime(
             status("CarPlay connection stage=$lastConnectionStage result=failed type=$type reason=$reason")
             throw failure
         } finally {
+            preparedStartupLink?.close()
             recordApStartupOutcome()
             displayOfferStore.retire(displayOfferLease)
         }
     }
+
+    @Suppress("MissingPermission")
+    private fun openBootstrapRfcomm(adapter: BluetoothAdapter, device: BluetoothDevice): BluetoothSocket {
+        val prepared = preparedStartupLink
+        if (prepared == null) adapter.cancelDiscovery()
+        connectionStage("rfcomm")
+        if (prepared != null) {
+            admitWireless()
+            // Transfer and installation share the runtime's existing resource fence. A supplied
+            // stale receipt must fail this attempt; falling back would redial after revocation.
+            return own { checkNotNull(prepared.take(device)) { "Prepared CarPlay startup link unavailable" } }
+        }
+        val socket = own { device.createRfcommSocketToServiceRecord(UUID.fromString(IAP2_PHONE_UUID)) }
+        val timeout = deadlines.schedule({ runCatching { socket.close() } }, 20, TimeUnit.SECONDS)
+        status("CarPlay RFCOMM connecting · timeout 20s")
+        admitWireless()
+        try { socket.connect() } finally { timeout.cancel(false) }
+        return socket
+    }
+
     @Suppress("MissingPermission", "DEPRECATION")
     private fun runConnection() {
         connectionStage("permissions")
@@ -261,8 +282,14 @@ class OalCarPlayRuntime(
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: error("Bluetooth unavailable")
         check(adapter.isEnabled)
         connectionStage("selected-bond")
-        val device = adapter.bondedDevices.singleOrNull { it.address == config.phoneAddress }
-            ?: error("Explicit selected bonded phone required")
+        val device = if (preparedStartupLink != null) {
+            adapter.getRemoteDevice(config.phoneAddress).also {
+                check(it.address == config.phoneAddress) { "Explicit selected bonded phone required" }
+            }
+        } else {
+            adapter.bondedDevices.singleOrNull { it.address == config.phoneAddress }
+                ?: error("Explicit selected bonded phone required")
+        }
         check(device.bondState == BluetoothDevice.BOND_BONDED)
         connectionStage("receiver-identity")
         require(config.receiverAddress.matches(Regex("[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}")))
@@ -344,13 +371,7 @@ class OalCarPlayRuntime(
             externalAccessoryProtocol = "com.openautolink.carplaylab",
         )
         admitWireless()
-        adapter.cancelDiscovery()
-        connectionStage("rfcomm")
-        val socket = own { device.createRfcommSocketToServiceRecord(UUID.fromString(IAP2_PHONE_UUID)) }
-        val timeout = deadlines.schedule({ runCatching { socket.close() } }, 20, TimeUnit.SECONDS)
-        status("CarPlay RFCOMM connecting · timeout 20s")
-        admitWireless()
-        try { socket.connect() } finally { timeout.cancel(false) }
+        val socket = openBootstrapRfcomm(adapter, device)
         status("CarPlay RFCOMM connected · authentication pending")
         admitWireless()
         val bootstrapStream = own { BluetoothRfcommDuplexStream(socket) { } }
@@ -422,34 +443,12 @@ class OalCarPlayRuntime(
         admitWireless()
         com.openautolink.carplaylab.metadata.CarPlayMetadataIdentification.bootstrapSubscriptions(Iap2ControlMessages.subscriptions())
             .forEach { admitWireless(); bootstrap.send(it, 5000) }
-        var selectedConsentRequest: Iap2Frame? = null
-        var selectedTransportNotification: Iap2Frame? = null
         connectionStage("enrollment")
-        // Every explicitly selected bootstrap can authorize a bounded enrollment window,
-        // including another phone when this receiver already remembers controllers.
-        // Existing trust is not consent: MFi above and the setup choice below remain required.
-        // The explicit OAL CarPlay enable/selection supplies accessory-side consent.
-        // Automatic setup also waits for the phone's wireless service request. The user's
-        // explicit joined-AP/numeric-peer fallback supplies the alternative setup choice.
-        // Neither path proactively discloses credentials or treats a generic bond as consent.
-        if (network.manualPeer == null) {
-            status("carplay-enrollment stage=awaiting-selected-bootstrap-request")
-            val consent = WirelessEnrollmentConsentGate()
-            val consentDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120)
-            while (selectedConsentRequest == null) {
-                admitWireless()
-                if (System.nanoTime() >= consentDeadline)
-                    throw CarPlayConnectionFailure(CarPlayFailureKind.WIRELESS_REQUEST_TIMEOUT, false)
-                val frame = bootstrap.recv(1000) ?: continue
-                if (frame.messageId == 0x4e0e) selectedTransportNotification = frame
-                if (consent.observe(frame)) selectedConsentRequest = frame
-            }
-        }
+        // Start the listener immediately so stored PairVerify trust can reconnect without
+        // waiting for another BT-side phone-selection receipt. Keep new PairSetup closed
+        // until this exact MFi-qualified bootstrap carries a real phone request.
         admitWireless()
-        projection.authorizeControllerEnrollment(120_000)
-        status(if (network.manualPeer == null)
-            "carplay-enrollment stage=authorized windowMs=120000 boundary=selected-bootstrap-request; first-client race remains possible"
-            else "carplay-enrollment stage=authorized windowMs=120000 boundary=explicit-manual-peer; first-client race remains possible")
+        projection.prepareWirelessListener()
         connectionStage("listener")
         // Shared IPv4 uses the same selected local address for receiver, offer and activation.
         try {
@@ -472,15 +471,21 @@ class OalCarPlayRuntime(
         val offer = EndpointOffer(config.ssid, password, channelNumber, security,
             network.advertisedAddresses,
             projection.port, projection.pairingId, projection.publicKeyHex)
-        projection.setRuntimeReply { frame -> if (wirelessStartsAllowed()) offer.replyTo(frame) else null }
-        val reply = offer.newReplyChannel()
-        // Constant-space retained request/transport notification, never proactive secret disclosure.
-        listOfNotNull(selectedConsentRequest, selectedTransportNotification).forEach { frame ->
-            reply(frame)?.let { response -> admitWireless(); bootstrap.send(response, 5000); status("CarPlay endpoint reply id=${frame.messageId} result=sent") }
+        val enrollmentGate = com.openautolink.carplaylab.network.WirelessEnrollmentConsentGate()
+        projection.setRuntimeReply { frame ->
+            if (wirelessStartsAllowed() && enrollmentGate.mayReplyTo(frame)) offer.replyTo(frame) else null
         }
+        val reply = offer.newReplyChannel()
+        // Service requests already queued by the phone are handled by the live
+        // bootstrap loop below after the real listener/port is available.
         network.manualPeer?.let { peer ->
             val binding = CarPlaySocketBinding(network.local, peer)
+            // Explicit numeric-peer recovery has already bound the socket and completed
+            // the selected Bluetooth/MFi bootstrap. It needs one bounded PairSetup grant
+            // before activation, but this is not consent to reply with Wi-Fi credentials.
             admitWireless()
+            projection.authorizeControllerEnrollment(120_000)
+            status("carplay-enrollment stage=authorized windowMs=120000 boundary=explicit-manual-peer")
             val activation = own { PhoneActivation(context, checkNotNull(peer.hostAddress), config.receiverAddress, binding, ::status) }
             admitWireless()
             activation.start()
@@ -530,7 +535,12 @@ class OalCarPlayRuntime(
                 continue
             }
             if (frame != null && wirelessStartsAllowed()) {
-                val response = reply(frame)
+                if (enrollmentGate.observe(frame) && network.manualPeer == null) {
+                    admitWireless()
+                    projection.authorizeControllerEnrollment(120_000)
+                    status("carplay-enrollment stage=authorized windowMs=120000 boundary=selected-bootstrap-request")
+                }
+                val response = if (enrollmentGate.mayReplyTo(frame)) reply(frame) else null
                 if (response != null && wirelessStartsAllowed()) { bootstrap.send(response, 5000); status("CarPlay endpoint reply id=${frame.messageId} result=sent") }
             }
             if (bootstrap.isClosed) {
@@ -560,10 +570,18 @@ class OalCarPlayRuntime(
         else snapshot.copy(presentationRendered = false)
     }
     override fun clusterTelemetrySnapshot(): CarPlayClusterStatus? = clusterOutput?.snapshot()
-    override fun cancel() { clusterOutput?.revoke(); canceled.set(true); displayOfferStore.retire(displayOfferLease); presentationWorker.shutdownNow(); receiver?.revokePendingAdmission() }
+    override fun cancel() {
+        clusterOutput?.revoke()
+        canceled.set(true)
+        preparedStartupLink?.revoke()
+        displayOfferStore.retire(displayOfferLease)
+        presentationWorker.shutdownNow()
+        receiver?.revokePendingAdmission()
+    }
     override fun requestVoiceAssistant(): Boolean = !canceled.get() && receiver?.requestVoiceAssistant() == true
     override fun close() = synchronized(closeLock) {
         cancel()
+        preparedStartupLink?.close()
         clusterOutput?.awaitRetirement()
         val retiring = synchronized(resourcesLock) { resources.toList().asReversed() }
         val closeFailures = java.util.IdentityHashMap<AutoCloseable, Exception>()
@@ -601,8 +619,8 @@ class OalCarPlayRuntime(
         synchronized(resourcesLock) { receiver = null; presentation = null }
         Unit
     }
-    private companion object {
-        const val IAP2_PHONE_UUID = "00000000-deca-fade-deca-deafdecacafe"
-        val diagnosticSessions = java.util.concurrent.atomic.AtomicLong()
+    companion object {
+        internal const val IAP2_PHONE_UUID = CARPLAY_IAP2_PHONE_UUID
+        private val diagnosticSessions = java.util.concurrent.atomic.AtomicLong()
     }
 }

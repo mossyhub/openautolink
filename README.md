@@ -13,9 +13,9 @@
 
 OpenAutoLink runs on the vehicle's **Android Automotive OS (AAOS)** head unit. Android Automotive is the car's operating system; **Android Auto and Apple CarPlay are the phone-projection experiences** that OAL receives. OAL does not replace the car's operating system.
 
-Android Auto and CarPlay share one app, with independent connection settings. **USB CarPlay is supported alongside wireless and USB Android Auto.** Wireless CarPlay remains available for development but is not working in the maintainer's vehicle.
+Android Auto and CarPlay share one app, with independent connection settings. **USB CarPlay is supported alongside wireless and USB Android Auto.** Wireless CarPlay has projected on the maintainer’s Blazer; hands-off wake and phone switching are still being validated.
 
-[Releases](https://github.com/mossyhub/openautolink/releases/latest) · [Installation](#installation) · [Android Auto setup](#android-auto-setup) · [CarPlay setup](#carplay-setup) · [Compatibility](docs/compatibility.md) · [Troubleshooting](docs/troubleshooting.md) · [XDA discussion](https://xdaforums.com/t/open-source-openautolink-wireless-android-auto-bridge-for-aaos-gm-evs.4785192/)
+[Releases](https://github.com/mossyhub/openautolink/releases/latest) · [Installation](#installation) · [Connection quick start](#quick-start-choose-your-connection-mode) · [Android Auto setup](#android-auto-setup) · [CarPlay setup](#carplay-setup) · [Compatibility](docs/compatibility.md) · [Troubleshooting](docs/troubleshooting.md) · [XDA discussion](https://xdaforums.com/t/open-source-openautolink-wireless-android-auto-bridge-for-aaos-gm-evs.4785192/)
 
 [![CI](https://github.com/mossyhub/openautolink/actions/workflows/ci.yml/badge.svg)](https://github.com/mossyhub/openautolink/actions/workflows/ci.yml)
 [![Release](https://github.com/mossyhub/openautolink/actions/workflows/release-apk.yml/badge.svg?event=release)](https://github.com/mossyhub/openautolink/releases/latest)
@@ -29,13 +29,27 @@ Android Auto and CarPlay share one app, with independent connection settings. **
 >
 > [Create your AAB](docs/build-aab.md) · [Internal Test installation](docs/install-gm.md) · [CarPlay authentication](docs/carplay-private-mfi-assets.md)
 
+## Quick start: choose your connection mode
+
+While parked, tap the **floating OAL button → Settings → Connection**.
+
+1. **Phones:** Choose **Android Auto**, **CarPlay**, or **Both**. This tells OAL which types of phones can project, not which individual phone to use.
+2. **How to connect:** Choose **Wireless & USB** to allow wireless without losing USB, or **USB only** to keep wireless discovery off without erasing wireless setup.
+3. If you chose **Both** and **Wireless & USB**, set **At startup** to **Connect automatically** or **Ask which phone to use**. Tap **Save changes**.
+
+![Connection quick start: choose Android Auto, CarPlay or Both; choose Wireless and USB or USB only; set startup behavior and save](docs/screenshots/settings/connection-choices.gif)
+
+Next: [Wireless Android Auto setup](#current-wireless-path-wpp) · [Wireless CarPlay setup](#wireless-carplay) · [Wired-only setup](#wired-only-projection).
+
 ## Driver-display maps — OAL 0.1.575
 
 Show Android Auto or Apple CarPlay maps on the driver display as well as the main infotainment screen.
 
 **Disabled by default:** on GM, driver-display maps replace native navigation icons and HUD guidance. You can choose maps or native guidance, not both. GM's privileged-access restrictions prevent OAL from keeping both active together; this trade-off is why the feature ships turned off.
 
-Enable **Settings → Secondary Displays → Driver-display video**, then **Save changes**. **After first enabling it, manually restart the GM head unit:** while parked, hold the steering-wheel **End Call** button for about **30 seconds**, then wait for the head unit to restart itself.
+Enable **Settings → Secondary displays → Driver-display video**, then **Save changes**. **After first enabling it, manually restart the GM head unit:** while parked, hold the steering-wheel **End Call** button for about **30 seconds**, then wait for the head unit to restart itself.
+
+When driver-display video is enabled, Android Auto defaults to **1080p · H.265**, falling back to **720p · H.264** if the head unit does not qualify for 1080p. Explicitly saved resolutions and video Off are preserved. CarPlay is unchanged.
 
 **Your phone controls what appears on the driver display.** OAL does not generate that view; it displays the video supplied by Android Auto or CarPlay and your navigation app, with some layout customization options. The layout and information shown can therefore change as Android Auto, iOS/CarPlay and your navigation apps are updated.
 
@@ -47,7 +61,7 @@ Enable **Settings → Secondary Displays → Driver-display video**, then **Save
 
 ![Apple CarPlay maps on the driver display and main infotainment screen of a Chevrolet Blazer](docs/screenshots/carplay-driver-display.jpg)
 
-Android Auto provides Cluster and Auxiliary views. CarPlay offers **Map with turn card** (the default), **Map only**, and **Turn card only** under **CarPlay display view**. The turn card appears during route guidance; iOS and the navigation app determine its contents. We strongly recommend trying **Directions area** to fit your car’s screen. It changes where the directions card can be drawn, not the size of the map video. Tap **Done**, then **Save changes** and reconnect. During Apple Maps guidance, open **CarPlay Home** (the app grid) to see the card on the driver display; Google Maps on Android Auto shows it during guidance without leaving Maps. See [how to check the result](docs/secondary-presentation.md#check-the-result-after-saving).
+Android Auto provides **Cluster** and **Auxiliary** views. CarPlay offers **Apple's cluster view** (the default), **Map only**, and **Turn card only** under **CarPlay display view**. A turn card needs active route guidance; iOS and the navigation app decide its contents and layout. Try **Directions area** to fit the directions card to your car’s screen; it does not resize the map video. Tap **Done**, then **Save changes** and reconnect. See the [driver-display walkthrough](docs/settings-walkthroughs.md#driver-display), [Directions area animation](docs/settings-walkthroughs.md#directions-area) and [how to check the result](docs/secondary-presentation.md#check-the-result-after-saving).
 
 ### If the driver display is black
 
@@ -59,15 +73,26 @@ The floating button may be in a different position if you have moved it.
 
 ![OAL controls menu with Restore driver display video](docs/screenshots/oal-driver-display-restore-menu.png)
 
-## Choose your phone and connection
+## Connection choices
 
-| Phone / mode | Connection | Companion needed? | Notes |
-|---|---|---|---|
-| Android Auto, wireless | Bluetooth + car Wi-Fi (WPP) | **Yes**, for GM wireless | Use WPP for Android Auto 17.4+ |
-| Android Auto, USB | USB cable | **No** | GM shows [two USB access prompts on every connection](#gm-usb-prompts--android-auto-and-carplay), even with the choice saved |
-| CarPlay, USB | USB cable; leave iPhone unpaired from car Bluetooth | **No iPhone companion** | Car microphone for calls/Siri; one-time call setup. Requires your authentication files and USB/VPN approval. [GM USB prompts](#gm-usb-prompts--android-auto-and-carplay) |
-| CarPlay, wireless | Bluetooth + Wi-Fi | **No iPhone companion** | Available for development; not working in the maintainer's vehicle |
-| CarPlay, shared Wi-Fi | Existing Wi-Fi network | **No iPhone companion** | Advanced wireless network configuration; not a USB requirement |
+[Watch the connection and startup walkthrough](docs/settings-walkthroughs.md#connection-and-startup), or jump to [wireless Android Auto](docs/settings-walkthroughs.md#wireless-android-auto) or [wireless CarPlay](docs/settings-walkthroughs.md#wireless-carplay).
+
+In **Both**, choose **Connect automatically** or **Ask which phone to use** under **At startup**. The parked startup prompt chooses a protocol without changing your saved phone setup.
+
+With **Connect automatically**, OAL allows both configured phone types to connect wirelessly on a new drive, regardless of which one was projecting when the car turned off. The first eligible connection can take the screen.
+
+**Switch phones while parked:** Tap the **floating OAL button → Switch phone**. This ends the current projection and opens the car’s **Phones / Devices** screen. Connect the phone you want there, then return to OAL if needed. OAL is ready for the next eligible wireless connection; you don’t need to wait for the old phone to leave Wi-Fi. On cars without a supported Phones screen, OAL opens system Bluetooth settings when available. **Switch phone** doesn’t appear in USB-only mode or during wired projection.
+
+![Walkthrough: tap the floating OAL button shown at bottom left, tap Switch phone, then choose a phone on the GM Devices screen, shown with device names hidden](docs/screenshots/gm-wireless-phone-switch.gif)
+
+Choose **Android Auto**, **CarPlay**, or **Both**, then tap **Save changes**. Only the selected phone types can start new OpenAutoLink connections. **Wireless & USB** enables wireless for the selected phone types and keeps USB available. **USB only** turns off wireless discovery without erasing its setup. An active USB session applies saved changes after you unplug and reconnect.
+
+| Protocol and transport | Setup | Notes |
+|---|---|---|
+| Android Auto, Wireless (WPP) | Bluetooth pairing and a compatible car hotspot | For Android Auto 17.4+. A paired phone can request wireless projection without waiting for GM's connected-phone report. CarPlay's paired-iPhone setting is separate. See the [WPP guide](docs/wireless-wpp.md). |
+| Android Auto, USB | Data-capable USB cable | GM shows [two USB access prompts on every connection](#gm-usb-prompts--android-auto-and-carplay), even with the choice saved. |
+| CarPlay, USB | USB cable; leave iPhone unpaired from car Bluetooth | No iPhone companion. Car microphone for calls/Siri; one-time call setup. Requires your authentication files and USB/VPN approval. [GM USB prompts](#gm-usb-prompts--android-auto-and-carplay). |
+| CarPlay, Wireless | Bluetooth and the car Wi-Fi network | No iPhone companion. Ring0 pilot; startup and switching still need vehicle validation. The saved iPhone does not select the Android Auto phone. |
 
 Check the source revision and release notes for your installed build. USB hot-plug handoff is implemented, but current vehicle validation is still pending.
 
@@ -77,7 +102,7 @@ Check the source revision and release notes for your installed build. USB hot-pl
 
 - One car app for Android Auto and CarPlay.
 - One draggable OAL-logo controls menu. Audio/call preferences save automatically; connection, video and display changes use **Save changes**. Wireless reconnects automatically when safe. For an actual USB connection, saving persists the next-session settings without stopping projection; unplug and reconnect physically to apply.
-- Open the vehicle’s media view with **Settings → Audio → Both → Open OpenAutoLink in vehicle Audio**.
+- Open the vehicle’s media view with **Settings → Audio → Shared → Open OpenAutoLink in vehicle Audio**.
 - Configurable display layout, safe areas and video sizing for wide AAOS screens.
 - Built-in diagnostics, optional log upload and network/vehicle inspection tools.
 - Separate Android Auto and CarPlay settings; one phone projects at a time.
@@ -123,7 +148,7 @@ The car APK on [GitHub Releases](https://github.com/mossyhub/openautolink/releas
 
 After first installing OAL, or first enabling **Driver-display video**, manually restart the GM head unit. While parked, hold the steering-wheel **End Call** button for about **30 seconds**, then wait for the head unit to restart itself.
 
-**Driver-display video is off by default.** Open **Settings → Secondary Displays**: leave **Driver-display video** off for native navigation icons/HUD, or turn it on for Android Auto or CarPlay maps on the driver display. Tap **Save changes**. USB: unplug and reconnect to apply.
+**Driver-display video is off by default.** Open **Settings → Secondary displays**: leave **Driver-display video** off for native navigation icons/HUD, or turn it on for Android Auto or CarPlay maps on the driver display. Tap **Save changes**. USB: unplug and reconnect to apply.
 
 On GM, video disables navigation icons on the driver display and HUD. GM’s privileged-access restrictions mean it’s video or native guidance—not both. See [driver-display settings](docs/secondary-presentation.md) for AA modes and the Directions area editor.
 
@@ -142,7 +167,7 @@ OAL's phone-projection connection does not require a paid OnStar data plan. Onli
 
 ### Android phone
 
-For wireless Android Auto, install `openautolink-companion-vX.Y.Z.apk` from the matching [release](https://github.com/mossyhub/openautolink/releases/latest), grant its requested permissions, and configure the paired car. USB Android Auto does not need the companion.
+Use **Android Auto** on the phone; no separate OpenAutoLink phone app is needed. **Upgrading from a build that used OpenAutoLink Companion? Update the car app to 0.1.620 or newer first, then uninstall OpenAutoLink Companion from the Android phone. Do not uninstall Android Auto.** Your car app keeps its saved hotspot name, passphrase and BSSID.
 
 ### iPhone
 
@@ -158,29 +183,27 @@ Install the car APK only if the platform permits it. Bluetooth, networking, audi
 
 For Android Auto 17.4 or newer:
 
-1. Install matching current car and companion releases; enable the car's Wi-Fi access point.
-2. In **OAL → Settings → Connection → Android Auto connection**, select **Wireless** (WPP).
-3. To avoid typing the AP name/BSSID, select the paired car under companion **Auto-Start → Select Devices**, tap **Start WPP config listener** in the car's WPP settings, then use companion **Send WPP WiFi to Car → Scan & Send to Car** and tap the car hotspot. [Full walkthrough and troubleshooting](docs/wireless-wpp.md#send-ssidbssid-from-the-phone-instead-of-typing-them). **Only SSID/BSSID are sent**: enter the hotspot password in the car app, verify the interface serving that AP, then tap **Save changes**. Wireless reconnects automatically; if using USB, unplug and reconnect the phone. Manual SSID/BSSID entry is also available.
-4. For the WPP migration, pair the phone to the car again after updating. Keep Bluetooth **Phone calls** enabled; **Media audio** may be disabled.
-5. Remove any old **Car WiFi** entry in the companion so it does not compete with Android Auto for the radio.
-6. Select the car under companion **Auto-Start → Select Devices**, then tap **Save changes** for automatic wireless reconnection.
+1. Install or update OpenAutoLink on the car and enable the car hotspot. Pair the phone over Bluetooth and keep **Phone calls** enabled. **Media audio** may be disabled.
+2. In **OAL → Settings → Connection**, select **Android Auto** or **Both** under **Phones**, then choose **Wireless & USB** under **How to connect**.
+3. Under **What you need → Wireless network**, enter or verify the car hotspot’s **Network name (SSID)**, **Wi-Fi passphrase**, and **Car Wi-Fi BSSID**. The BSSID is the hotspot’s Wi-Fi MAC, not the car’s Bluetooth address. Use six colon-separated hex pairs (for example, `02:11:22:33:44:55`); all-zero and broadcast addresses are invalid. See the [WPP guide](docs/wireless-wpp.md) for help finding the BSSID.
+4. Tap **Save changes** and approve Android Auto on the phone if asked.
 
 Bluetooth pairing bootstraps wireless projection; Bluetooth **Phone calls** also carries cellular call audio, a separate role. The **Audio → Android Auto → Assistant microphone** choice does not change call routing.
 
-**The companion is required for wireless Android Auto.** GM chooses which nearby paired phone connects first. See the [WPP guide](docs/wireless-wpp.md) for detailed setup and migration instructions.
+Wireless projection needs a compatible hotspot that lets the phone reach the car app. If wireless does not start, check the [WPP guide](docs/wireless-wpp.md) or use [USB](#usb).
 
 ### USB
 
-1. Open **Settings → Connection → Android Auto connection**, select **USB** and tap **Save changes**.
+1. Open **Settings → Connection**, select **Android Auto** or **Both**, then **USB only** and tap **Save changes**.
 2. Pair the Android phone with the car and keep Bluetooth **Phone calls** enabled. Calls use the car’s Bluetooth hands-free system and microphone, even with USB projection.
-3. Connect a data-capable USB cable and [accept both GM USB prompts](#gm-usb-prompts--android-auto-and-carplay). No companion is needed.
-4. In **Settings → Audio → Microphone → Android Auto**, leave **Assistant microphone → Car** to use the car microphone for the assistant. **Phone** changes the assistant only, not calls.
+3. Connect a data-capable USB cable and [accept both GM USB prompts](#gm-usb-prompts--android-auto-and-carplay).
+4. In **Settings → Audio → Android Auto**, leave **Assistant microphone → Car** to use the car microphone for the assistant. **Phone** changes the assistant only, not calls.
 
-You can also leave Android Auto set to Wireless and use the temporary USB switch below.
+You can also leave **Wireless & USB** enabled and use the temporary USB switch below.
 
 ### Wired-only projection
 
-For USB-only use, open **Settings → Connection**, enable **Wired-only projection (USB)** and tap **Save changes**. This overrides both protocols to USB without erasing their saved normal modes, credentials or paired phones. CarPlay must still be enabled separately. Use the usual USB permissions, and unplug/reconnect an already attached phone when instructed.
+For USB-only use, open **Settings → Connection**, select **USB only** and tap **Save changes**. This suppresses OAL wireless discovery and uses USB without erasing either protocol's saved connection choice, credentials or paired phones. Choose **CarPlay** or **Both** under **Phones** if you want to use an iPhone. Use the usual USB permissions, and unplug/reconnect an already attached phone when instructed.
 
 OAL stops its automatic wireless projection discovery and pairing/bootstrap. The car's Wi-Fi remains available for internet, app updates and log uploads. Explicit diagnostic network experiments are separate. Turning wired-only off restores the saved normal connection choices; an active USB connection is left in place.
 
@@ -199,7 +222,7 @@ These GM USB access prompts are separate from OAL's **Switch / Stay here** choic
 
 ### Temporary USB switch between phones
 
-For example, keep **Android Auto connection → Wireless** and **CarPlay connection → USB**. Both phone protocols are available in the same app; using CarPlay does not disable wireless Android Auto or change its saved mode.
+For example, choose **Both** and **Wireless & USB**, then attach an iPhone cable while Android Auto is running. Using CarPlay over USB does not disable wireless Android Auto or change your saved settings.
 
 - Plug in an Android phone or iPhone while projection is connected or connecting. OAL offers **Switch / Stay here** before starting USB setup or stopping the current projection.
 - **Stay here** (or dismissing the prompt) leaves the current projection alone. Replug the phone to offer it again.
@@ -210,6 +233,8 @@ For example, keep **Android Auto connection → Wireless** and **CarPlay connect
 This handoff is implemented for both phone protocols; successful end-to-end switching in the vehicle is still being validated.
 
 ### Android Auto video quality
+
+[Watch the video settings walkthrough](docs/settings-walkthroughs.md#video-quality).
 
 If text or maps look soft, try **1440p** as the recommended manual quality setting: in **OAL → Settings → Video → Android Auto**, turn **Auto (Recommended)** off so it reads **Manual**, select **Video Codec → H.265 / HEVC**, then **AA Resolution → 1440p (2560×1440)** and tap **Save changes**, then reconnect your phone (wireless reconnects automatically; for USB, unplug and reconnect). Keep **GAL / PDK protocol version → 6.0** for the verified modern HEVC path.
 
@@ -223,31 +248,35 @@ Keep the vehicle parked while configuring. Disconnect the iPhone from any other 
 
 1. Install OAL with your own [authorized authentication files](docs/carplay-private-mfi-assets.md).
 2. **Unpair the iPhone from the car and leave car Bluetooth disconnected.** USB CarPlay does not need Bluetooth pairing or car Wi-Fi settings.
-3. In **Settings → Connection → CarPlay**, select **CarPlay connection → USB** and tap **Save changes**. Unplug first if already connected, then connect a data-capable USB cable.
+3. In **Settings → Connection**, choose **CarPlay** or **Both**, and tap **Save changes**. Choose **USB only** first if you want to disable wireless for both phone types. Unplug first if already connected, then connect a data-capable USB cable.
 4. [Tap **OK** on both GM USB prompts](#gm-usb-prompts--android-auto-and-carplay) on every connection. Accept OAL’s local VPN consent when requested and approve **Trust** on the unlocked iPhone if asked. Another active VPN can conflict with USB CarPlay.
 5. Select **OpenAutoLink** in the vehicle’s **Audio** app for music and navigation.
-6. In **Settings → Audio → CarPlay calls**, leave **Call handling → CarPlay** (Recommended) and **Extra car ringtone → Off**.
+6. In **Settings → Audio → CarPlay → CarPlay calls**, leave **Call handling → CarPlay** (Recommended) and **Extra car ringtone → Off**.
 7. Tap **Set up calls**, allow Android’s phone permission, turn on **OpenAutoLink** in **Calling accounts**, then return to OAL. **Setup → Ready** updates automatically. This is a one-time setup; no Save or Inspect step is needed.
 8. Allow microphone access for calls and button-initiated Siri. If Audio shows **Enable microphone**, tap it. If it then asks to reconnect, reconnect USB after the call ends. Test a call and Siri while parked.
 
 > [!WARNING]
-> **Bluetooth can cause repeated media pauses, even with Media audio off.** Keep the iPhone unpaired from car Bluetooth when using the recommended CarPlay handler. Do not use OAL and Bluetooth as simultaneous native call providers.
+> For the **unpaired USB** setup, keep the iPhone disconnected from car Bluetooth. Use one native call handler at a time. If music pauses repeatedly with a paired iPhone, see [audio troubleshooting](docs/troubleshooting.md#carplay-keeps-pausing).
 
 **CarPlay calls:** Incoming calls support the car’s native call display and steering-wheel controls. Outgoing calls currently don’t appear there because of limitations in the Android Automotive integration available to OpenAutoLink. Use the CarPlay screen to control outgoing calls; call audio and the cabin microphone still work.
 
 **Already set up?** Your call-handler choice and Android approval are retained across reconnects. A handler change during a call applies to the next call without ending the current one. There is no diagnostic Arm or Apply step for normal calls or Siri.
 
-**Need to keep the iPhone paired?** Select **Call handling → Car Bluetooth** and follow the [Bluetooth alternative](docs/phone-calls.md#alternative--car-bluetooth-calls), including **Phone calls ON / Media audio OFF** and reconnecting the pairing. Bluetooth calls do not require OAL calling-account approval; repeated media pauses can still occur.
+**Need to keep the iPhone paired?** Select **Call handling → Car Bluetooth** and follow the [Bluetooth calls setup](docs/phone-calls.md#alternative--car-bluetooth-calls). Keep **Phone calls on** and **Media audio off** for the iPhone if you want music and navigation through CarPlay. Bluetooth calls do not require OAL calling-account approval.
 
-OAL remembers trust for multiple iPhones, but only one phone projects at a time. Connect the phone you want and approve its own prompts. If you previously disabled **Enable iPhone projection**, turn it on again and save.
+OAL remembers trust for multiple iPhones, but only one phone projects at a time. Wireless CarPlay uses its saved paired iPhone; that choice does not select the Android Auto phone. To change the saved CarPlay iPhone, use OAL’s CarPlay settings. **Switch phone** ends the old projection and takes you to the car’s phone picker; it doesn’t change your stored CarPlay setup.
 
 ### Wireless CarPlay
 
-Wireless CarPlay is still in development and is not working in the maintainer's vehicle. Use USB for now. Advanced wireless configuration is covered in the [network guide](docs/carplay-network-contract.md).
+While parked, pair your iPhone in the car’s **Bluetooth settings**, then join the car hotspot on the iPhone. In **Settings → Connection**, choose **CarPlay** or **Both**, then **Wireless & USB**. Under **What you need**, enter the hotspot details and any required receiver Bluetooth address, then choose **Select a paired iPhone** and **Save changes**. Approve CarPlay on the iPhone if asked. Use **Advanced connection settings** only for authentication, recovery, or a custom network. The saved iPhone can reconnect without waiting for GM’s connected-phone report.
+
+**Use Bluetooth for calls only:** In **Settings → Audio**, choose **CarPlay calls → Call handling → Car Bluetooth** and leave **Car hotspot audio → CarPlay audio**. In the vehicle’s Bluetooth profile for the iPhone, keep **Phone calls on** and **Media audio off**; select **OpenAutoLink** in vehicle Audio. This keeps music, navigation and Siri on CarPlay. The separate **Bluetooth media fallback** disables CarPlay audio and its microphone and is not the default. [Watch the audio-routing walkthrough](docs/settings-walkthroughs.md#wireless-carplay-audio).
+
+This Ring0 build is for parked vehicle validation; automatic startup and switching have not been qualified on the Blazer with this build. Use a data cable if wireless is unavailable. See the [network guide](docs/carplay-network-contract.md) for advanced setup.
 
 ### CarPlay UI restrictions (optional)
 
-While parked, open **Settings → Connection → Normal connections → CarPlay → CarPlay UI restrictions**.
+While parked, open **Settings → Connection → Advanced connection settings** and find **CarPlay UI restrictions**.
 **Vehicle-based UI restrictions** is saved independently of Android Auto and defaults **OFF**.
 Enable it to declare keyboard/list restrictions and allow the main-screen UI only with fresh,
 valid vehicle Park information. Missing/stale gear remains restricted. This policy is not yet
@@ -267,35 +296,58 @@ No special build flag is needed. See the [policy and validation limits](docs/car
 
 - New CarPlay settings default to **Automatic** resolution targeting a decoder-qualified **1440p-class** image and **Codec → Automatic (H.264 + qualified HEVC)**, with qualified lower-detail fallbacks. Saved video choices are retained. If you choose manual settings, open **OAL → Settings → Video → CarPlay**, select **Manual** under **Resolution / detail**, then choose **1440p** (recommended) or try **4K** if supported. **Fit to window (standard detail tiers)** keeps the selected detail tier at the available window aspect without stretching; custom resolutions retain their chosen aspect ratio. Tap **Save changes**, then reconnect your phone. Wireless reconnects automatically; for USB, unplug and reconnect.
 - **Codec → Automatic (H.264 + qualified HEVC)** is the default for new CarPlay settings. If you choose manual video settings, we recommend this codec setting with **1440p** for the best balance of detail and performance. It offers HEVC only when the exact size/rate qualifies and retains H.264; it does **not** force the iPhone to use HEVC or change your resolution. Existing saved H.264 choices are preserved, so users with saved H.264 settings should select Automatic explicitly. If connection fails, select **H.264**, tap **Save changes**, then reconnect your phone (for USB, unplug and reconnect; wireless reconnects automatically). 4K adds bandwidth and processing demand; return to 1440p if it stutters.
-- **For CarPlay on curved screens, we recommend Display → System UI Visible.** OAL starts in fullscreen mode by default, but CarPlay controls can be clipped by the physical screen curves in fullscreen.
-- In **Display → Calibrate safe controls**, adjust the safe rectangle to inset CarPlay controls as far from the edges as you prefer. This is manual adjustment, not automatic curve detection; without suitable insets, fullscreen can cut off parts of the UI. Confirm the calibration, tap **Save changes**, then reconnect your phone (for USB, unplug and reconnect; wireless reconnects automatically).
-- If you prefer fullscreen, **swipe down from the top edge of the screen to reveal the GM navigation bar** when you need the vehicle's system controls. This does not replace safe-control calibration.
+- If a curved screen clips CarPlay controls, see [Screen mode and fullscreen controls](#screen-mode-and-fullscreen-controls).
 - Available resolutions and frame rates depend on the phone and head unit. A frame-rate setting is a limit, not a guarantee. Safe-area calibration and system-bars-visible layouts still need broader vehicle testing.
 
 ### Authentication and source builds
 
 Public GitHub APKs and ordinary source builds omit the CarPlay authentication files and require your own compatible, authorized pair. OAL is **not an Apple-certified CarPlay product**. Bundled files are extractable; never publish authentication files or signing keys. See [CarPlay authentication](docs/carplay-private-mfi-assets.md) for the exact file formats and authorization limits.
 
+## Screen mode and fullscreen controls
+
+Open **Settings → Display** from the floating OAL button. New installations start with **System UI visible**. Existing saved choices take priority. In **Fullscreen**, swipe down from the top of the screen to see the GM bar again. [Watch the screen-mode gesture](docs/settings-walkthroughs.md#screen-mode-and-the-gm-bar).
+
+<details>
+<summary>Android Auto: Edit control area</summary>
+
+If controls are clipped in **Fullscreen**, open **Display → Keep controls visible → Edit control area**. Drag the affected edges inward. Tap **Done**, then **Save changes**. USB: unplug and reconnect. This is separate from **Video fit** and DPI.
+
+![Android Auto fullscreen: open Edit control area, drag an edge, tap Done and save](docs/screenshots/settings/android-auto-control-area.gif)
+
+</details>
+
+<details>
+<summary>CarPlay: Calibrate safe controls</summary>
+
+If CarPlay controls are clipped in **Fullscreen**, scroll to **Display → CarPlay → CarPlay safe area → Calibrate safe controls**. Drag the affected edges inward. Tap **Done**, then **Save changes**. USB: unplug and reconnect. Backgrounds may extend past the safe rectangle.
+
+![CarPlay fullscreen: open Calibrate safe controls, drag an edge, tap Done and save](docs/screenshots/settings/carplay-safe-controls.gif)
+
+</details>
+
 ## Audio and call settings
 
-Open **Settings → Audio**. Audio/call choices save automatically, separately from Connection, Video and Display changes.
+Open **Settings → Audio**. **Android Auto**, **CarPlay**, and **Shared** controls are grouped separately. Audio and call choices save automatically, separately from Connection, Video and Display changes.
+
+[Watch the microphone, calls and vehicle Audio walkthrough](docs/settings-walkthroughs.md#audio-and-calls).
 
 | Setting | What it changes |
 |---|---|
-| **Microphone → Android Auto → Assistant microphone → Car / Phone** | Assistant input only. Car is the default; saved Phone choices are kept. Applies to the next microphone stream. Calls use Car Bluetooth. |
-| **Microphone → CarPlay → Calls and Siri → Car microphone** | Normal CarPlay microphone input. Allow microphone access if prompted. |
-| **CarPlay calls → Call handling → CarPlay / Car Bluetooth** | Saved native-call handler. CarPlay is recommended with the iPhone unpaired from car Bluetooth. |
+| **Android Auto → Assistant microphone → Car / Phone** | Assistant input only. Car is the default; saved Phone choices are kept. Applies to the next microphone stream. Calls use Car Bluetooth. |
+| **CarPlay → Calls and Siri → Car microphone** | Normal CarPlay microphone input. Allow microphone access if prompted. |
+| **CarPlay → Car hotspot audio → CarPlay audio / Bluetooth media fallback** | Car-hotspot CarPlay only. CarPlay audio is the default and keeps separate audio channels. The fallback turns CarPlay audio and its microphone off. Applies on the next CarPlay connection. |
+| **CarPlay → CarPlay calls → Call handling → CarPlay / Car Bluetooth** | Calls only. Use CarPlay for unpaired USB; use Car Bluetooth when the paired iPhone routes calls through the vehicle. It does not change music or navigation routing. |
 | **CarPlay calls → Extra car ringtone** | Adds a vehicle ringtone alongside CarPlay. Off by default. |
 | **Android Auto · Volume offsets** (**Media**, **Navigation**, **Assistant / Speech**) | Separate Android Auto volume adjustments; 0 is the default. Applies at the next Android Auto connection, not to CarPlay. |
 
 **Android call settings** and **Android sound settings** are optional system shortcuts, not extra setup steps. See [calls and microphones](docs/phone-calls.md) for call setup and help.
 
-<img src="docs/screenshots/Audio-Settings-Landscape.png" alt="Audio settings showing Android Auto and CarPlay microphone sections" width="720">
+![Animated guide to the Android Auto, CarPlay and Shared audio settings](docs/screenshots/settings/audio-and-calls.gif)
 
 ### Play phone media from vehicle Audio
 
 1. Connect Android Auto or CarPlay.
-2. In the vehicle’s **Audio** app, select **OpenAutoLink**. The shortcut **Settings → Audio → Both → Open OpenAutoLink in vehicle Audio** opens that view on supported cars; otherwise open Audio manually.
+2. In the vehicle’s **Audio** app, select **OpenAutoLink**. The shortcut **Settings → Audio → Shared → Open OpenAutoLink in vehicle Audio** opens that view on supported cars; otherwise open Audio manually.
 3. If a browse view appears, choose **Phone audio → Connected phone**. Choose music apps, playlists and tracks in Android Auto or CarPlay.
 4. Use the vehicle’s Play/Pause and track controls or the projected music app. Selecting the source may start playback automatically.
 
@@ -312,6 +364,8 @@ Connection, Video and Display changes are saved together before any reconnect ac
 ## Adjust text, icons and UI size
 
 Configure these while parked in **OAL → Settings → Display**. Android Auto and CarPlay have separate scaling controls; changing one does not change the other. Tap **Save changes** after adjusting them, then reconnect your phone to apply the settings to the next projection session. Wireless reconnects automatically; for USB, unplug and reconnect.
+
+[Watch the text and icon size walkthrough](docs/settings-walkthroughs.md#text-and-icon-size).
 
 ### Android Auto — DPI scaling
 
@@ -393,10 +447,6 @@ CarPlay Dashboard combines navigation and playback controls on the Blazer EV's w
   <br><em>Real vehicle battery data forwarded into Android Auto's Google Maps.</em>
 </p>
 
-[![OpenAutoLink walkthrough](https://img.youtube.com/vi/2KcsTZalXcc/0.jpg)](https://youtu.be/2KcsTZalXcc)
-
-The walkthrough's original wireless setup predates Android Auto 17.4. Use the WPP guide, not the video's historical connection instructions.
-
 [![Android Auto on a 2027 Chevrolet Bolt](https://img.youtube.com/vi/xEYOxJroplQ/0.jpg)](https://www.youtube.com/watch?v=xEYOxJroplQ)
 
 ## Microphone permission and privacy
@@ -409,11 +459,13 @@ Optional diagnostic-log uploads and EV-profile downloads are separate; see the [
 
 ## Diagnostics and useful test reports
 
+[Watch where to find diagnostics, log upload and driver-display recovery](docs/settings-walkthroughs.md#troubleshooting-settings).
+
 For a silent car microphone, first check [call setup and microphone permission](docs/phone-calls.md). If the problem continues, **Diagnostics → Microphone** offers parked local capture tests and retains up to 12 numeric comparisons for manual log upload. It never saves microphone audio. These advanced tests are optional, not part of normal setup. See the [microphone diagnostic guide](docs/microphone-diagnostic.md).
 
 **Diagnostics → Media integration** offers read-only media comparisons and an explicitly chosen local **Save media-host APK ZIP** export. The latter saves only the fixed media host’s public APK files, not private app data; it is unencrypted and may contain vendor IP, grants no redistribution rights, and is never included in log uploads. Bounded media-history receipts can remain available for authorized manual log ZIPs even with File Logging Off.
 
-Enable OAL file logging **before** reproducing a problem, then use the configured log-upload control. Each app uploads **only its own logs**: the car upload does not collect companion or iPhone logs. Consecutive uploads can contain overlapping sessions.
+Enable OAL file logging **before** reproducing a problem, then use the configured log-upload control. The car app uploads **only its own logs**, not logs from the phone. Consecutive uploads can contain overlapping sessions.
 
 Include:
 
@@ -429,6 +481,7 @@ Never post passwords, accessory credentials, upload invitation tokens or account
 
 User guides:
 
+- [Animated OpenAutoLink settings walkthroughs](docs/settings-walkthroughs.md)
 - [Create your AAB on the website](docs/build-aab.md) and [Internal Test installation on GM](docs/install-gm.md)
 - [Desktop AAB builder preview](docs/desktop-builder.md) (downloads not yet available)
 - [Wireless Android Auto](docs/wireless-wpp.md)

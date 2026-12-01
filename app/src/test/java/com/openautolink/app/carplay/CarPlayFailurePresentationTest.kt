@@ -73,7 +73,8 @@ class CarPlayFailurePresentationTest {
         assertTrue("Actionable guidance needs a persistent projection presentation", screen.contains("carPlayState.failure"))
         assertTrue(screen.contains("Text(failure.userGuidance)"))
         assertTrue(screen.contains("viewModel::dismissCarPlayFailure"))
-        assertTrue(screen.contains("viewModel::returnToAndroidAuto"))
+        assertTrue(screen.contains("val retry = !wiredFailure && savedWirelessIphoneAvailable"))
+        assertTrue(screen.contains("if (retry) connectSavedIphone() else showSettings = true"))
         assertFalse(screen.contains("failure.cause"))
     }
 }

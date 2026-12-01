@@ -95,7 +95,7 @@ class WiredOnlyOwnerAdmissionTest {
             session.transportMode = mode
             session.start()
             session.forceReconnect("held old wireless recovery")
-            session.dialCompanion("127.0.0.1")
+            session.dialCompanion("127.0.0.1", "02:00:00:00:00:0A")
             for (name in listOf("_tcpConnector", "_wppServer", "_usbConnectionManager")) {
                 assertNull(name, session.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(session))
             }

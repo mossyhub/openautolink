@@ -2,6 +2,7 @@ package com.openautolink.app.transport.bluetooth
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,19 +79,23 @@ class WppBootstrapPolicyTest {
     }
 
     @Test
-    fun `AP bootstrap advertises stable loopback instead of the blocked car address`() {
+    fun `production Bluetooth resolver only offers an exact live direct endpoint`() {
         val source = projectFile(
             "app/src/main/java/com/openautolink/app/transport/bluetooth/AaWirelessBtControl.kt",
         ).readText()
 
-        assertTrue(source.contains("val attempt = BootstrapAttempt("))
-        assertTrue(source.contains("phoneBtAddress = phoneBtAddress"))
-        assertTrue(source.contains("phoneBtName = phoneBtName"))
-        assertTrue(
-            source.contains(
-                "val offeredPort = legacy?.proxyPort ?: OalProtocol.WPP_PROXY_PORT",
-            ),
-        )
+        val resolver = source.substringAfter("bt.setEndpointResolver {").substringBefore("bt.updateCredentials(creds)")
+        assertTrue(resolver.contains("Endpoint.CarDirect("))
+        assertFalse(resolver.contains("Endpoint.PhoneLoopback("))
+        assertFalse(resolver.contains("startBootstrapCompanionDiscovery("))
+        assertFalse(source.contains("bootstrapAttempt.set(attempt)"))
+        assertTrue(resolver.contains("selectedLocalIpv4 = localIpv4Address(apInterface)"))
+        assertTrue(resolver.contains("sessionAdmission.directEndpointFor(expectedOwner, selectedLocalIpv4, phoneBtAddress, ::current)"))
+        assertTrue(resolver.contains("localIpv4Address(apInterface) == selectedLocalIpv4"))
+        assertTrue(resolver.contains("openWindow = offer.openWindow"))
+        assertTrue(resolver.contains("creds.psk.isBlank()"))
+        assertTrue(resolver.contains("!bonded || !isCurrentSessionOwner(expectedOwner) || !selectedVehiclePeer()"))
+        assertTrue(resolver.contains("phoneClaimGeneration == claimGeneration"))
     }
 
     @Test
@@ -119,7 +124,7 @@ class WppBootstrapPolicyTest {
 
         assertTrue(source.contains("java.util.concurrent.atomic.AtomicReference<BootstrapAttempt?>"))
         assertTrue(source.contains("bootstrapAttempt.compareAndSet(attempt, null)"))
-        assertTrue(source.contains("onCompanionSelected?.invoke(host)"))
+        assertTrue(source.contains("onCompanionSelected?.invoke(host, attempt.phoneBtAddress)"))
     }
 
     @Test

@@ -1,8 +1,10 @@
 # Wireless Android Auto startup recovery
 
+> **Historical: 0.1.583.** This note describes the retired Companion relay. For 0.1.620 and newer, use the [current wireless setup and upgrade instructions](wireless-wpp.md).
+
 ## Update both ends
 
-Install the current Ring0 car update and the matching signed Companion APK from the same GitHub release. The car update cannot update the phone. Keep existing pairings, app data, saved credentials and display settings; no reset is required for this correction.
+For this older Ring0 release, the fix required the car update and matching signed Companion APK from the same GitHub release. The car update could not update the phone. Existing pairings, app data, saved credentials and display settings could be kept without a reset.
 
 ## What changed in 0.1.583
 

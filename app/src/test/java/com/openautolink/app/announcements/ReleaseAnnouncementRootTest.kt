@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Looper
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.viewModelScope
 import com.openautolink.app.audio.CallState
 import com.openautolink.app.cluster.*
@@ -145,21 +146,32 @@ class ReleaseAnnouncementRootTest {
             data.data.first()[androidx.datastore.preferences.core.stringSetPreferencesKey("release_announcements_acknowledged_v1")].orEmpty() }
     }
 
-    @Test fun companionFreePilotOpensConnectionOverlayWithoutChangingSavedTransport() {
-        version = 612
+    @Test fun goldenReleaseOpensProjectionWithoutAPilotAnnouncementOrTransportChange() {
+        version = 620
         val before = runBlocking { preferences.directTransport.first() }
         mount()
-        compose.waitUntil(5000) { compose.onAllNodesWithTag("releaseAnnouncement").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Wireless Android Auto without Companion").assertExists()
-        compose.onNodeWithTag("releaseAnnouncementOpenSettings").performScrollTo()
-            .assertTextEquals("Open connection settings").performClick()
-        compose.waitUntil(5000) { compose.onAllNodesWithText("Android Auto connection").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("releaseAnnouncement").assertDoesNotExist()
         compose.onNodeWithTag("projectionScreen").assertExists()
+        compose.onNodeWithTag("releaseAnnouncement").assertDoesNotExist()
         assertEquals(before, runBlocking { preferences.directTransport.first() })
-        compose.onNodeWithText("Without Companion").performScrollTo().performClick()
-        compose.onNodeWithText("Phone’s hotspot IPv4 address").assertExists()
-        assertEquals("", runBlocking { preferences.wppDirectPeerIpv4.first() })
+    }
+
+    @Test fun retiringCompanionLeavesExistingWirelessNetworkAndUsbIntact() = runBlocking {
+        val retiredKey = androidx.datastore.preferences.core.booleanPreferencesKey("wpp_direct_enabled")
+        val retiredPeer = androidx.datastore.preferences.core.stringPreferencesKey("wpp_direct_peer_ipv4")
+        data.edit {
+            it[retiredKey] = false
+            it[retiredPeer] = "192.0.2.4"
+        }
+        preferences.setCommonWifi("car-test-network", "test-passphrase")
+        preferences.setWppBssid("02:11:22:33:44:55")
+        preferences.setDirectTransport(AppPreferences.DIRECT_TRANSPORT_WPP)
+        assertEquals(AppPreferences.DIRECT_TRANSPORT_WPP, preferences.effectiveDirectTransport.first())
+        preferences.setDirectTransport(AppPreferences.DIRECT_TRANSPORT_USB)
+        assertEquals(AppPreferences.DIRECT_TRANSPORT_USB, preferences.effectiveDirectTransport.first())
+        assertEquals("car-test-network", preferences.hotspotSsid.first())
+        assertEquals("test-passphrase", preferences.hotspotPassword.first())
+        assertEquals("02:11:22:33:44:55", preferences.wppBssid.first())
+        assertEquals(false, data.data.first()[retiredKey])
     }
 
     @Test fun assistantAnnouncementOpensCarPickerWithoutOpeningOalSettings() {

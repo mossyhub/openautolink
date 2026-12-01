@@ -11,8 +11,13 @@ class AndroidBluetoothSettingsWiringTest {
 
     @Test fun alternateIsSeparateFromUnchangedGenericBluetoothButton() {
         val ui = File(root(), "app/src/main/java/com/openautolink/app/ui/settings/CarPlaySettings.kt").readText()
-        assertTrue(ui.contains("OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text(\"Bluetooth settings\") }"))
-        assertTrue("Alternate must be available for USB as well as wireless", ui.substringAfter("if (!settings.enabled) return").substringBefore("val draft = settings").contains("AndroidBluetoothSettingsButton()"))
+        val generic = ui.substringAfter("fun ConnectionBluetoothSettings(").substringBefore("internal fun CarPlayConnectionAdvanced(")
+        assertTrue(generic.contains("context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))"))
+        assertTrue(generic.contains("Text(\"Bluetooth settings\")"))
+        assertFalse(generic.contains("AndroidBluetoothSettingsButton()"))
+        val advanced = ui.substringAfter("internal fun CarPlayConnectionAdvanced(").substringBefore("private fun CarPlayReceiverAddress(")
+        assertTrue("Alternate must be available for USB as well as wireless",
+            advanced.indexOf("AndroidBluetoothSettingsButton()") in 0 until advanced.indexOf("if (!wireless)"))
     }
 
     @Test fun packageVisibilityIsNarrowAndDoesNotRequestAllPackages() {

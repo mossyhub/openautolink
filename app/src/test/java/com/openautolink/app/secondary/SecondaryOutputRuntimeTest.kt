@@ -261,14 +261,14 @@ class SecondaryOutputRuntimeTest {
 
     /** One Android Auto offer from a car that decodes H.265 up to 1440p. */
     private fun resolutionOffer(display: SecondaryDisplayDescriptor, saved: AaSecondaryResolution?,
-        hevcSupported: Boolean = true, avcSupported: Boolean = true): AasdkSecondaryVideoOffer {
+        maxHevcHeight: Int = 1440, avcSupported: Boolean = true): AasdkSecondaryVideoOffer {
         val runtime = SecondaryOutputRuntime(context, MutableStateFlow(SecondaryInventorySnapshot(1, listOf(display))), { mapping, name ->
             ClusterProjectionOutput(mapping, ClusterRenderDriverFactory { _, _ -> Driver() }, name)
         }, { _, _ -> check(avcSupported) { "Unexpected AVC lookup for a named HEVC offer" }; "qualified.avc" }, {
-            check(saved != null) { "Unexpected HEVC lookup for the default offer" }
+            check(saved != AaSecondaryResolution.HD) { "Unexpected HEVC lookup for explicitly saved 720p" }
             com.shilapi.xcertplay.media.VideoDecoderProbe { request ->
                 "qualified.hevc".takeIf { request.codec == com.shilapi.xcertplay.airplay.VideoCodec.H265 &&
-                    hevcSupported && request.height <= 1440 }
+                    request.height <= maxHevcHeight }
             }
         })
         try {
@@ -289,11 +289,24 @@ class SecondaryOutputRuntimeTest {
         assertEquals(listOf(3, 1, 2560, 1440, AasdkSecondaryVideoOffer.CODEC_TYPE_H265, 298),
             listOf(offer.channelId, offer.protocolDisplayId, offer.codedWidth, offer.codedHeight, offer.codecType, offer.density))
     }
-    @Test fun modernGmHostedDefaultKeeps720pAvcWithoutHevcProbe() {
-        assertGmHostedAvcOffer(resolutionOffer(hostedDescriptor(), null))
+    @Test fun modernGmHostedDefaultOffers1080pHevc() {
+        val offer = resolutionOffer(hostedDescriptor(), null)
+        assertEquals(listOf(3, 1, 1920, 1080, AasdkSecondaryVideoOffer.CODEC_TYPE_H265, 223),
+            listOf(offer.channelId, offer.protocolDisplayId, offer.codedWidth, offer.codedHeight, offer.codecType, offer.density))
+    }
+    @Test fun publicSecondaryDefaultAlsoOffers1080pHevc() {
+        val offer = resolutionOffer(descriptor("A", 1280, 480), null)
+        assertEquals(listOf(19, 2, 1920, 1080, AasdkSecondaryVideoOffer.CODEC_TYPE_H265, 223),
+            listOf(offer.channelId, offer.protocolDisplayId, offer.codedWidth, offer.codedHeight, offer.codecType, offer.density))
+    }
+    @Test fun modernGmHostedDefaultFallsBackWhenHevcCannotDecode1080p() {
+        assertGmHostedAvcOffer(resolutionOffer(hostedDescriptor(), null, maxHevcHeight = 720))
+    }
+    @Test fun modernGmHostedExplicit720pRemainsAvcWithoutHevcProbe() {
+        assertGmHostedAvcOffer(resolutionOffer(hostedDescriptor(), AaSecondaryResolution.HD))
     }
     @Test fun modernGmHostedFallsBackTo720pAvcWithoutHevcDecoder() {
-        assertGmHostedAvcOffer(resolutionOffer(hostedDescriptor(), AaSecondaryResolution.QUAD_HD, hevcSupported = false))
+        assertGmHostedAvcOffer(resolutionOffer(hostedDescriptor(), AaSecondaryResolution.QUAD_HD, maxHevcHeight = 0))
     }
     private fun assertGmHostedAvcOffer(offer: AasdkSecondaryVideoOffer) {
         assertEquals(listOf(3, 1, 1280, 720, AasdkSecondaryVideoOffer.CODEC_TYPE, 149),

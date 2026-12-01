@@ -28,16 +28,33 @@ class CarPlayEnrollmentWiringTest {
         assertTrue(receiver.contains("enrollmentWindowMillis = firstEnrollmentWindowMillis"))
     }
 
-    @Test fun runtimeAuthorizesBoundedConsentQualifiedEnrollmentWithoutCallingMfiPhoneTrust() {
+    @Test fun listenerPrecedesRequestScopedEnrollmentAndCredentialReplyGate() {
         val runtime = source("app/src/main/java/com/openautolink/app/carplay/OalCarPlayRuntime.kt")
-        assertFalse(runtime.contains("if (projection.requiresControllerEnrollment)"))
-        assertFalse(runtime.contains("CarPlay enrollment blocked: Bluetooth-to-AirPlay controller binding unavailable"))
-        assertTrue(runtime.contains("projection.authorizeControllerEnrollment(120_000)"))
         assertTrue(runtime.contains("WirelessEnrollmentConsentGate"))
-        assertTrue(runtime.indexOf("projection.authorizeControllerEnrollment") > runtime.indexOf("Iap2MfiAuthenticationClient(auth).run"))
-        assertTrue(runtime.contains("selected-bootstrap-request; first-client race remains possible"))
+        val listener = runtime.indexOf("projection.startOnCarHotspot(network, hotspotPorts)")
+        val request = runtime.indexOf("enrollmentGate.observe(frame)")
+        val authorize = runtime.indexOf("projection.authorizeControllerEnrollment(120_000)", request)
+        assertTrue("listener starts before phone request is read", listener in 0 until request)
+        assertTrue("only a qualifying request authorizes additional setup", request in 0 until authorize)
+        assertTrue(runtime.contains("enrollmentGate.mayReplyTo(frame)"))
+        assertFalse(runtime.contains("boundary=bonded-mfi-bootstrap; first-client race remains possible"))
         assertFalse(runtime.contains("CarPlay phone authentication accepted"))
         assertTrue(runtime.contains("CarPlay receiver MFi authentication accepted"))
+    }
+
+    @Test fun explicitManualPeerHasOneBoundedSetupGrantBeforeActivationWithoutAwakeningWifiReplyGate() {
+        val runtime = source("app/src/main/java/com/openautolink/app/carplay/OalCarPlayRuntime.kt")
+        val auth = runtime.indexOf("Iap2MfiAuthenticationClient(auth).run")
+        val listener = runtime.indexOf("projection.startOnCarHotspot(network, hotspotPorts)")
+        val manual = runtime.indexOf("network.manualPeer?.let { peer ->", listener)
+        val boundedGrant = runtime.indexOf("projection.authorizeControllerEnrollment(120_000)", manual)
+        val activation = runtime.indexOf("activation.start()", manual)
+        assertTrue(auth in 0 until listener && listener < manual && manual < boundedGrant && boundedGrant < activation)
+        val manualBlock = runtime.substring(manual, activation)
+        assertTrue(manualBlock.contains("CarPlaySocketBinding(network.local, peer)"))
+        assertFalse(manualBlock.contains("enrollmentGate.observe"))
+        assertFalse(manualBlock.contains("bootstrap.send"))
+        assertTrue(runtime.contains("enrollmentGate.observe(frame) && network.manualPeer == null"))
     }
 
     @Test fun cancellationFencesPendingAdmissionBeforeResourceRetirement() {

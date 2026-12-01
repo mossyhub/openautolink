@@ -61,6 +61,7 @@ fun LocalEchoTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailingIcon: @Composable (() -> Unit)? = null,
+    enabled: Boolean = true,
 ) {
     var local by remember { mutableStateOf(TextFieldValue(value)) }
     var focused by remember { mutableStateOf(false) }
@@ -83,6 +84,7 @@ fun LocalEchoTextField(
     }
 
     OutlinedTextField(
+        enabled = enabled,
         value = local,
         onValueChange = { input ->
             val filtered = filter(input.text)

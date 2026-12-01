@@ -96,6 +96,7 @@ class UsbSettingsSaveTransactionTest {
         every { session.videoStats } returns null
         every { session.audioStats } returns null
         every { session.callState } returns null
+        every { session.admittedWppPeer() } returns null
         every { SessionManager.getInstance(any(), any(), any()) } returns session
         every { SessionManager.instanceOrNull() } returns session
         every { session.videoDecoder } returns null
@@ -197,6 +198,11 @@ class UsbSettingsSaveTransactionTest {
 
     @Test fun wiredOnlyFailedExactWirelessRetirementSurvivesIdleAndOffUntilRetryAcknowledges() = runBlocking {
         setup(configuredAa = "wpp", actualAa = "wpp", activeAa = SessionState.IDLE)
+        val policy = preferences.projectionConnectionPolicy
+        awaitMainOutcome(5000) { policy.state.value.wirelessAllowed }
+        val installWirelessAdmission = SessionManager::class.java.getDeclaredMethod(
+            "installWirelessSessionAdmission", String::class.java, String::class.java, Function2::class.java,
+        ).apply { isAccessible = true }
         val ownerScope = CoroutineScope(SupervisorJob())
         val real = SessionManager(ownerScope)
         fun nativeField(name: String) = SessionManager::class.java.getDeclaredField(name).apply { isAccessible = true }
@@ -205,18 +211,17 @@ class UsbSettingsSaveTransactionTest {
         var fail = true
         var stops = 0
         every { native.stop() } answers { stops++; if (fail) error("held exact native retirement") }
-        nativeField("aasdkSession").set(real, native)
-        SessionManager::class.java.getDeclaredMethod("installWirelessSessionAdmission", String::class.java, String::class.java)
-            .apply { isAccessible = true }.invoke(real, "wpp", "fixture-interface")
-        assertTrue("fixture must enter with the real process WPP owner token", real.hasCurrentWppOwner())
-        assertNotNull(nativeField("wirelessSessionAdmission").get(real))
-        @Suppress("UNCHECKED_CAST")
-        (nativeField("_transportMode").get(real) as MutableStateFlow<String>).value = "wpp"
-        @Suppress("UNCHECKED_CAST")
-        (nativeField("_sessionState").get(real) as MutableStateFlow<SessionState>).value = SessionState.STREAMING
-        ProjectionViewModel::class.java.getDeclaredField("sessionManager").apply { isAccessible = true }.set(projection, real)
-        val policy = preferences.projectionConnectionPolicy
         try {
+            nativeField("aasdkSession").set(real, native)
+            // This listener fixture owns ordinary WPP, not a direct-endpoint callback.
+            val owner = checkNotNull(installWirelessAdmission.invoke(real, "wpp", "fixture-interface", null))
+            assertTrue("fixture must enter with the real process WPP owner token", real.hasCurrentWppOwner())
+            assertSame(owner, nativeField("wirelessSessionAdmission").get(real))
+            @Suppress("UNCHECKED_CAST")
+            (nativeField("_transportMode").get(real) as MutableStateFlow<String>).value = "wpp"
+            @Suppress("UNCHECKED_CAST")
+            (nativeField("_sessionState").get(real) as MutableStateFlow<SessionState>).value = SessionState.STREAMING
+            ProjectionViewModel::class.java.getDeclaredField("sessionManager").apply { isAccessible = true }.set(projection, real)
             preferences.setWiredOnly(true)
             assertFalse("first live retirement must reach the exact failing native stop: stops=$stops state=${real.sessionState.value} policy=${policy.state.value}", reconcilePolicy())
             assertEquals(SessionState.IDLE, real.sessionState.value)
@@ -247,8 +252,11 @@ class UsbSettingsSaveTransactionTest {
             assertEquals(SessionState.STREAMING, real.sessionState.value)
             verify(exactly = 0) { usb.stop() }
         } finally {
-            fail = false; real.stop(); ownerScope.cancel()
-            (nativeField("scope").get(real) as CoroutineScope).cancel()
+            fail = false
+            try { real.stop() } finally {
+                ownerScope.cancel()
+                (nativeField("scope").get(real) as CoroutineScope).cancel()
+            }
         }
     }
 
@@ -308,7 +316,7 @@ class UsbSettingsSaveTransactionTest {
     @Test fun wiredOnlyRenderedSavePersistsWithoutChangingSavedNormalModesOrLiveUsb() {
         setup(configuredAa = "wpp", actualAa = "usb", cp = CarPlaySettings(enabled = false, connectionMode = "wireless"))
         compose.onNodeWithTag("settingsTab_CONNECTION").performScrollTo().performClick()
-        compose.onNodeWithTag("wiredOnlyProjection").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithTag("transport_usbOnly").performScrollTo().assertIsNotSelected().performClick()
         val store = preferences.javaClass.getDeclaredField("dataStore").apply { isAccessible = true }
             .get(preferences) as androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>
         assertNull(runBlocking { store.data.first()[androidx.datastore.preferences.core.booleanPreferencesKey("wired_only")] })
@@ -324,7 +332,7 @@ class UsbSettingsSaveTransactionTest {
         setup(configuredAa = "wpp", actualAa = "wpp", cp = CarPlaySettings(enabled = true, connectionMode = "usb"))
         coEvery { session.stop() } coAnswers { aaState.value = SessionState.IDLE }
         compose.onNodeWithTag("settingsTab_CONNECTION").performScrollTo().performClick()
-        compose.onNodeWithTag("wiredOnlyProjection").performScrollTo().performClick()
+        compose.onNodeWithTag("transport_usbOnly").performScrollTo().performClick()
         save()
         coVerify(exactly = 1) { session.stop() }
         coVerify(exactly = 1) { session.stopWirelessPresence() }
@@ -338,7 +346,7 @@ class UsbSettingsSaveTransactionTest {
             cp = CarPlaySettings(enabled = true, connectionMode = "usb"))
         every { session.hasCurrentWppOwner() } returns true
         compose.onNodeWithTag("settingsTab_CONNECTION").performScrollTo().performClick()
-        compose.onNodeWithTag("wiredOnlyProjection").performScrollTo().performClick()
+        compose.onNodeWithTag("transport_usbOnly").performScrollTo().performClick()
         save()
         coVerify(exactly = 1) { session.stop() }
         assertFalse(preferences.projectionConnectionPolicy.wirelessAllowed)
@@ -348,10 +356,10 @@ class UsbSettingsSaveTransactionTest {
     @Test fun wiredOnlyOffSaveRestoresUnchangedSavedWppOnce() {
         setup(configuredAa = "wpp", actualAa = "wpp", activeAa = SessionState.IDLE)
         compose.onNodeWithTag("settingsTab_CONNECTION").performScrollTo().performClick()
-        compose.onNodeWithTag("wiredOnlyProjection").performScrollTo().performClick()
+        compose.onNodeWithTag("transport_usbOnly").performScrollTo().performClick()
         save()
         startCount.set(0)
-        compose.onNodeWithTag("wiredOnlyProjection").performScrollTo().assertIsOn().performClick()
+        compose.onNodeWithTag("transport_wirelessUsb").performScrollTo().assertIsNotSelected().performClick()
         compose.onNodeWithTag("saveAndConnectButton").performClick()
         awaitMainOutcome(10000) { closes == 2 && startCount.get() == 1 }
         assertEquals(1, startCount.get())
@@ -384,11 +392,50 @@ class UsbSettingsSaveTransactionTest {
         assertEquals(before,runBlocking { preferences.getSecondaryDisplayPreferences() })
     }
 
+    @Test fun bothAskSaveRetiresIdleWppListenerAndOffersChoiceWithoutReconnecting() {
+        setup(configuredAa = "wpp", actualAa = "wpp", activeAa = SessionState.IDLE,
+            cp = CarPlaySettings(enabled = true, connectionMode = "wireless", phoneAddress = "02:11:22:33:44:55"))
+        val power = com.openautolink.app.input.IgnitionMonitor
+        mockkObject(power)
+        every { power.isOffOrLocked() } returns false
+        val listener = AndroidAutoOwnerReceipt(1, 2, Any(), null, false, false)
+        every { session.projectionOwnerReceipt() } returns listener
+        every { session.hasCurrentWppOwner() } returns true
+        val retired = java.util.concurrent.atomic.AtomicBoolean()
+        coEvery { session.stopIfAdmitted(any()) } coAnswers {
+            firstArg<() -> Boolean>().invoke().also { if (it) retired.set(true) }
+        }
+        compose.onNodeWithTag("settingsTab_CONNECTION").performScrollTo().performClick()
+        compose.onNodeWithTag("startup_askWhichPhone").performScrollTo().performClick()
+        compose.onNodeWithTag("saveAndConnectButton").performClick()
+        val choice = field("startupChoice") as StateFlow<*>
+        awaitMainOutcome(10000) { closes == 1 && retired.get() && choice.value != null }
+        assertTrue(preferences.projectionConnectionPolicy.state.value.askForWirelessProtocol)
+        assertEquals(0, reconnects)
+        verify(exactly = 0) { settings.saveAndReconnect() }
+    }
+
+    @Test fun liveWirelessSwitchIsAvailableUntilUsbActuallyOwnsProjection() {
+        setup(configuredAa = "wpp", actualAa = "wpp",
+            cp = CarPlaySettings(enabled = true, connectionMode = "wireless"))
+        val power = com.openautolink.app.input.IgnitionMonitor
+        mockkObject(power)
+        every { power.isOffOrLocked() } returns false
+        awaitMainOutcome(5000) { preferences.projectionConnectionPolicy.wirelessAllowed }
+        assertTrue(projection.canSwitchWirelessPhone())
+        transport.value = "usb"
+        assertTrue(projection.usbOwnsProjection())
+        assertFalse(projection.canSwitchWirelessPhone())
+    }
+
     @Test fun globalWirelessAaSaveReachesOrdinaryReconnectBeforeSessionRetirement() = assertLiveAaSave(false)
     @Test fun globalWirelessAaSaveRetainsOptionalHostWithoutRetiringAa() = assertLiveAaSave(true)
 
-    private fun assertLiveAaSave(retainHost: Boolean) {
-        setup(configuredAa = "wpp", actualAa = "wpp")
+    @Test fun bothModeSaveKeepsLiveAndroidAutoEvenWithAnIphoneConfigured() = assertLiveAaSave(retainHost = false, withSavedIphone = true)
+
+    private fun assertLiveAaSave(retainHost: Boolean, withSavedIphone: Boolean = false) {
+        setup(configuredAa = "wpp", actualAa = "wpp", cp = CarPlaySettings(enabled = withSavedIphone,
+            connectionMode = "wireless", phoneAddress = if (withSavedIphone) "02:11:22:33:44:55" else ""))
         val available = java.util.concurrent.atomic.AtomicBoolean(true)
         val availableAtReconnect = java.util.concurrent.atomic.AtomicBoolean(false)
         val durableAtReconnect = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -418,23 +465,41 @@ class UsbSettingsSaveTransactionTest {
 
     @Test fun activeWirelessAaSaveSwitchingToCarPlayStillWaitsForRetirement() {
         setup(configuredAa = "wpp", actualAa = "wpp", cp = CarPlaySettings(enabled = true, connectionMode = "wireless"))
-        val entered = CompletableDeferred<Unit>()
+        compose.onNodeWithTag("settingsTab_CONNECTION").performScrollTo().performClick()
+        compose.onNodeWithTag("phoneMode_carPlay").performScrollTo().performClick().assertIsSelected()
+        assertTrue("Draft must not change live admission before Save", preferences.projectionConnectionPolicy.androidAutoAllowed)
+        org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(
+            android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_SCAN,
+        )
+        val entered = CompletableDeferred<Job>()
         val release = CompletableDeferred<Unit>()
         val runtime = mockk<SecondaryOutputRuntime>(relaxed = true)
         mockkObject(SecondaryOutputRuntime.Companion)
         every { SecondaryOutputRuntime.get(any()) } returns runtime
         every { runtime.retainForExplicitReconnect() } returns false
-        coEvery { session.stop() } coAnswers { entered.complete(Unit); release.await() }
+        coEvery { session.stop() } coAnswers {
+            // Observe the actual Save dispatch's terminal outcome, not just guidance published
+            // before a possible asynchronous AA callback.
+            entered.complete(checkNotNull(currentCoroutineContext()[Job]))
+            release.await()
+            aaState.value = SessionState.IDLE
+        }
         try {
             compose.onNodeWithTag("saveAndConnectButton").performClick()
             awaitMainOutcome(10000) { closes == 1 && entered.isCompleted }
+            val dispatch = runBlocking { entered.await() }
+            assertTrue(checkNotNull(projection.viewModelScope.coroutineContext[Job]).children.any { it === dispatch })
             assertTrue(runBlocking { preferences.carPlaySettings.first().enabled })
             assertFalse("CarPlay must not start before AA retirement acknowledges", projection.carPlayState.value.selected)
             assertEquals(0, reconnects)
+            verify(exactly = 0) { settings.saveAndReconnect() }
             release.complete(Unit)
             // No Bluetooth consent in this fixture: the real post-retirement CarPlay admission
             // reports guidance instead of opening native/network resources.
-            awaitMainOutcome(10000) { projection.carPlayStartupGuidance.value != null }
+            awaitMainOutcome(10000) { dispatch.isCompleted && projection.carPlayStartupGuidance.value != null }
+            assertFalse("Save dispatch must finish normally", dispatch.isCancelled)
+            assertEquals("Allow Bluetooth access to start CarPlay.", projection.carPlayStartupGuidance.value)
+            assertEquals(SessionState.IDLE, aaState.value)
             coVerify(exactly = 1) { session.stop() }
             verify(exactly = 0) { settings.saveAndReconnect() }
             assertEquals(0, reconnects)
@@ -549,9 +614,17 @@ class UsbSettingsSaveTransactionTest {
     }
     @Test fun invalidSaveRetainsDraftAndDoesNotCloseOrTouchTransport() {
         setup()
-        compose.runOnIdle { settings.updateCarPlayDraft { it.copy(receiverAddress = "invalid") } }
+        val originalSsid = runBlocking { preferences.hotspotSsid.first() }
+        val originalPassword = runBlocking { preferences.hotspotPassword.first() }
+        compose.runOnIdle {
+            settings.updateCommonWifiSsid("replacement-network")
+            settings.updateCommonWifiPassword("replacement-password")
+            settings.updateCarPlayDraft { it.copy(receiverAddress = "invalid") }
+        }
         compose.onNodeWithTag("saveAndConnectButton").performClick()
-        compose.waitUntil(5000) { settings.carPlayApplyError.value.isNotEmpty() }
+        awaitMainOutcome(5000) { settings.carPlayApplyError.value.isNotEmpty() }
+        assertEquals("Invalid CarPlay draft must not save shared SSID", originalSsid, runBlocking { preferences.hotspotSsid.first() })
+        assertEquals("Invalid CarPlay draft must not save shared password", originalPassword, runBlocking { preferences.hotspotPassword.first() })
         assertEquals(0, closes); assertEquals(0, reconnects)
         assertEquals("invalid", settings.carPlaySettings.value.receiverAddress)
         assertNotEquals("Saved receiver", runBlocking { preferences.carPlaySettings.first().ssid })
@@ -561,6 +634,29 @@ class UsbSettingsSaveTransactionTest {
         coVerify(exactly = 0) { session.stop() }
         verify(exactly = 0) { session.externalUsbTransport = any() }
     }
+    @Test fun sharedTransportEditWaitsForSuccessfulSaveAndSurvivesLayoutFailure() {
+        setup(configuredAa = "usb", actualAa = "usb")
+        compose.onNodeWithTag("settingsTab_CONNECTION").performScrollTo().performClick()
+        compose.onNodeWithTag("transport_wirelessUsb").performScrollTo().performClick()
+        awaitMainOutcome(5000) { settings.settingsState.value.directTransport == "wpp" }
+        assertEquals("Editing must not persist transport", "usb", runBlocking { preferences.directTransport.first() })
+        assertEquals("usb", runBlocking { preferences.carPlaySettings.first().connectionMode })
+        layoutSaveSuccessful = false
+        compose.onNodeWithTag("saveAndConnectButton").performClick()
+        awaitMainOutcome(5000) { settings.carPlayApplyError.value == "Cluster layout could not be saved. Try again." }
+        assertEquals("Failed Save must not persist transport", "usb", runBlocking { preferences.directTransport.first() })
+        assertEquals("usb", runBlocking { preferences.carPlaySettings.first().connectionMode })
+        assertEquals("wpp", settings.settingsState.value.directTransport)
+        assertEquals(0, closes)
+        assertEquals(0, reconnects)
+        layoutSaveSuccessful = true
+        compose.onNodeWithTag("saveAndConnectButton").performClick()
+        awaitMainOutcome(10000) { closes == 1 }
+        assertEquals("wpp", runBlocking { preferences.effectiveDirectTransport.first() })
+        assertEquals("wireless", runBlocking { preferences.effectiveCarPlaySettings.first().connectionMode })
+        assertUsbUntouched()
+    }
+
     @Test fun failedLayoutPersistencePreventsWirelessRestartAndKeepsSettingsOpen() {
         setup(configuredAa = "wpp", actualAa = "wpp")
         layoutSaveSuccessful = false

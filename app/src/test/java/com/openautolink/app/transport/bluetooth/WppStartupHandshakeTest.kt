@@ -60,7 +60,16 @@ class WppStartupHandshakeTest {
         fixture(this, failedInput = false) { f ->
             val port = 7000
             val address = "192.0.2.1"
-            f.server.setEndpointResolver { _, _ -> AaWirelessBtServer.Endpoint.CarDirect(address, port) }
+            var opened = 0
+            f.server.setEndpointResolver { _, _ -> AaWirelessBtServer.Endpoint.CarDirect(address, port, openWindow = {
+                val prefix = DataInputStream(ByteArrayInputStream(f.output.toByteArray()))
+                val length = prefix.readUnsignedShort()
+                assertEquals(4, prefix.readUnsignedShort())
+                prefix.readFully(ByteArray(length))
+                assertEquals(-1, prefix.read()) // Window opens only at the upcoming Start, not during Version.
+                opened++
+                true
+            }) }
             val worker = launch { f.handshake() }
             runCurrent()
             try {
@@ -78,8 +87,25 @@ class WppStartupHandshakeTest {
                 assertEquals(port, start.port)
                 assertEquals("fixture-ap", Wireless.WifiInfoResponse.parseFrom(next(3)).ssid)
                 assertEquals(-1, input.read())
+                assertEquals(1, opened)
                 assertTrue(f.events.isEmpty())
             } finally { worker.cancelAndJoin() }
+        }
+    }
+
+    @Test fun revokedDirectWindowDoesNotSendWifiStartOrCredentials() = runTest {
+        fixture(this, failedInput = false) { f ->
+            f.server.setEndpointResolver { _, _ ->
+                AaWirelessBtServer.Endpoint.CarDirect("192.0.2.1", 53002, openWindow = { false })
+            }
+            f.handshake()
+            val prefix = DataInputStream(ByteArrayInputStream(f.output.toByteArray()))
+            val length = prefix.readUnsignedShort()
+            assertEquals(4, prefix.readUnsignedShort())
+            prefix.readFully(ByteArray(length))
+            assertEquals(-1, prefix.read())
+            assertTrue(f.events.isEmpty())
+            verify(atLeast = 1) { f.socket.close() }
         }
     }
 
@@ -89,6 +115,19 @@ class WppStartupHandshakeTest {
             f.handshake()
             assertEquals(0, f.output.size())
             verify(atLeast = 1) { f.socket.close() }
+        }
+    }
+
+    @Test fun missingDirectOfferDoesNotAdvertiseLegacyStoredAddress() = runTest {
+        fixture(this, failedInput = false) { f ->
+            f.server.setEndpointResolver { _, _ -> null }
+            val worker = launch { f.handshake() }
+            runCurrent()
+            try {
+                assertEquals(0, f.output.size())
+                assertTrue(worker.isCompleted)
+                verify(exactly = 1) { f.socket.close() }
+            } finally { worker.cancelAndJoin() }
         }
     }
 

@@ -15,7 +15,7 @@ Native AAOS Google Maps has private, factory-tuned vehicle profiles that third-p
 
 ## Open the EV settings
 
-In the car app, open **Settings → EV**.
+In the car app, open **Settings → EV & routing**. [Watch where to find the vehicle readouts and CarPlay routing option](settings-walkthroughs.md#ev-and-routing).
 
 ## Detected vehicle profile
 

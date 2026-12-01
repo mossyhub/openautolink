@@ -2,6 +2,8 @@
 
 Find the symptom below. After changing a setting, check the screen, touch controls and the feature you were trying to use.
 
+See the [animated settings guide](settings-walkthroughs.md), including [fullscreen control placement](settings-walkthroughs.md#android-auto-fullscreen-controls) and [log upload and driver-display recovery](settings-walkthroughs.md#troubleshooting-settings).
+
 ## Record the exact environment
 
 Before changing settings, record:
@@ -9,7 +11,7 @@ Before changing settings, record:
 - vehicle, model year, AAOS version, and head-unit/radio information;
 - phone and Android version;
 - Android Auto version;
-- OpenAutoLink car and companion versions;
+- OpenAutoLink car app version;
 - selected transport;
 - whether this is a fresh install, upgrade, or ignition reconnect.
 
@@ -23,37 +25,26 @@ A production GM head unit does not permit ADB or APK sideloading. The GitHub car
 
 For Android Auto 17.4+ confirm:
 
-1. Car app transport is **Wireless (WPP)**.
-2. Access point SSID, password, and BSSID are entered in the car app.
-3. BSSID is the access point MAC in `aa:bb:cc:dd:ee:ff` form—not Bluetooth MAC, phone MAC, zero, or broadcast.
-4. Vehicle and phone were forgotten and paired again after WPP was installed.
-5. Bluetooth **Phone calls** is enabled.
-6. Companion is installed, permitted to run in the background, and assigned to the vehicle under **Auto-Start → Select Devices**.
-7. Legacy companion **Car WiFi** entries are removed.
-8. Both components are from matching current releases.
+1. In **Settings → Connection**, **Phones** is **Android Auto** or **Both** and **How to connect** is **Wireless & USB**. Tap **Save changes**.
+2. The car hotspot is on, and **Network name (SSID)**, **Wi-Fi passphrase** and **Car Wi-Fi BSSID** match it under **What you need → Wireless network**.
+3. **Car Wi-Fi BSSID** is the hotspot’s Wi-Fi MAC in `aa:bb:cc:dd:ee:ff` form—not the Bluetooth MAC, phone MAC, all-zero, or broadcast address.
+4. The phone is paired to the car, with Bluetooth **Phone calls** enabled. If the phone does not discover Android Auto after the update, remove the pairing on both devices and pair again.
 
-See [Wireless WPP](wireless-wpp.md).
+If you previously used OpenAutoLink Companion, follow the [upgrade instructions](wireless-wpp.md#upgrade-from-openautolink-companion).
 
 ## Phone joins vehicle Wi-Fi but projection never renders
 
-Wi-Fi association proves only the network handoff.
-
-- Confirm the companion service remains alive.
-- Confirm **WPP network interface** is the active interface serving the vehicle access point.
-- Do not expect discovery or transport to fall back to another interface; all WPP traffic is deliberately restricted to the selected one.
-- Set **Hotspot frequency in MHz** only if logs show channel mismatch.
-- Check for a car socket, Android Auto socket, and bridge establishment in the same attempt.
-- Continue until the log or screen shows an actual first rendered frame.
+- Under **Connection → Advanced connection settings → Android Auto**, check that **Android Auto network interface** is the active interface for the car hotspot. OAL does not try other interfaces automatically.
+- Set **Hotspot frequency in MHz (optional)** only if troubleshooting shows a channel mismatch.
+- The hotspot must let the phone connect to the car app. If wireless still does not start, choose **USB only**, tap **Save changes**, and follow [USB Android Auto setup](../README.md#usb). This leaves the saved hotspot settings in place.
 
 ## Wireless disconnects or loops
 
-- Remove legacy companion **Car WiFi** entries on Android Auto 17.4+.
 - Forget and re-pair Bluetooth.
-- Keep **Phone calls** enabled; WPP depends on the hands-free profile remaining up.
+- Keep Bluetooth **Phone calls** enabled.
 - Disable Bluetooth **Media audio** if the native vehicle media path competes with Android Auto.
 - Remove duplicate saved vehicle Wi-Fi profiles if the access point has no internet.
 - Give each phone a unique Bluetooth device name.
-- Confirm battery optimization is not killing the companion.
 
 ## Internet stops while connected to the vehicle
 
@@ -88,7 +79,7 @@ For the reported setup, call USB confirmed only after a current build produces a
 
 - Disable native copies of Spotify, YouTube Music, or similar apps on the head unit if both the native and projected sessions react to controls.
 - Disable the phone pairing's Bluetooth **Media audio** when Android Auto should own media.
-- **Android Auto:** keep Bluetooth **Phone calls** enabled for WPP and native hands-free call audio. This is not the USB CarPlay recommendation: unpair the iPhone from the car and leave Bluetooth disconnected for CarPlay calls. Bluetooth can cause repeated CarPlay media pauses even with Media audio off; see [phone calls](phone-calls.md).
+- **Android Auto:** keep Bluetooth **Phone calls** enabled for WPP and hands-free calls. **Paired CarPlay:** Bluetooth can handle calls separately; leave projected music and navigation on CarPlay. See [phone calls](phone-calls.md).
 - Confirm media metadata and audible audio refer to the same current track.
 - If audio continues after Stop or falls seconds behind the UI, capture logs showing the native audio event and the Kotlin `Audio stop applied`/pending-audio evidence.
 
@@ -96,9 +87,15 @@ For the reported setup, call USB confirmed only after a current build produces a
 
 1. Select **OpenAutoLink** in the vehicle’s **Audio** app.
 2. Press the vehicle’s normal **Play** control and check media volume. There is no separate Resume audio button.
-3. If USB CarPlay keeps pausing, disconnect the iPhone from car Bluetooth. Media audio OFF alone may not prevent pauses.
+
 
 Normal phone pause→play recovery makes one bounded MEDIA focus attempt per fresh authenticated edge. This also permits autoplay to interrupt another selected source; there is no separate recovery toggle or Resume button. If the problem continues, upload logs with the approximate time and what you heard. [Developer source-return details](carplay-source-return-recovery.md).
+
+## CarPlay keeps pausing
+
+- **Paired wireless CarPlay:** for Bluetooth calls and projected sound, leave **Audio → CarPlay → Car hotspot audio → CarPlay audio** and select **OpenAutoLink** in vehicle Audio. Keep the iPhone’s **Phone calls on / Media audio off** and recheck after a vehicle wake. The older pauses were observed with some paired setups; pairing alone does not establish a current playback problem.
+- **Unpaired USB CarPlay:** if the iPhone is still connected over Bluetooth, disconnect that pairing when using CarPlay for calls.
+- If pauses continue, [upload logs](settings-walkthroughs.md#troubleshooting-settings) and note the approximate time and selected vehicle Audio source. Do not select **Bluetooth media fallback** merely to use Bluetooth for calls: it turns CarPlay audio and the microphone off.
 
 ## USB settings saved but the display did not change
 
@@ -107,9 +104,9 @@ Normal phone pause→play recovery makes one bounded MEDIA focus attempt per fre
 ## Calls or Siri are silent, or call setup is unavailable
 
 1. **Android Auto:** pair the phone with the car and keep Bluetooth **Phone calls ON**. **Assistant microphone → Car / Phone** changes assistant input only.
-2. **Recommended USB CarPlay:** unpair the iPhone from car Bluetooth, select **Audio → CarPlay calls → Call handling → CarPlay**, and complete **Set up calls**. Allow the phone permission, enable **OpenAutoLink** in Calling accounts, and return. **Ready** updates automatically.
-3. In **Audio → Microphone → CarPlay**, follow **Enable microphone** or **Reconnect CarPlay** if shown. Reconnect USB after the call ends.
-4. If using the **Car Bluetooth** alternative, check **Phone calls ON / Media audio OFF**, reconnect the pairing after profile changes, and check the iPhone’s call-audio destination.
+2. **Recommended USB CarPlay:** unpair the iPhone from car Bluetooth, select **Audio → CarPlay → CarPlay calls → Call handling → CarPlay**, and complete **Set up calls**. Allow the phone permission, enable **OpenAutoLink** in Calling accounts, and return. **Ready** updates automatically.
+3. In **Audio → CarPlay**, follow **Enable microphone** or **Reconnect CarPlay** if shown. Reconnect USB after the call ends.
+4. If using **Car Bluetooth** for calls, check **Phone calls ON / Media audio OFF**, reconnect the pairing if the vehicle has not applied the profile change, and check the iPhone’s call-audio destination. If Siri or navigation prompts are silent on the car hotspot, confirm **Car hotspot audio → CarPlay audio**.
 
 Do not enable microphone overrides or call experiments for normal setup. For persistent microphone trouble, see the optional [parked diagnostic](microphone-diagnostic.md).
 
@@ -132,7 +129,7 @@ Some GM cluster displays use a phone number or their own contact lookup even whe
 
 Treat cluster navigation and media as separate integrations.
 
-To return to native navigation icons/HUD, open **Settings → Secondary Displays**, turn **Driver-display video** off, then tap **Save changes**. USB: unplug and reconnect to apply. Wireless reconnects automatically when no call is active. There is no separate per-screen enable switch to coordinate. See [driver-display settings](secondary-presentation.md).
+To return to native navigation icons/HUD, open **Settings → Secondary displays**, turn **Driver-display video** off, then tap **Save changes**. USB: unplug and reconnect to apply. Wireless reconnects automatically when no call is active. There is no separate per-screen enable switch to coordinate. See [driver-display settings](secondary-presentation.md).
 
 - Confirm main-screen projection works first.
 - Start an active route and check for visible turn updates, not only a binding/status message.
@@ -141,7 +138,7 @@ To return to native navigation icons/HUD, open **Settings → Secondary Displays
 
 ## Driver-display maps do not appear after first enabling
 
-Driver-display video is off by default. Open **Settings → Secondary Displays**, enable **Driver-display video**, then select **Save changes**. **After first enabling it, manually restart the GM head unit:** while parked, hold the steering-wheel **End Call** button for about **30 seconds**, then wait for the head unit to restart itself. For USB, unplug and reconnect after saving; wireless reconnects automatically when safe.
+Driver-display video is off by default. Open **Settings → Secondary displays**, enable **Driver-display video**, then select **Save changes**. **After first enabling it, manually restart the GM head unit:** while parked, hold the steering-wheel **End Call** button for about **30 seconds**, then wait for the head unit to restart itself. For USB, unplug and reconnect after saving; wireless reconnects automatically when safe.
 
 On GM, choose maps OR native navigation icons/HUD guidance—not both, due to privileged-access restrictions. See [Driver-display settings](secondary-presentation.md) for mode selection and the optional Directions area editor. **Done** in that editor returns a draft; it does not replace **Save changes**.
 
@@ -164,10 +161,7 @@ If the menu says **Reconnect required to enable driver display**, the current co
 
 ## Collecting useful logs
 
-Use OpenAutoLink's built-in logging/export controls. For a wireless incident, collect both:
-
-- car app log;
-- companion log.
+Use the car app’s built-in logging/export controls. Turn on **File Logging** before reproducing the issue, then use the configured private upload if available.
 
 Name the real-world action and approximate time, but do not assume car and phone clocks are identical. Include the last known good action and the visible outcome.
 

@@ -1,8 +1,10 @@
 # OpenAutoLink App Screenshots
 
-## Current Audio settings and actual GM approval page
+For current settings labels and interactions, see the [animated walkthroughs](../settings-walkthroughs.md). The numbered screenshots below are historical and may show older controls or labels.
 
-For current setup steps and labels, see [calls and microphones](../phone-calls.md).
+## Earlier Audio settings and actual GM approval page
+
+For current setup steps and labels, see [calls and microphones](../phone-calls.md) and the [wireless CarPlay audio walkthrough](../settings-walkthroughs.md#wireless-carplay-audio). The call panel screenshot below predates the calls-only guidance.
 
 - [Audio settings, landscape](Audio-Settings-Landscape.png): Android Auto and CarPlay microphone sections.
 - [CarPlay call controls](Audio-Settings-CarPlay-Calls.png): call handling, setup and **Extra car ringtone**.

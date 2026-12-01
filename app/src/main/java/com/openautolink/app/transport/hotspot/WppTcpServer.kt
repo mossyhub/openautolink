@@ -78,6 +78,21 @@ class WppTcpServer(
         /** Accept backlog. One phone at a time; a small backlog absorbs retries. */
         private const val BACKLOG = 4
         private const val BIND_ADDRESS_WAIT_MS = 46_000L
+
+        /** Same fast dead-peer detection for both direct and Companion-capable listeners. */
+        internal fun tuneSocket(socket: Socket) {
+            runCatching {
+                socket.tcpNoDelay = true
+                socket.keepAlive = true
+                // Set options through a dup; closing the FD does not close the live socket.
+                ParcelFileDescriptor.fromSocket(socket).use { pfd ->
+                    val fd = pfd.fileDescriptor
+                    Os.setsockoptInt(fd, 6, 4, 5) // IPPROTO_TCP, TCP_KEEPIDLE
+                    Os.setsockoptInt(fd, 6, 5, 2) // TCP_KEEPINTVL
+                    Os.setsockoptInt(fd, 6, 6, 3) // TCP_KEEPCNT
+                }
+            }.onFailure { OalLog.d(TAG, "TCP tuning unavailable: ${it.message}") }
+        }
     }
 
     private enum class LifecycleState { NEW, RUNNING, STOPPED }
@@ -235,16 +250,7 @@ class WppTcpServer(
                 continue
             }
 
-            runCatching {
-                socket.tcpNoDelay = true
-                socket.keepAlive = true
-                // Same aggressive dead-peer detection as the dial-out path: the
-                // kernel default (~2h idle) is useless for sleep/wake recovery.
-                setKeepAliveParams(socket, idleSec = 5, intervalSec = 2, count = 3)
-            }.onFailure {
-                OalLog.d(TAG, "TCP tuning unavailable: ${it.message}")
-            }
-
+            tuneSocket(socket)
             onSocketReady(socket)
         }
         stop()
@@ -257,27 +263,6 @@ class WppTcpServer(
     fun onSessionEnded() {
         if (sessionActive.compareAndSet(true, false)) {
             OalLog.i(TAG, "WPP session released — ready to accept the next connection")
-        }
-    }
-
-    /**
-     * See TcpConnector.setKeepAliveParams — Java exposes only the on/off switch,
-     * so the timing constants need a native setsockopt via a dup'd FD. No hidden
-     * APIs; options set on the dup apply to the same kernel socket.
-     */
-    private fun setKeepAliveParams(socket: Socket, idleSec: Int, intervalSec: Int, count: Int) {
-        val IPPROTO_TCP = 6
-        val TCP_KEEPIDLE = 4
-        val TCP_KEEPINTVL = 5
-        val TCP_KEEPCNT = 6
-        val pfd = ParcelFileDescriptor.fromSocket(socket)
-        try {
-            val fd = pfd.fileDescriptor
-            Os.setsockoptInt(fd, IPPROTO_TCP, TCP_KEEPIDLE, idleSec)
-            Os.setsockoptInt(fd, IPPROTO_TCP, TCP_KEEPINTVL, intervalSec)
-            Os.setsockoptInt(fd, IPPROTO_TCP, TCP_KEEPCNT, count)
-        } finally {
-            pfd.close()
         }
     }
 

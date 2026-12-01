@@ -54,11 +54,12 @@ class SecondaryPresentationRootTest {
     @Test fun gmBinarySaveColdReopenPreservesGeometryAndSuppressesNativeVideo() = rootJourney(true, 1f)
     @Test @Config(qualifiers = "w480dp-h900dp-port-mdpi")
     fun gmNarrowLargeFontUsesSameRootAndSaveJourney() = rootJourney(true, 1.5f)
-    @Test fun nonGmPreservesSavedCoexistenceWithoutGmCopy() = rootJourney(false, 1f)
+    @Test fun nonGmPreservesSavedCoexistenceWithoutGmCopy() = rootJourney(false, 1f, choose720p = true)
 
     @Test fun exactPhysicalTargetSurvivesEditorAndSettingsTabRoundTrips() = rootJourney(true, 1f, true)
 
-    private fun rootJourney(gm: Boolean, fontScale: Float, multipleTargets: Boolean = false) = runBlocking<Unit> {
+    private fun rootJourney(gm: Boolean, fontScale: Float, multipleTargets: Boolean = false,
+        choose720p: Boolean = false) = runBlocking<Unit> {
         val oldProduct = Build.PRODUCT
         ReflectionHelpers.setStaticField(Build::class.java, "PRODUCT",
             if (gm) ClusterDisplayProfiles.AEGEAN_ORANGE_239.vehicle.product else "unqualified-oem")
@@ -169,9 +170,12 @@ class SecondaryPresentationRootTest {
             compose.onNodeWithTag("secondaryCarPlayContentDescription").performScrollTo().assertTextEquals(
                 "Map and route without a turn card.")
             compose.onNodeWithTag("secondaryCarPlayContent_${first.value}_MAP_WITH_CARD").performScrollTo().performClick().assertIsSelected()
-            compose.onNodeWithTag("secondaryAaResolution_${first.value}_HD").performScrollTo().assertIsSelected()
-            compose.onNodeWithText("1080p · H.265 (1.0x)").performScrollTo().performClick() // 2000-wide display
-            compose.onNodeWithTag("secondaryAaResolution_${first.value}_FULL_HD").assertIsSelected()
+            compose.onNodeWithTag("secondaryAaResolution_${first.value}_FULL_HD").performScrollTo()
+                .assertIsSelected().assertTextContains("1080p · H.265 (1.0x)") // 2000-wide display
+            val hdChoice = compose.onNodeWithTag("secondaryAaResolution_${first.value}_HD")
+            hdChoice.performScrollTo().assertIsNotSelected()
+            if (choose720p) hdChoice.performClick().assertIsSelected()
+            assertNull(preferences.getSecondaryDisplayPreferences().outputs.getValue(first).aaResolution)
             compose.onNodeWithTag("secondaryImportantContentEditor").performScrollTo().assertIsDisplayed()
             if (gm && !multipleTargets && RuntimeEnvironment.getApiLevel() == 32) {
                 compose.onNodeWithTag("clusterDisplay_MAP_VIDEO").performScrollTo()
@@ -195,7 +199,8 @@ class SecondaryPresentationRootTest {
             assertFalse(durable.outputs.getValue(second).enabled)
             assertEquals(layout, durable.outputs.getValue(first).layout)
             assertEquals(AaSecondaryRole.CLUSTER, durable.outputs.getValue(first).aaRole)
-            assertEquals(AaSecondaryResolution.FULL_HD, durable.outputs.getValue(first).aaResolution)
+            val savedResolution = AaSecondaryResolution.HD.takeIf { choose720p }
+            assertEquals(savedResolution, durable.outputs.getValue(first).aaResolution)
             val video = preferences.getClusterOutputSelection()
             assertEquals(ClusterDisplayMode.MAP_VIDEO, video.mode)
             assertTrue(video.nativeIconsWithMap) // preserve non-GM intent; GM policy still vetoes publication
@@ -206,8 +211,11 @@ class SecondaryPresentationRootTest {
             coldReopen()
             compose.onNodeWithTag("clusterDisplay_MAP_VIDEO").assertIsOn()
             compose.onNodeWithTag("secondaryRole_${first.value}_CLUSTER").performScrollTo().assertIsSelected()
-            compose.onNodeWithTag("secondaryAaResolution_${first.value}_FULL_HD").performScrollTo().assertIsSelected()
-            assertEquals(layout, preferences.getSecondaryDisplayPreferences().outputs.getValue(first).layout)
+            val reopenedChoice = if (choose720p) "HD" else "FULL_HD"
+            compose.onNodeWithTag("secondaryAaResolution_${first.value}_$reopenedChoice").performScrollTo().assertIsSelected()
+            val reopened = preferences.getSecondaryDisplayPreferences().outputs.getValue(first)
+            assertEquals(savedResolution, reopened.aaResolution)
+            assertEquals(layout, reopened.layout)
             compose.onNodeWithTag("clusterDisplay_MAP_VIDEO").performScrollTo().performClick().assertIsOff()
             assertCleanRoot(video = false)
             save(); coldReopen()

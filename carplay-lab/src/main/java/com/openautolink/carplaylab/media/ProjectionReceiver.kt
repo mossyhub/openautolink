@@ -202,6 +202,7 @@ class ProjectionReceiver(
     private var receiverPorts: ReceiverPorts? = null
     @Volatile private var peerAdmission: CarPlayPeerAdmission? = null
     private var firstEnrollmentWindowMillis = 0L
+    private var deferControllerEnrollment = false
     private var admittedCount = 0
     private val sessions = ConcurrentHashMap.newKeySet<AirPlaySession>()
     private val allSessions = ConcurrentHashMap.newKeySet<AirPlaySession>()
@@ -463,13 +464,21 @@ class ProjectionReceiver(
         runtimeIdentification = config.copy(locationInformationEnabled = false, vehicleStatusEnabled = false, vehicleSpeedEnabled = false)
     }
 
-    /** Exact USB or selected wireless bootstrap has completed MFi authentication and consent.
-     * Authorize at most one additional verified controller, without replacing existing phone trust.
-     * No cross-transport key-binding guarantee is claimed; default remains trusted reconnect only. */
-    fun authorizeControllerEnrollment(windowMillis: Long) = synchronized(lock) {
+    /** Prepare a wireless listener before any phone request, keeping pairing authorization closed. */
+    fun prepareWirelessListener() = synchronized(lock) {
         check(!closed.get() && !admissionRevoked.get() && server == null && trustedOnly)
+        deferControllerEnrollment = true
+        firstEnrollmentWindowMillis = 120_000
+    }
+
+    /** Exact selected bootstrap has recognized a real phone request. Authorize one bounded setup. */
+    fun authorizeControllerEnrollment(windowMillis: Long) = synchronized(lock) {
+        check(!closed.get() && !admissionRevoked.get() && trustedOnly)
         require(windowMillis in 1..120_000)
-        firstEnrollmentWindowMillis = windowMillis
+        val admission = peerAdmission
+        if (admission != null) admission.authorizeEnrollment(windowMillis)
+        else firstEnrollmentWindowMillis = windowMillis
+        deferControllerEnrollment = false
     }
 
     /** Exact selected-interface control and auxiliary transport for shared IPv4. */
@@ -499,10 +508,14 @@ class ProjectionReceiver(
             require(!trustedOnly || trustedControllers.isNotEmpty() || firstEnrollmentWindowMillis > 0) {
                 "Existing controller trust or explicit first-enrollment authorization required"
             }
+            require(!deferControllerEnrollment || firstEnrollmentWindowMillis > 0 || trustedControllers.isNotEmpty()) {
+                "Deferred enrollment needs configured pairing support"
+            }
             require(!trustedOnly || admissionNetwork != null) { "Trusted admission requires exact local and peer policy" }
             require(firstEnrollmentWindowMillis == 0L || admissionNetwork != null) { "First enrollment requires exact interface admission" }
             admissionNetwork?.let { CarPlayPeerAdmission(it, trustedControllers, trustedOnly,
-                enrollmentWindowMillis = firstEnrollmentWindowMillis) }
+                enrollmentWindowMillis = firstEnrollmentWindowMillis,
+                deferEnrollmentAuthorization = deferControllerEnrollment) }
         }
         catch (failure: IllegalArgumentException) {
             status(if (trustedOnly) "CarPlay network stage=admission-unavailable reason=explicit-enrollment-authorization-required"
@@ -542,12 +555,12 @@ class ProjectionReceiver(
                 var diagnosticStop: (() -> Unit)? = null
                 val accepted = synchronized(lock) {
                     if (closed.get() || admissionRevoked.get() || network == null && policy?.allows(socket.inetAddress) != true ||
-                        sessions.size >= (if (network == null) 2 else 1) || admittedCount >= 32) {
+                        sessions.size >= (if (network == null) 2 else 1) || admittedCount >= 32 ||
+                        peerAdmission?.canClaim(socket.inetAddress, socket.localAddress) == false) {
                         if (!closed.get() && !admissionRevoked.get()) advanceWirelessStartup(WirelessStartup.REJECTED)
                         socket.close(); status("media stage=admission-declined")
                         false
                     } else {
-                        admittedCount++
                         diagnosticStop = networkStartupDiagnosticStop
                         true
                     }
@@ -586,6 +599,7 @@ class ProjectionReceiver(
                             socket.close(); status("CarPlay network stage=accept-declined reason=peer-interface-scope")
                             return@synchronized
                         }
+                        admittedCount++
                         sessions.add(session); allSessions.add(session)
                         advanceWirelessStartup(WirelessStartup.ADMITTED)
                         status("CarPlay network stage=control-accepted authentication=pending acceptedMonoNs=$acceptedMonoNanos")

@@ -1,7 +1,6 @@
 package com.openautolink.app.transport.bluetooth
 
 import java.net.Inet4Address
-import java.net.InetSocketAddress
 
 /**
  * Token-owned admission for the process-scoped WPP advertiser.
@@ -17,7 +16,7 @@ class WppSessionAdmission {
         /** Immutable interface selected by this protocol-session generation. */
         val wppInterfaceName: String?,
         /** Non-null only for the explicit direct pilot, even while its listener is unavailable. */
-        val directEndpoint: ((String) -> InetSocketAddress?)?,
+        val directEndpoint: ((String, () -> Boolean) -> DirectWppOffer?)?,
     )
 
     private val lock = Any()
@@ -27,7 +26,7 @@ class WppSessionAdmission {
     fun installSession(
         transportMode: String,
         wppInterfaceName: String? = null,
-        directEndpoint: ((String) -> InetSocketAddress?)? = null,
+        directEndpoint: ((String, () -> Boolean) -> DirectWppOffer?)? = null,
     ): Token = synchronized(lock) {
         val ownedInterface = wppInterfaceName?.trim()?.takeIf { it.isNotEmpty() }
         require(transportMode != "wpp" || ownedInterface != null) {
@@ -38,13 +37,16 @@ class WppSessionAdmission {
     }
 
     /** Resolve the live listener outside the owner lock, then recheck the original authority. */
-    fun directEndpointFor(token: Token, localIpv4: String, phoneBtAddress: String): InetSocketAddress? {
+    fun directEndpointFor(token: Token, localIpv4: String, phoneBtAddress: String,
+        peerCurrent: () -> Boolean = { true }): DirectWppOffer? {
         val resolve = synchronized(lock) { token.directEndpoint.takeIf { active === token } } ?: return null
-        val endpoint = resolve(phoneBtAddress) ?: return null
-        val address = endpoint.address as? Inet4Address ?: return null
+        fun current() = isCurrent(token) && peerCurrent()
+        val offer = resolve(phoneBtAddress, ::current) ?: return null
+        val address = offer.endpoint.address as? Inet4Address ?: return null
         if (address.hostAddress != localIpv4 || address.isAnyLocalAddress || address.isLoopbackAddress ||
-            address.isMulticastAddress || endpoint.port !in 1024..65535) return null
-        return synchronized(lock) { endpoint.takeIf { active === token } }
+            address.isMulticastAddress || offer.endpoint.port !in 1024..65535 || !current() || !offer.isCurrent()) return null
+        return offer.copy(isCurrent = { current() && offer.isCurrent() },
+            openWindow = { current() && offer.openWindow() })
     }
 
     fun clearSession(token: Token): Boolean = synchronized(lock) {

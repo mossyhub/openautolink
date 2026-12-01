@@ -3,7 +3,6 @@ package com.openautolink.app.ui.settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -53,25 +52,23 @@ internal fun CarPlayCallSettings(bindings: AudioSettingsBindings?) {
     SettingsGroup {
         AudioChoice("CarPlay", state.handler == CarPlayCallHandler.CARPLAY,
             "callHandler_CARPLAY", editable) { bindings?.onCallHandlerChange?.invoke(CarPlayCallHandler.CARPLAY) }
-        Text("Recommended", style = MaterialTheme.typography.bodyMedium,
+        Text("Recommended for USB with the iPhone unpaired.", style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
     SettingsGroup {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.error) {
-            AudioChoice("Car Bluetooth", state.handler == CarPlayCallHandler.CAR_BLUETOOTH,
-                "callHandler_CAR_BLUETOOTH", editable) { bindings?.onCallHandlerChange?.invoke(CarPlayCallHandler.CAR_BLUETOOTH) }
-        }
-        Text("Warning: Bluetooth can cause repeated media pauses. Recommended: CarPlay. Unpair the iPhone from the car and leave Bluetooth disconnected.",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.testTag("carPlayBluetoothWarning"))
+        AudioChoice("Car Bluetooth", state.handler == CarPlayCallHandler.CAR_BLUETOOTH,
+            "callHandler_CAR_BLUETOOTH", editable) { bindings?.onCallHandlerChange?.invoke(CarPlayCallHandler.CAR_BLUETOOTH) }
+        Text("For a paired iPhone: keep Phone calls on and Media audio off to leave music and navigation on CarPlay.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("carPlayBluetoothCallsHelp"))
     }
 
     if (state.appliesToNextCall) Text("Applies to the next call", style = MaterialTheme.typography.bodyMedium,
         modifier = Modifier.testTag("callNextCall"))
     if (state.handler == CarPlayCallHandler.CARPLAY) {
         SettingsGroup {
-            Text("Keep the iPhone disconnected from car Bluetooth for CarPlay calls.",
+            Text("For unpaired USB calls, keep the iPhone disconnected from car Bluetooth.",
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("carPlayBluetoothPrerequisite"))
             Text("CarPlay calls still support the car microphone, steering-wheel controls and driver display/cluster. Complete call setup below.",
                 style = MaterialTheme.typography.bodyMedium)
@@ -96,8 +93,6 @@ internal fun CarPlayCallSettings(bindings: AudioSettingsBindings?) {
             Text("Adds a vehicle ringtone alongside CarPlay.", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("extraCarRingtoneHelper"))
         }
-    } else {
-        Text("Pair the iPhone with the car and enable Phone calls.", style = MaterialTheme.typography.bodyMedium)
     }
     if (state.message.isNotBlank()) Text(state.message, style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("callSettingsMessage"))

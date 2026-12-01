@@ -132,7 +132,7 @@ object CarPlayAudioDiagnostics {
         "carplay-restriction reason=(absent|metadata|source|generation|inactive|status|timestamp|stale|not_park|actual_park|user_override) limited=$bool result=(transmitted|send_failed) count=$number",
         "carplay-enrollment stage=commit accepted=$bool",
         "carplay-enrollment stage=awaiting-selected-bootstrap-request",
-        "carplay-enrollment stage=authorized windowMs=120000 boundary=(selected-bootstrap-request|explicit-manual-peer); first-client race remains possible",
+        "carplay-enrollment stage=authorized windowMs=120000 boundary=selected-bootstrap-request",
         "BENCH_DIAG streamType=[0-9]{1,3} audioFormat=$optional hasConnectionId=$bool hasSeed=$bool",
         "BENCH_DIAG audioOfferRow index=[0-9]{1,2} type=[0-9]{1,3} audioType=$audioType output=$number input=($number|absent)",
         "BENCH_DIAG audioOfferRows=[0-9]{1,3} codecBits=($number(,$number){0,31})?",

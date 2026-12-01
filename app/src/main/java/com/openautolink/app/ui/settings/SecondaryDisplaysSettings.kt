@@ -168,7 +168,7 @@ fun SecondaryDisplaysSettings(source: SecondaryDisplaysSource, preferences: Seco
                 SettingsGroup(Modifier.testTag("secondaryAaResolutionGroup")) {
                     Text("Android Auto video resolution", style = MaterialTheme.typography.titleMedium)
                     val display = row.descriptor?.let { PixelSize(it.width, it.height) }
-                    val resolution = row.preference.aaResolution ?: AaSecondaryResolution.HD
+                    val resolution = AaSecondaryResolution.requested(row.preference.aaResolution)
                     Column(Modifier.selectableGroup()) {
                         AaSecondaryResolution.entries.forEach { choice -> ClusterChoice(aaResolutionLabel(choice, display),
                             "secondaryAaResolution_${row.id?.value}_${choice.name}", resolution == choice,
@@ -178,7 +178,7 @@ fun SecondaryDisplaysSettings(source: SecondaryDisplaysSource, preferences: Seco
                     Text((display?.let { "This display is ${it.width} × ${it.height}; the multiplier is how far each size is stretched to fill it. " } ?: "") +
                         "Closest to 1.0x is sharpest. Larger sizes ask more of the phone and the car's video decoder, and below 1.0x add no detail. Text and cards keep their size.",
                         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("secondaryAaResolutionDescription"))
-                    Text("Higher resolutions are opt-in. Applies to this Android Auto display after Save and reconnect. If video stutters or stays blank, choose a smaller size.",
+                    Text("Defaults to 1080p. If the car's decoder doesn't support the selected resolution, OpenAutoLink offers a lower one. Applies after Save and reconnect. If video stutters or stays blank, try a lower resolution.",
                         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("secondaryAaResolutionHelp"))
                 }
                 SettingsGroup(Modifier.testTag("secondaryCarPlayContentGroup")) {

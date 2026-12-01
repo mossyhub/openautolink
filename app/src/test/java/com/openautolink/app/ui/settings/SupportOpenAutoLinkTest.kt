@@ -9,16 +9,16 @@ import org.junit.Test
 /** Source wiring contracts; rendered Compose/device proof is a separate gate. */
 class SupportOpenAutoLinkTest {
     @Test
-    fun `support card is below global controls on the initial Connection page only`() {
+    fun `support card follows setup on the Connection page only`() {
         val settings = projectFile("app/src/main/java/com/openautolink/app/ui/settings/SettingsScreen.kt").readText()
         assertTrue(settings.contains("initialSecondaryDisplays: Boolean = false"))
         assertTrue(settings.contains("if (initialSecondaryDisplays) SettingsTab.INSTRUMENT_CLUSTER else SettingsTab.CONNECTION"))
-        val screen = settings.substringBefore("private fun ConnectionStatusBar")
-        val controls = screen.indexOf("ConnectionStatusBar(")
-        val support = screen.indexOf("SupportOpenAutoLink(")
-        val tabs = screen.indexOf("when (selectedTab)")
-        assertTrue("Support card must follow main controls and precede tab content", support > controls && support < tabs)
-        assertTrue(screen.substring(controls, support).contains("if (selectedTab == SettingsTab.CONNECTION)"))
+        assertTrue(settings.contains("SettingsTab.CONNECTION -> ConnectionTab("))
+        val connection = settings.substringAfter("private fun ConnectionTab(").substringBefore("private fun ConnectionChoices(")
+        val support = connection.indexOf("SupportOpenAutoLink(")
+        assertTrue("Support card must follow both choices and connection essentials", connection.indexOf("ConnectionEssentials(") in 0 until support)
+        assertTrue("Support card must follow the Advanced entry", connection.indexOf("onClick = onOpenAdvanced") in 0 until support)
+        assertFalse(settings.substringAfter("private fun AdvancedConnectionSettings(").contains("SupportOpenAutoLink("))
         assertEquals(1, Regex("SupportOpenAutoLink\\(").findAll(settings).count())
     }
 

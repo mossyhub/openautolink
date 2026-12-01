@@ -8,6 +8,18 @@ import org.junit.Test
 class CarPlayOverlayContractTest {
     private fun source(path: String) = File("src/main/java/com/openautolink/app/$path").readText()
 
+    @Test fun phoneSettingsActionIsSharedAndIndependentOfTheAaChooser() {
+        val shared = source("ui/components/ProjectionOverlayControls.kt")
+        val action = shared.indexOf("label = \"Switch phone\"")
+        val aaChooser = shared.indexOf("if (onSwitchPhone != null)")
+        assertTrue("Switch phone is visible only with a caller-provided wireless switch action", aaChooser in 0 until action)
+        assertTrue(shared.substring(action).contains("VehiclePhoneSettingsLauncher.launch("))
+        assertFalse(shared.contains("\"Choose Android Auto phone\""))
+        val screen = source("ui/projection/ProjectionScreen.kt")
+        assertEquals(2, Regex("onSwitchPhone = switchPhone").findAll(screen).count())
+        assertTrue(screen.contains("PhoneSwitcherPolicy.visible(uiState.androidAutoEnabled, directTransport, wirelessCarPlayConfigured, viewModel.usbOwnsProjection())"))
+    }
+
     @Test fun floatingControlsAreAboveStatsButBelowSettings() {
         val layer = source("carplay/CarPlayProjectionLayer.kt")
         assertTrue(layer.indexOf("StatsForNerdsOverlay(") < layer.indexOf("ProjectionOverlayControls("))
@@ -36,7 +48,7 @@ class CarPlayOverlayContractTest {
         assertTrue("Settings precedes optional actions", shared.indexOf("OverlayControl(\"Settings\"") < shared.indexOf("if (onSwitchPhone != null)"))
         assertEquals("one movable logo, no individual floating controls", 1, Regex("DraggableOverlayButton\\(").findAll(shared).count())
         assertFalse(shared.contains("overlayRecoveryButton"))
-        assertTrue("No unsupported phone chooser by default", shared.contains("onSwitchPhone: (() -> Unit)? = null"))
+        assertTrue("No unsupported phone chooser by default", shared.contains("onFailure: (String) -> Unit) -> Unit)? = null"))
         assertTrue("No AA ignition simulation by default", shared.contains("onSimulateIgnition: (() -> Unit)? = null"))
     }
 }

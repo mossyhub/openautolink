@@ -54,6 +54,8 @@ class CarPlayCoordinator(
     private val cancelRetainedClusterHost: () -> Unit = {},
     private val captureRetainedClusterHostCancellation: () -> (() -> Unit) = { {} },
     private val retireAndroidAutoRetainingHost: () -> Unit = retireAndroidAuto,
+    // False acknowledges that AA stop did not begin; exceptions retain ownership for retry.
+    private val retireAndroidAutoIfAdmitted: ((() -> Boolean) -> Boolean)? = null,
     private val onState: (CarPlayUiState) -> Unit,
 ) : Closeable {
     // Preserve positional and trailing-onState callers as well as existing named arguments.
@@ -69,7 +71,12 @@ class CarPlayCoordinator(
         this(ownership, retireAndroidAuto, sessionLeases, mediaLeases, cancelRetainedClusterHost = {}, onState = onState)
 
     private class Attempt(val token: CarPlayOwnership.Token, val initialSurface: Surface?, val sessionLease: CarPlaySessionLease,
-        val retainedClusterHost: Boolean, val cancelRetainedHost: () -> Unit) {
+        val retainedClusterHost: Boolean, val cancelRetainedHost: () -> Unit, val newReservation: Boolean,
+        val admission: (() -> Boolean)?, val retirementAdmission: () -> Boolean,
+        val onUnestablishedEnd: ((Boolean) -> Unit)?, val disposePreparation: (() -> Unit)?,
+        val quietStartupFailure: Boolean) {
+        // Sticky for this attempt: the end marker clears the live evidence but not this fact.
+        var established = false
         val preserveHostOnClose = AtomicBoolean()
         val context = CarPlayAttemptContext(CarPlayHostMediaLease(
             CarPlayPlayingPublicationExperiment.snapshotMode()), captureAdmission = { !canceled.get() && sessionLease.captureAllowed() },
@@ -79,6 +86,9 @@ class CarPlayCoordinator(
         var runtimeClosed = false
         var protectionReleased = false
         val canceled = AtomicBoolean()
+        @Volatile var aaRetirementMayHaveBegun = admission == null
+        var aaRetirementAcknowledged = false
+        val abandonReservation get() = newReservation && !aaRetirementMayHaveBegun
         @Volatile var runtime: CarPlayRuntime? = null
     }
     private val lock = Any()
@@ -90,24 +100,73 @@ class CarPlayCoordinator(
     private var state = CarPlayUiState()
     private var closed = false
     private var commandEpoch = 0L
+    private var attemptEpoch = 0L
+
+    /** Exact lease/attempt at a user action, including idle before a permission prompt. */
+    internal class OwnerReceipt internal constructor(
+        val selected: Boolean, internal val lease: Any?, internal val attempt: Any?,
+        internal val epoch: Long, internal val attemptEpoch: Long,
+    )
+
+    internal fun ownerReceipt(): OwnerReceipt = synchronized(lock) {
+        OwnerReceipt(token != null, token, current, commandEpoch, attemptEpoch)
+    }
+
+    private fun matches(receipt: OwnerReceipt): Boolean = !closed &&
+        token === receipt.lease && current === receipt.attempt && commandEpoch == receipt.epoch &&
+        attemptEpoch == receipt.attemptEpoch
+
+    internal fun isCurrent(receipt: OwnerReceipt): Boolean = synchronized(lock) { matches(receipt) }
+
+    internal fun connectFromIdleReceipt(
+        receipt: OwnerReceipt,
+        admission: () -> Boolean,
+        retirementAdmission: () -> Boolean,
+        factory: (CarPlayAttemptContext, (String) -> Unit) -> CarPlayRuntime,
+    ): Boolean = synchronized(lock) {
+        !receipt.selected && matches(receipt) && admission() &&
+            connectOwned(true, factory, false, admission, retirementAdmission)
+    }
 
     fun connect(enabled: Boolean, factory: ((String) -> Unit) -> CarPlayRuntime): Boolean =
         connectWithContext(enabled) { _, report -> factory(report) }
 
     fun connectWithContext(enabled: Boolean, factory: (CarPlayAttemptContext, (String) -> Unit) -> CarPlayRuntime): Boolean =
         connectOwned(enabled, factory, false)
+    /** Automatic wireless only. Callbacks are live, non-suspending and must not take a lifecycle/USB lock. */
+    fun connectWithContext(
+        enabled: Boolean,
+        admission: () -> Boolean,
+        retirementAdmission: () -> Boolean = { true },
+        onUnestablishedEnd: ((aaRetired: Boolean) -> Unit)? = null,
+        disposePreparation: (() -> Unit)? = null,
+        quietStartupFailure: Boolean = false,
+        factory: (CarPlayAttemptContext, (String) -> Unit) -> CarPlayRuntime,
+    ): Boolean = connectOwned(enabled, factory, false, admission, retirementAdmission, onUnestablishedEnd, disposePreparation, quietStartupFailure)
+
     fun connectForExplicitReconnect(enabled: Boolean, factory: (CarPlayAttemptContext, (String) -> Unit) -> CarPlayRuntime): Boolean =
         connectOwned(enabled, factory, true)
     private fun connectOwned(enabled: Boolean, factory: (CarPlayAttemptContext, (String) -> Unit) -> CarPlayRuntime,
-        retainClusterHost: Boolean): Boolean = synchronized(lock) {
+        retainClusterHost: Boolean, admission: (() -> Boolean)? = null,
+        retirementAdmission: () -> Boolean = { true },
+        onUnestablishedEnd: ((Boolean) -> Unit)? = null, disposePreparation: (() -> Unit)? = null,
+        quietStartupFailure: Boolean = false): Boolean = synchronized(lock) {
         if (closed || !enabled || current != null || com.shilapi.xcertplay.media.MicrophoneCaptureFence.projectionPaused()) return false
+        if (admission != null && retireAndroidAutoIfAdmitted == null) return false
+        val newReservation = token == null
         val lease = token ?: ownership.reserve(enabled)?.also { token = it } ?: return false
         val sessionLease = try { sessionLeases.acquire() } catch (_: Exception) {
-            publish(CarPlayUiState(selected = true, status = "CarPlay protection unavailable · reconnect while app is visible"))
+            if (admission != null && newReservation) {
+                ownership.acknowledgeCarPlayRetired(lease)
+                if (ownership.abandonUnretiredReservation(lease)) token = null
+            }
+            publish(CarPlayUiState(selected = token != null, status = "CarPlay protection unavailable · reconnect while app is visible"))
             return false
         }
-        val attempt = Attempt(lease, presentation, sessionLease, retainClusterHost, captureRetainedClusterHostCancellation())
+        val attempt = Attempt(lease, presentation, sessionLease, retainClusterHost, captureRetainedClusterHostCancellation(),
+            newReservation, admission, retirementAdmission, onUnestablishedEnd, disposePreparation, quietStartupFailure)
         current = attempt
+        attemptEpoch++
         publish(CarPlayUiState(selected = true, busy = true, status = "Retiring Android Auto before CarPlay"))
         worker.execute { run(attempt, factory) }
         true
@@ -115,11 +174,15 @@ class CarPlayCoordinator(
 
     private fun run(attempt: Attempt, factory: (CarPlayAttemptContext, (String) -> Unit) -> CarPlayRuntime) {
         var failedStatus: String? = null
+        fun stillAdmitted() = !attempt.canceled.get() && ownership.isCurrent(attempt.token) &&
+            (attempt.admission?.invoke() != false) && !attempt.canceled.get()
+        fun mayRetireAa() = stillAdmitted() && attempt.retirementAdmission() && !attempt.canceled.get()
+        fun mayBootstrap() = ownership.canBootstrap(attempt.token) && stillAdmitted()
         try {
             attempt.sessionLease.onProtectionLost {
                 attempt.canceled.set(true)
                 com.openautolink.app.voice.ProjectionVoiceAssistantRouter.clear(attempt)
-                attempt.cancelRetainedHost()
+                if (attempt.aaRetirementMayHaveBegun) attempt.cancelRetainedHost()
                 attempt.sessionLease.revokeCapture()
                 attempt.runtime?.cancel()
                 interrupter.execute { runCatching { attempt.runtime?.close() } }
@@ -127,33 +190,52 @@ class CarPlayCoordinator(
             // OS acceptance is not promotion. Never retire AA/bootstrap transport unprotected.
             attempt.sessionLease.awaitReady()
             // Return means real stop completion, never an IDLE snapshot.
-            if (attempt.retainedClusterHost) retireAndroidAutoRetainingHost() else retireAndroidAuto()
+            if (attempt.admission != null) {
+                if (!mayRetireAa()) return
+                // The bridge repeats this predicate at the actual stop under AA's lifecycle mutex.
+                val retired = try { checkNotNull(retireAndroidAutoIfAdmitted)(::mayRetireAa) } catch (failure: Throwable) {
+                    attempt.aaRetirementMayHaveBegun = true
+                    throw failure
+                }
+                if (!retired) return
+                attempt.aaRetirementMayHaveBegun = true
+            } else if (attempt.retainedClusterHost) retireAndroidAutoRetainingHost() else retireAndroidAuto()
             ownership.acknowledgeAaRetired(attempt.token)
-            if (attempt.canceled.get() || !ownership.canBootstrap(attempt.token)) return
+            attempt.aaRetirementAcknowledged = true
+            if (!mayBootstrap()) return
             attempt.mediaBegun = true // even partial apply owns retryable cleanup debt.
             mediaLeases.begin(attempt.context.hostMedia)
             CarPlaySessionLeases.refreshNotification()
-            if (attempt.canceled.get() || !ownership.canBootstrap(attempt.token)) return
+            if (!mayBootstrap()) return
             val runtime = factory(attempt.context) { message -> record(attempt, message) }
-            synchronized(lock) {
-                attempt.runtime = runtime
-                if (current === attempt && !attempt.canceled.get()) {
-                    com.openautolink.app.voice.ProjectionVoiceAssistantRouter.install(attempt) {
-                        val owned = synchronized(lock) { current === attempt && !attempt.canceled.get() && attempt.runtime === runtime }
-                        owned && runtime.requestVoiceAssistant()
+            // Retain the exact runtime for cleanup if the factory straddled revocation, even
+            // if revalidating the caller-provided admission fails with an exception.
+            var mayInstall = false
+            try {
+                mayInstall = attempt.admission == null || mayBootstrap()
+            } finally {
+                if (!mayInstall) attempt.canceled.set(true)
+                synchronized(lock) {
+                    attempt.runtime = runtime
+                    if (current === attempt && !attempt.canceled.get()) {
+                        com.openautolink.app.voice.ProjectionVoiceAssistantRouter.install(attempt) {
+                            val owned = synchronized(lock) { current === attempt && !attempt.canceled.get() && attempt.runtime === runtime }
+                            owned && runtime.requestVoiceAssistant()
+                        }
+                        // A destroy/replacement may arrive while the factory is blocked. Never
+                        // revive its original target when installing this exact runtime.
+                        attempt.initialSurface?.takeIf { it !== presentation }?.let(runtime::detachSurface)
+                        presentation?.let(runtime::attachSurface)
                     }
-                    // A destroy/replacement may arrive while the factory is blocked. Never
-                    // revive its original target when installing this exact runtime.
-                    attempt.initialSurface?.takeIf { it !== presentation }?.let(runtime::detachSurface)
-                    presentation?.let(runtime::attachSurface)
                 }
             }
-            if (attempt.canceled.get()) runtime.cancel() else runtime.run()
+            if (!mayBootstrap()) runtime.cancel() else runtime.run()
         } catch (failure: CarPlayConnectionFailure) {
             failedStatus = "CarPlay connection failed · reconnect or Return to Android Auto"
             synchronized(lock) {
                 if (current === attempt && !attempt.canceled.get()) {
-                    publish(state.copy(status = failedStatus, videoWaitActive = false, failure = CarPlayFailureUi(
+                    publish(state.copy(status = failedStatus, videoWaitActive = false,
+                        failure = if (attempt.quietStartupFailure && !attempt.established) null else CarPlayFailureUi(
                         failure.kind, failure.manualPeer, failure.userGuidance +
                             if (!failure.manualPeer && failure.kind in setOf(
                                 CarPlayFailureKind.RUNTIME_STARTUP_TIMEOUT,
@@ -167,22 +249,39 @@ class CarPlayCoordinator(
             if (!attempt.canceled.get()) record(attempt, failedStatus)
             synchronized(lock) { if (current === attempt) publish(state.copy(videoWaitActive = false)) }
         } finally {
-            if (!attempt.preserveHostOnClose.get()) attempt.cancelRetainedHost()
+            // An accepted candidate may never reach the runtime factory. Revoke its untouched socket here.
+            runCatching { attempt.disposePreparation?.invoke() }
+            if (attempt.aaRetirementMayHaveBegun && !attempt.preserveHostOnClose.get()) attempt.cancelRetainedHost()
             try {
                 finishAttempt(attempt)
-                synchronized(lock) {
-                    if (current === attempt) {
-                        current = null
-                        publish(state.copy(busy = false, evidence = CarPlayEvidence(),
-                            status = if (attempt.canceled.get()) "CarPlay stopped · reconnect or Return to Android Auto" else failedStatus ?: "CarPlay ended · reconnect or Return to Android Auto"))
-                    }
+                val resumeAa = synchronized(lock) {
+                    current === attempt && publishFinishedAttempt(attempt,
+                        if (attempt.canceled.get()) "CarPlay stopped · reconnect or Return to Android Auto" else failedStatus ?: "CarPlay ended · reconnect or Return to Android Auto",
+                        allowFallback = true)
                 }
+                if (resumeAa) runCatching { attempt.onUnestablishedEnd?.invoke(attempt.aaRetirementAcknowledged) }
             } catch (_: Exception) {
                 if (attempt.mediaBegun) attempt.context.hostMedia.record("failed", "unknown", "failed")
                 // Keep exact retiring owner/runtime for a Stop retry; never admit a successor.
                 synchronized(lock) { if (current === attempt) publish(state.copy(status = "CarPlay retirement failed · Stop again to retry")) }
             }
         }
+    }
+
+    /** Coordinator monitor held, after the foreground lease and any runtime actually retired. */
+    private fun publishFinishedAttempt(attempt: Attempt, status: String, allowFallback: Boolean = false): Boolean {
+        val yieldToAa = allowFallback && attempt.onUnestablishedEnd != null && !attempt.established && !attempt.canceled.get()
+        val released = if (attempt.abandonReservation) ownership.abandonUnretiredReservation(attempt.token)
+            else yieldToAa && attempt.aaRetirementAcknowledged && ownership.release(attempt.token)
+        if (released) {
+            token = null
+            current = null
+            publish(CarPlayUiState(failure = state.failure))
+        } else {
+            current = null
+            publish(state.copy(busy = false, evidence = CarPlayEvidence(), status = status))
+        }
+        return released && yieldToAa
     }
 
     /** One retryable finalizer, including failed factory/null-runtime and partial-apply debt. */
@@ -224,7 +323,9 @@ class CarPlayCoordinator(
 
     private fun record(attempt: Attempt, message: String) = synchronized(lock) {
         if (current === attempt && !attempt.canceled.get()) {
-            publish(state.copy(status = message.take(220), evidence = state.evidence.accept(message)))
+            val evidence = state.evidence.accept(message)
+            attempt.established = attempt.established || evidence.runtimeAuthenticated || evidence.videoRendered
+            publish(state.copy(status = message.take(220), evidence = evidence))
         }
     }
     fun attachSurface(surface: Surface) = synchronized(lock) {
@@ -266,7 +367,8 @@ class CarPlayCoordinator(
     }
 
     fun stop(preserveClusterHostForReconnect: Boolean = false) {
-        if (!preserveClusterHostForReconnect) cancelRetainedClusterHost()
+        if (!preserveClusterHostForReconnect && synchronized(lock) { current?.aaRetirementMayHaveBegun != false })
+            cancelRetainedClusterHost()
         synchronized(lock) {
         commandEpoch++ // revoke already-queued reconnects even if no runtime exists yet.
         val attempt = current ?: return@synchronized
@@ -284,7 +386,7 @@ class CarPlayCoordinator(
         worker.execute {
             if (synchronized(lock) { current === attempt }) {
                 runCatching { finishAttempt(attempt) }.onSuccess {
-                    synchronized(lock) { if (current === attempt) { current = null; publish(state.copy(busy = false, evidence = CarPlayEvidence(), status = "CarPlay stopped")) } }
+                    synchronized(lock) { if (current === attempt) publishFinishedAttempt(attempt, "CarPlay stopped") }
                 }.onFailure {
                     if (attempt.mediaBegun) attempt.context.hostMedia.record("failed", "unknown", "failed")
                     synchronized(lock) { if (current === attempt) publish(state.copy(status = "CarPlay retirement failed · Stop again to retry")) }
@@ -310,13 +412,55 @@ class CarPlayCoordinator(
             }
         }
     }
+    internal fun reconnectFromOwnerReceipt(
+        receipt: OwnerReceipt,
+        admission: () -> Boolean,
+        retirementAdmission: () -> Boolean,
+        factory: (CarPlayAttemptContext, (String) -> Unit) -> CarPlayRuntime,
+    ): Boolean = synchronized(lock) {
+        if (!receipt.selected || !matches(receipt) || !admission() || !retirementAdmission()) return false
+        stop(preserveClusterHostForReconnect = true)
+        val requestEpoch = commandEpoch
+        worker.execute {
+            synchronized(lock) {
+                if (!closed && requestEpoch == commandEpoch && attemptEpoch == receipt.attemptEpoch &&
+                    token === receipt.lease && admission() && retirementAdmission()) {
+                    connectOwned(true, factory, true, admission, retirementAdmission)
+                }
+            }
+        }
+        true
+    }
+
+    internal fun returnFromOwnerReceipt(receipt: OwnerReceipt, admission: () -> Boolean, onReturned: () -> Unit): Boolean = synchronized(lock) {
+        if (!matches(receipt) || !receipt.selected || worker.isShutdown || !admission()) return@synchronized false
+        returnToAndroidAuto(onReturned = onReturned)
+        true
+    }
+
+    /** Ignition ends the drive, not just the receiver. Release the exact current wireless selection. */
+    internal fun retireWirelessForIgnition(admission: () -> Boolean): Boolean = synchronized(lock) {
+        returnFromOwnerReceipt(ownerReceipt(), admission) {}
+    }
+
     fun returnToAndroidAuto(preserveFailure: Boolean = false, preserveClusterHostForReconnect: Boolean = false, onReturned: () -> Unit = {}) = synchronized(lock) {
         if (worker.isShutdown) return@synchronized
+        val requestedLease = token
+        val requestedAttempt = current
         // Automatic cable retirement releases ownership, not the user's failure receipt.
         if (!preserveFailure) dismissFailure()
         stop(preserveClusterHostForReconnect)
         worker.execute {
-            val lease = synchronized(lock) { token } ?: return@execute
+            val lease = synchronized(lock) {
+                // A pending automatic attempt may have discarded only its reservation. Never
+                // retry AA retirement on its behalf or pick up a successor's token here.
+                if (token == null) {
+                    if (requestedLease == null || requestedAttempt?.abandonReservation == true) onReturned()
+                    return@execute
+                }
+                if (token !== requestedLease || requestedAttempt?.abandonReservation == true) return@execute
+                checkNotNull(requestedLease)
+            }
             try {
                 // Also retry AA retirement if the initial handoff failed.
                 if (preserveClusterHostForReconnect) retireAndroidAutoRetainingHost() else retireAndroidAuto()

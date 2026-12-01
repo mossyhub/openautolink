@@ -411,74 +411,33 @@ class AaWirelessBtServer(
     }
 
     /**
-     * Resolves the head unit's current IPv4 at handshake time.
-     *
-     * Not a stored value. The car AP is stable across ordinary ignition cycles but
-     * has used multiple subnets across multi-week epochs, so resolve at the moment
-     * of use instead of treating any historical address as permanent.
-     */
-    fun interface AddressResolver {
-        fun currentIpv4(): String?
-    }
-
-    /**
-     * Endpoint advertised to Android Auto: where the phone should open TCP.
-     *
-     * Two shapes, and the second is the important one:
-     *
-     *  - [CarDirect] — the car's own address. Requires the phone to open an
-     *    inbound connection across the car's access point, which GM's AP does
-     *    not permit. Correct on a shared network, useless on the car's own.
-     *
-     *  - [PhoneLoopback] — 127.0.0.1 and the companion's local proxy port. The
-     *    phone connects to itself, so no packet crosses the air and no AP can
-     *    interfere. The bytes then travel over the TCP connection the CAR
-     *    opened outbound to the companion, which is permitted.
-     *
-     * The loopback shape is not a new trick: it is exactly what OAL sent in the
-     * `WirelessStartupReceiver` broadcast (ip_address=127.0.0.1,
-     * projection_port=<proxy>) which worked in production until 17.4 disabled
-     * that receiver. This carries the same values over the Bluetooth handshake
-     * instead.
+     * Per-attempt TCP destination. The production resolver only returns [CarDirect]
+     * or [Unavailable]. [PhoneLoopback] remains for historical wire tests.
      */
     sealed interface Endpoint {
         val ip: String
         val port: Int
 
-        /** Explicit fail-closed resolution; null retains the legacy resolver contract. */
+        /** Explicit fail-closed resolution. */
         data object Unavailable : Endpoint {
             override val ip: String get() = error("No endpoint")
             override val port: Int get() = error("No endpoint")
         }
         data class CarDirect(override val ip: String, override val port: Int,
-            internal val isCurrent: () -> Boolean = { true }) : Endpoint
+            internal val isCurrent: () -> Boolean = { true },
+            internal val openWindow: () -> Boolean = { true }) : Endpoint
         data class PhoneLoopback(
             override val port: Int,
             internal val onAssociationReady: (() -> Unit)? = null,
             internal val onControlClosed: (() -> Unit)? = null,
+            internal val isCurrent: () -> Boolean = { true },
         ) : Endpoint {
             override val ip: String get() = "127.0.0.1"
         }
     }
 
-    /**
-     * Supplies the endpoint at handshake time.
-     *
-     * Resolved per handshake rather than trusting a cached companion address: the
-     * phone's AP address can change even though the reserved loopback port is stable,
-     * and the car's AP subnet can change across ignition cycles.
-     */
+    /** Supplies the exact endpoint for the phone that dialled this handshake. */
     fun interface EndpointResolver {
-        /**
-         * @param phoneBtAddress the Bluetooth address of the phone that dialled,
-         *   so two phones in the car cannot be handed each other's proxy port.
-         *   The port is meaningful only on the phone that owns it — 127.0.0.1
-         *   resolves on whichever device connects — so a mixed-up port sends a
-         *   phone's Android Auto to a closed socket on its own loopback.
-         * @param phoneBtName the remote Bluetooth device name from the same socket.
-         *   Companion identity must agree with this owner (or a previously learned
-         *   phone_id binding) before an endpoint is accepted.
-         */
         fun currentEndpoint(phoneBtAddress: String, phoneBtName: String?): Endpoint?
     }
 
@@ -487,14 +446,6 @@ class AaWirelessBtServer(
 
     fun setEndpointResolver(resolver: EndpointResolver) {
         endpointResolver = resolver
-    }
-
-    @Volatile
-    private var addressResolver: AddressResolver? = null
-
-    /** Supply the live-address lookup used for every handshake. */
-    fun setAddressResolver(resolver: AddressResolver) {
-        addressResolver = resolver
     }
 
     private suspend fun handleHandshake(
@@ -511,54 +462,23 @@ class AaWirelessBtServer(
             return
         }
 
-        // Re-read the address now, not at start-up. The AP subnet changes on every
-        // ignition cycle; sending a stale address means the phone dials into
-        // nothing and silently gives up.
-        // Prefer the companion's loopback proxy when one is available: it is the
-        // only endpoint the car's access point cannot block, because the phone
-        // connects to itself.
+        // A missing or retired offer must not advertise a guessed address or port.
         val endpoint = endpointResolver?.currentEndpoint(phoneBtAddress, phoneBtName)
-        if (endpoint is Endpoint.Unavailable) {
+        if (endpoint == null || endpoint is Endpoint.Unavailable) {
             OalLog.i(TAG, "WPP endpoint no longer authorized; no address offered")
             runCatching { socket.close() }
             return
         }
-        val creds = when (endpoint) {
-            Endpoint.Unavailable -> return
-            is Endpoint.PhoneLoopback -> {
-                OalLog.i(TAG, "Advertising the companion's loopback proxy " +
-                        "${endpoint.ip}:${endpoint.port} — the phone connects to itself, " +
-                        "so the car's AP never has to accept an inbound connection")
-                stored.copy(ip = endpoint.ip, port = endpoint.port)
-            }
-            is Endpoint.CarDirect -> {
-                OalLog.i(TAG, "No companion proxy — advertising this head unit at " +
-                        "${endpoint.ip}:${endpoint.port}. This needs the AP to allow " +
-                        "inbound connections; if projection never starts, that is why.")
-                stored.copy(ip = endpoint.ip, port = endpoint.port)
-            }
-            null -> {
-                // Fall back to the old address-only resolution rather than
-                // failing the handshake outright.
-                val liveIp = addressResolver?.currentIpv4()
-                when {
-                    liveIp.isNullOrBlank() -> {
-                        OalLog.w(TAG, "Could not resolve an endpoint — falling back to ${stored.ip}")
-                        stored
-                    }
-                    liveIp != stored.ip -> {
-                        OalLog.i(TAG, "Head unit address changed ${stored.ip} -> $liveIp " +
-                                "(AP resubnetted since last start) — advertising the current one")
-                        stored.copy(ip = liveIp)
-                    }
-                    else -> stored
-                }
-            }
+        if (endpoint is Endpoint.CarDirect) {
+            OalLog.i(TAG, "Advertising direct WPP endpoint ${endpoint.ip}:${endpoint.port} (phone to car)")
         }
+        val creds = stored.copy(ip = endpoint.ip, port = endpoint.port)
 
         try {
             val direct = endpoint as? Endpoint.CarDirect
-            check(direct?.isCurrent?.invoke() != false) { "WPP direct listener retired" }
+            val loopback = endpoint as? Endpoint.PhoneLoopback
+            fun endpointCurrent() = direct?.isCurrent?.invoke() != false && loopback?.isCurrent?.invoke() != false
+            check(endpointCurrent()) { "WPP endpoint retired" }
             val input = DataInputStream(socket.inputStream)
             val output = socket.outputStream
 
@@ -610,7 +530,12 @@ class AaWirelessBtServer(
                 OalLog.w(TAG, "Handshake: could not parse WifiVersionResponse: ${it.message}")
             }
 
-            check(direct?.isCurrent?.invoke() != false) { "WPP direct listener retired before Start" }
+            check(endpointCurrent()) { "WPP endpoint retired before Start" }
+            if (direct != null) {
+                check(creds.psk.isNotBlank() && versionReply.type == MSG_WIFI_VERSION_RESPONSE && direct.openWindow()) {
+                    "Direct WPP offer cannot open before a protected, current version exchange"
+                }
+            }
             OalLog.i(TAG, "Handshake: sending WifiStartRequest (type $MSG_WIFI_START_REQUEST) -> ${creds.ip}:${creds.port}")
             sendMessage(
                 output,
@@ -656,7 +581,7 @@ class AaWirelessBtServer(
                 return
             }
 
-            check(direct?.isCurrent?.invoke() != false) { "WPP direct listener retired before security info" }
+            check(endpointCurrent()) { "WPP endpoint retired before security info" }
             OalLog.i(TAG, "Handshake: phone requested security info — sending WifiInfoResponse (type 3)")
             sendMessage(
                 output,

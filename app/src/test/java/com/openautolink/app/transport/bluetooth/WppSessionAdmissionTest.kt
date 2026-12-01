@@ -3,28 +3,26 @@ package com.openautolink.app.transport.bluetooth
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class WppSessionAdmissionTest {
     @Test fun directEndpointFromRetiredOwnerCannotEscapeEvenWhenResolutionOverlapsReplacement() {
         val admission = WppSessionAdmission()
-        val install = WppSessionAdmission::class.java.methods.singleOrNull {
-            it.name == "installSession" && it.parameterCount == 3
-        }
-        assertNotNull("A direct WPP endpoint must belong to the installed owner", install)
-        val resolve = WppSessionAdmission::class.java.methods.single { it.name == "directEndpointFor" }
         val expected = java.net.InetSocketAddress("192.0.2.1", 7000)
         var replaceDuringResolve = false
-        val owner = install!!.invoke(admission, "wpp", "test0", { _: String ->
+        var opens = 0
+        val owner = admission.installSession("wpp", "test0") { _, current ->
             if (replaceDuringResolve) admission.installSession("wpp", "test1")
-            expected
-        })
-        assertEquals(expected, resolve.invoke(admission, owner, "192.0.2.1", "00:11:22:33:44:55"))
-        assertNull(resolve.invoke(admission, owner, "192.0.2.2", "00:11:22:33:44:55"))
+            DirectWppOffer(expected, current) { opens++; true }
+        }
+        val staged = admission.directEndpointFor(owner, "192.0.2.1", "00:11:22:33:44:55")!!
+        assertEquals(expected, staged.endpoint)
+        assertNull(admission.directEndpointFor(owner, "192.0.2.2", "00:11:22:33:44:55"))
         replaceDuringResolve = true
-        assertNull(resolve.invoke(admission, owner, "192.0.2.1", "00:11:22:33:44:55"))
+        assertNull(admission.directEndpointFor(owner, "192.0.2.1", "00:11:22:33:44:55"))
+        assertFalse(staged.openWindow())
+        assertEquals(0, opens)
     }
 
     @Test
