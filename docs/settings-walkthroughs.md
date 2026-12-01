@@ -90,11 +90,16 @@ Open **Display → Shared**. New installations start with **System UI visible**;
 
 ## Wireless CarPlay audio
 
-![Keep CarPlay audio for media and navigation and choose Car Bluetooth only for phone calls](screenshots/settings/wireless-carplay-audio.gif)
+> [!WARNING]
+> If music keeps pausing on wireless CarPlay, use Bluetooth for both media and calls on the car hotspot, or switch to USB CarPlay.
 
-1. In **Audio → CarPlay → Car hotspot audio**, leave **CarPlay audio** selected for music, navigation and Siri. **Bluetooth media fallback** is not a call control: it turns CarPlay audio and microphone off. A changed audio route saves automatically and applies on the next CarPlay connection.
-2. With the iPhone paired, go to **Audio → CarPlay → CarPlay calls → Call handling → Car Bluetooth** to have the car handle calls. This does not change the projected media route.
-3. In the vehicle’s Bluetooth profile for the iPhone, leave **Phone calls on** and **Media audio off**. Select **OpenAutoLink** in vehicle Audio. Check calls, music and navigation separately while parked.
+![Illustrated walkthrough: choose Bluetooth media fallback and Car Bluetooth, or switch to USB CarPlay](screenshots/settings/wireless-carplay-audio.gif)
+
+1. While parked, open **Settings → Audio → CarPlay**. Under **Car hotspot audio**, select **Bluetooth media fallback**.
+2. Under **CarPlay calls → Call handling**, select **Car Bluetooth**. These two choices save automatically.
+3. In the car’s Bluetooth settings for the iPhone, enable **Media audio** and **Phone calls**. Select **Bluetooth** in the vehicle’s **Audio** app and reconnect CarPlay to apply the new media route.
+
+Bluetooth fallback disables CarPlay audio and its microphone; it does not preserve independent music and navigation volume. For separate audio channels, follow the [USB CarPlay setup](../README.md#usb-1) and leave the iPhone unpaired from the car’s Bluetooth. **Settings → Connection → USB only → Save changes** also prevents OAL from starting wireless projection.
 
 ## Driver display
 
