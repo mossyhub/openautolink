@@ -157,6 +157,35 @@ class CarPlayStartupLinkTest {
         } finally { attempt.cancelAndJoin() }
     }
 
+    @Test fun debtDrainNeverUsesASizeBasedSnapshotAndBlocksRemainingEntries() {
+        val live = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>().apply { add(1) }
+        val debt = object : AbstractSet<Int>() {
+            override val size: Int get() = error("Concurrent drain must not snapshot a size")
+            override fun iterator() = live.iterator()
+            override fun isEmpty() = live.isEmpty()
+        }
+        assertFalse(retireCarPlayStartupDebt(debt) { false })
+        assertFalse(retireCarPlayStartupDebt(debt) { true })
+        assertTrue(retireCarPlayStartupDebt(debt) { live.remove(it) })
+        assertTrue(debt.isEmpty())
+    }
+
+    @Test fun failedOwnedCloseBlocksDebtDrainUntilExactSocketRetires() = runBlocking {
+        val f = StartupLinkFixture()
+        val link = checkNotNull(f.open())
+        try {
+            every { f.socket.close() } throws IOException("fixture close failure")
+            link.close()
+            assertFalse(CarPlayStartupLink.retirePending())
+            every { f.socket.close() } just Runs
+            assertTrue(CarPlayStartupLink.retirePending())
+            assertTrue(CarPlayStartupLink.retirePending())
+        } finally {
+            every { f.socket.close() } just Runs
+            link.close()
+        }
+    }
+
     @Test fun failedConnectClosesWithoutAPreparedReceipt() = runBlocking {
         val f = StartupLinkFixture()
         every { f.socket.connect() } throws IOException("fixture failure")

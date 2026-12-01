@@ -163,11 +163,7 @@ internal class CarPlayStartupLink private constructor(
 
         /** Off-main: a new preparation may retry earlier debt, but never proceed past it. */
         internal fun retirePending(): Boolean {
-            var acknowledged = true
-            for (link in retirementDebt.toList()) {
-                if (!link.acknowledgeRetirement()) acknowledged = false
-            }
-            return acknowledged
+            return retireCarPlayStartupDebt(retirementDebt) { it.acknowledgeRetirement() }
         }
 
         private suspend fun retireBeforePreparation(): Boolean = retirementDebt.isEmpty() ||
@@ -255,4 +251,14 @@ internal class CarPlayStartupLink private constructor(
     }
 
     private fun acknowledgeRetirement(): Boolean = try { retire() } catch (_: Exception) { false }
+}
+
+/** Use the key set's weakly consistent iterator, not Kotlin's size-then-next snapshot. */
+internal fun <T> retireCarPlayStartupDebt(debt: Set<T>, acknowledge: (T) -> Boolean): Boolean {
+    var acknowledged = true
+    for (entry in debt) {
+        if (!acknowledge(entry)) acknowledged = false
+    }
+    // A close can add a new pending handle during the drain. Keep the next dial blocked.
+    return acknowledged && debt.isEmpty()
 }
