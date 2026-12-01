@@ -97,6 +97,8 @@ Normal phone pause→play recovery makes one bounded MEDIA focus attempt per fre
 - **Keep separate music and navigation audio:** Bluetooth fallback disables CarPlay audio and its microphone. Use [USB CarPlay](../README.md#usb-1) with the iPhone unpaired from the car’s Bluetooth instead.
 - If pauses continue, [upload logs](settings-walkthroughs.md#troubleshooting-settings) and note the approximate time, connection mode, and selected vehicle Audio source.
 
+**This is the current workaround.** OAL is still testing ways to keep wireless CarPlay audio playing without losing separate music and navigation volume. Check the [release notes](https://github.com/mossyhub/openautolink/releases) and this guide when you update; the recommended setup may change.
+
 ## USB settings saved but the display did not change
 
 **Save changes** persists the next-session settings without interrupting an actual USB projection. The visible notice is **Saved. Unplug and reconnect USB to apply.** Physically unplug/reconnect, approve the system prompts and check the new session. Saving alone does not renegotiate the running display. Audio/call choices save independently; see [saving and reconnecting](../README.md#what-save-changes-does).

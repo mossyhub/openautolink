@@ -101,6 +101,8 @@ Open **Display → Shared**. New installations start with **System UI visible**;
 
 Bluetooth fallback disables CarPlay audio and its microphone; it does not preserve independent music and navigation volume. For separate audio channels, follow the [USB CarPlay setup](../README.md#usb-1) and leave the iPhone unpaired from the car’s Bluetooth. **Settings → Connection → USB only → Save changes** also prevents OAL from starting wireless projection.
 
+**This is the current workaround.** OAL is still testing ways to keep wireless CarPlay audio playing without losing separate music and navigation volume. Check the [release notes](https://github.com/mossyhub/openautolink/releases) and this guide when you update; the recommended setup may change.
+
 ## Driver display
 
 ![Turn on driver-display video if wanted, choose an Android Auto or CarPlay view, and save](screenshots/settings/driver-display.gif)
