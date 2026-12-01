@@ -79,10 +79,7 @@ internal fun rememberProductionProjectionReconnectAction(
     projectionViewModel: ProjectionViewModel,
 ): () -> Unit = {
     com.openautolink.app.ui.settings.SettingsSaveTransaction.next().event("reconnect_dispatch", "requested", "source=menu commitsDraft=false")
-    if (!projectionViewModel.reconnectGmSelectedPhone()) {
-        if (projectionViewModel.carPlayState.value.selected) projectionViewModel.reconnectCarPlay()
-        else projectionViewModel.reconnectAndroidAutoWithLiveHost(settingsViewModel::saveAndReconnect)
-    }
+    projectionViewModel.reconnectCurrentProjection(settingsViewModel::saveAndReconnect)
 }
 
 /** Production route: initialize the real binding only after the retained projection VM exists.

@@ -39,10 +39,10 @@ GUIDES = {
         S('Connection', 'Apply the setup', 'Save changes', 0, 'Save and approve Android Auto on the phone if asked. Use a data cable if your car hotspot does not support wireless projection.'),
     )),
     'carplay-wireless': ('Wireless CarPlay', (
-        S('Connection', 'Phones', 'Android Auto|CarPlay|Both', 1, 'While parked, pair the iPhone with the car and join the vehicle hotspot on the iPhone.'),
+        S('Connection', 'Phones', 'Android Auto|CarPlay|Both', 1, 'While parked, pair the iPhone in the car’s Bluetooth settings and join the car hotspot on the iPhone.'),
         S('Connection', 'How to connect', 'Wireless & USB|USB only', 0, 'Select CarPlay or Both, then Wireless & USB.'),
-        S('Connection', 'What you need', 'Wireless network|Head unit Bluetooth MAC (required)|Select a paired iPhone', 2, 'Enter the hotspot details and the car’s Bluetooth MAC, not the Wi-Fi BSSID. Choose the iPhone from the paired list.'),
-        S('Connection', 'Apply the setup', 'Save changes', 0, 'Save and approve the CarPlay prompt on the iPhone if asked. This does not select an Android Auto phone.'),
+        S('Connection', 'What you need', 'Wireless network|Head unit Bluetooth MAC (required)', 1, 'Enter the hotspot details and the car’s Bluetooth MAC, not the Wi-Fi BSSID.'),
+        S('Connection', 'Apply the setup', 'Save changes', 0, 'Save and approve CarPlay on the iPhone if asked. There’s no iPhone to select in OAL Settings.'),
     )),
     'display-mode': ('Screen mode and the GM bar', (
         S('Display', 'Shared', 'System UI visible|Fullscreen', 0, 'New installations start with System UI visible. Existing saved choices take priority.'),
@@ -117,7 +117,7 @@ GUIDES = {
 # Validate exact UI labels and relationship anchors, not prose titles written for the guide.
 LABELS = {
     'settings/SettingsScreen.kt': ('System UI visible', 'Fullscreen', 'show the GM bar again', 'Edit control area', 'Keep controls visible', 'CarPlayDisplaySettingsSection(viewModel, onNavigateToCarPlaySafeAreaEditor)', 'Phones', 'How to connect', 'Wireless & USB', 'USB only', 'Ask which phone to use', 'Connect automatically', 'What you need', 'Wireless network', 'Network name (SSID)', 'Wi-Fi passphrase', 'Car Wi-Fi BSSID', 'Save changes', 'AA Display Density (DPI)', 'Layout Width Target', 'Auto DPI', 'Auto (Recommended)', 'H.265 / HEVC', 'AA Resolution', '1440p (2560×1440)', 'Open Diagnostics Dashboard'),
-    'settings/CarPlaySettings.kt': ('Head unit Bluetooth MAC (required)', 'Select a paired iPhone', 'CarPlay safe area', 'Calibrate safe controls', 'CarPlay UI scale', 'Auto sizing', 'Manual UI size', 'Show exact calibration', 'CarPlay status bar', 'Resolution / detail', 'Fit to window (standard detail tiers)', 'Automatic (H.264 + qualified HEVC)'),
+    'settings/CarPlaySettings.kt': ('Head unit Bluetooth MAC (required)', 'CarPlay safe area', 'Calibrate safe controls', 'CarPlay UI scale', 'Auto sizing', 'Manual UI size', 'Show exact calibration', 'CarPlay status bar', 'Resolution / detail', 'Fit to window (standard detail tiers)', 'Automatic (H.264 + qualified HEVC)'),
     'settings/CarPlaySafeEditor.kt': ('CarPlay control area · 100 units = 1%', 'updateCarPlayDraft'),
     'settings/SafeAreaEditorScreen.kt': ('Main control area', 'Drag the edges to keep controls visible', 'doneLabel: String = "Done"'),
     'settings/AudioMicrophoneSettings.kt': ('Assistant microphone', 'Calls and Siri', 'Car microphone'),

@@ -191,7 +191,7 @@ class ProjectionOverlayLayoutTest {
         }
         pm.addIntentFilterForActivity(gm, IntentFilter(action).apply { addCategory(Intent.CATEGORY_DEFAULT) })
         var parked = false
-        var release: (() -> Unit)? = null
+        var release: (() -> Boolean)? = null
         mockkObject(MicrophoneDiagnosticPark)
         try {
             every { MicrophoneDiagnosticPark.isFreshPark(any(), any(), any()) } answers { parked }
@@ -212,7 +212,7 @@ class ProjectionOverlayLayoutTest {
             compose.runOnIdle { parked = true }
             tapAction("Switch phone")
             assertNull(shadowOf(app).nextStartedActivity)
-            compose.runOnIdle { checkNotNull(release).invoke() }
+            compose.runOnIdle { assertTrue(checkNotNull(release).invoke()) }
             val started = shadowOf(app).nextStartedActivity
             assertEquals(gm, started?.component)
             assertEquals(action, started?.action)

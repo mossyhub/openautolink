@@ -5,9 +5,12 @@ internal class WirelessDriveChoice {
     companion object {
         val process = WirelessDriveChoice()
         const val RECLAIM_GRACE_MS = 20_000L
+        const val REVERSE_SWITCH_MAX_MS = 60_000L
+        const val REVERSE_SWITCH_AFTER_RETURN_MS = 8_000L
     }
     enum class Phone { ANDROID_AUTO, CARPLAY }
     class Prompt internal constructor()
+    class CarPlayReclaimHold internal constructor(internal val until: Long)
 
     private var epoch = -1L
     private var chosen: Phone? = null
@@ -15,6 +18,7 @@ internal class WirelessDriveChoice {
     private var automaticForDrive = false
     private var retiringPeer: Pair<Phone, String>? = null
     private var retiringUntil = 0L
+    private var carPlayReclaimHold: CarPlayReclaimHold? = null
 
     @Synchronized fun permits(epoch: Long, ask: Boolean, phone: Phone): Boolean =
         if (this.epoch == epoch && chosen != null) chosen == phone
@@ -27,6 +31,7 @@ internal class WirelessDriveChoice {
             prompt = null
             automaticForDrive = false
             retiringPeer = null
+            carPlayReclaimHold = null
         }
     }
 
@@ -50,6 +55,7 @@ internal class WirelessDriveChoice {
         chosen = phone
         prompt = null
         retiringPeer = null
+        carPlayReclaimHold = null
     }
 
     /** Reopen both routes without changing the saved startup choice. */
@@ -60,6 +66,22 @@ internal class WirelessDriveChoice {
         automaticForDrive = true
         retiringPeer = outgoing
         retiringUntil = now + RECLAIM_GRACE_MS
+        carPlayReclaimHold = null
+    }
+
+    /** After yielding a wireless CarPlay owner, keep its automatic reclaim behind the chooser. */
+    @Synchronized fun holdCarPlayForAndroidAuto(epoch: Long, now: Long): CarPlayReclaimHold {
+        check(this.epoch == epoch && automaticForDrive)
+        return CarPlayReclaimHold(now + REVERSE_SWITCH_MAX_MS).also { carPlayReclaimHold = it }
+    }
+
+    @Synchronized fun blocksCarPlayReclaim(epoch: Long, now: Long): Boolean =
+        this.epoch == epoch && carPlayReclaimHold?.let { now < it.until } == true
+
+    @Synchronized fun releaseCarPlayReclaim(hold: CarPlayReclaimHold): Boolean {
+        if (carPlayReclaimHold !== hold) return false
+        carPlayReclaimHold = null
+        return true
     }
 
     @Synchronized fun permitsPeer(epoch: Long, phone: Phone, address: String, now: Long): Boolean {

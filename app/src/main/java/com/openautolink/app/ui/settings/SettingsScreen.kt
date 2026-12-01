@@ -278,7 +278,6 @@ private fun SettingsScreenContent(
                     onSaveAndConnect = onSaveAndConnect,
                     saving = carPlaySaving,
                     ready = carPlayLoaded && (clusterBindings == null || clusterLoaded),
-                    showSave = selectedTab != SettingsTab.AUDIO,
                     useConnectionColors = onConnectionTab,
                 )
                 if (selectedTab == SettingsTab.AUDIO && audioError.isNotEmpty()) {
@@ -286,7 +285,7 @@ private fun SettingsScreenContent(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.testTag("audioSaveError"))
                 }
-                if (selectedTab != SettingsTab.AUDIO && applyError.isNotEmpty()) {
+                if (applyError.isNotEmpty()) {
                     Text(applyError, color = if (onConnectionTab) ConnectionVisuals.Attention else MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.testTag("settingsApplyError"))
@@ -417,7 +416,6 @@ private fun ConnectionStatusBar(
     onSaveAndConnect: () -> Unit,
     saving: Boolean,
     ready: Boolean,
-    showSave: Boolean,
     useConnectionColors: Boolean = false,
 ) {
     val statusColor = if (activeProtocolStatus != null) MaterialTheme.colorScheme.primary else when (sessionState) {
@@ -443,8 +441,7 @@ private fun ConnectionStatusBar(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // Audio persists independently; never commits a video/connection draft.
-            if (showSave) Button(
+            Button(
                 onClick = onSaveAndConnect,
                 enabled = ready && !saving,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("saveAndConnectButton"),
@@ -483,7 +480,7 @@ private fun ConnectionStatusBar(
                 }
             }
         }
-        if (showSave) Text(
+        Text(
             "Wireless: reconnects automatically. USB: unplug and reconnect.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2189,6 +2186,7 @@ private fun InputTab(viewModel: SettingsViewModel, uiState: SettingsUiState) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
+        SectionHeader("Driving restrictions")
         SettingsToggleRow(
             label = "Always in Park",
             checked = uiState.alwaysInPark,
@@ -2197,11 +2195,9 @@ private fun InputTab(viewModel: SettingsViewModel, uiState: SettingsUiState) {
         ) {
             Text("Always in Park", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                text = "Shared by Android Auto and CarPlay. Android Auto reports Park, zero speed, " +
-                    "parking brake on and no driving restrictions; CarPlay overrides main-screen UI restrictions. " +
-                    "CarPlay applies changes after reconnecting your phone. " +
-                    "Off by default; turn off to restore real vehicle-based behavior. " +
-                    "Only enable while safely parked — this disables driving safety restrictions. " +
+                text = "Tell Android Auto and CarPlay that the vehicle is parked. When off, both use real vehicle state; " +
+                    "missing or invalid gear keeps driving restrictions in place. Enable only while safely parked. " +
+                    "Android Auto applies changes immediately; CarPlay applies them after the next phone connection. " +
                     "Actual vehicle data, secondary displays and video permissions are unchanged.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

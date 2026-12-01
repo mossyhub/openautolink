@@ -110,46 +110,19 @@ internal fun CarPlayConnectionEssentials(
     val identityReady by viewModel.carPlayIdentityReady.collectAsStateWithLifecycle()
     val status by viewModel.carPlaySettingsStatus.collectAsStateWithLifecycle()
     val bundledIdentityAvailable = bundledCarPlayIdentityAvailable()
-    val bluetoothPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        viewModel.refreshCarPlaySetup()
-    }
-    var phoneMenu by remember { mutableStateOf(false) }
     LaunchedEffect(viewModel) { viewModel.refreshCarPlaySetup() }
 
     HorizontalDivider()
     Text("CarPlay", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     CarPlayReceiverAddress(viewModel, draft, wireless = true, enabled = enabled)
     if (draft.sharedWifiOverride) CarPlayPhoneIp(viewModel, draft, enabled)
-    Text("Paired iPhone", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-    SettingsHelp("Choose the iPhone you already paired. No extra OAL pairing is needed.")
-    val selected = CarPlaySettingsPolicy.selectedPhone(draft.phoneAddress, phones)
-    val duplicateNames = remember(phones) { phones.groupingBy { it.name }.eachCount() }
-    Box {
-        OutlinedButton(onClick = { phoneMenu = true }, enabled = enabled,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("carPlayPhone")) {
-            Text(selected?.let { it.name.ifBlank { it.address } } ?: "Select a paired iPhone")
-        }
-        DropdownMenu(expanded = phoneMenu, onDismissRequest = { phoneMenu = false }) {
-            DropdownMenuItem(text = { Text("No phone selected") }, enabled = enabled, onClick = {
-                viewModel.updateCarPlayDraft { it.copy(phoneAddress = "") }
-                phoneMenu = false
-            }, modifier = Modifier.heightIn(min = 48.dp))
-            phones.forEach { phone ->
-                val name = phone.name.ifBlank { phone.address }
-                val label = if (phone.name.isNotBlank() && (duplicateNames[phone.name] ?: 0) > 1) "$name · ${phone.address}" else name
-                DropdownMenuItem(text = { Text(label) }, enabled = enabled, onClick = {
-                    viewModel.updateCarPlayDraft { it.copy(phoneAddress = phone.address) }
-                    phoneMenu = false
-                }, modifier = Modifier.heightIn(min = 48.dp))
-            }
-        }
-    }
-    if (draft.phoneAddress.isNotBlank() && selected == null && status.isEmpty()) {
-        SettingsHelp("The saved iPhone is unavailable. Pair it in Bluetooth settings, then refresh.", color = MaterialTheme.colorScheme.error)
+    Text("Paired iPhones", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    SettingsHelp("Pair permitted iPhones once in the vehicle Bluetooth settings. OAL does not maintain or show an iPhone picker; Automatic startup tries eligible paired phones one at a time.")
+    if (phones.isEmpty() && status.isEmpty()) {
+        SettingsHelp("Pair an iPhone in the vehicle Bluetooth settings before connecting CarPlay.",
+            modifier = Modifier.testTag("carPlayRequiredAction"), color = MaterialTheme.colorScheme.error)
     }
     if (status.isNotEmpty()) SettingsHelp(status, color = MaterialTheme.colorScheme.error)
-    TextButton(onClick = { bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT) }, enabled = enabled,
-        modifier = Modifier.heightIn(min = 48.dp).testTag("carPlayRefreshPhones")) { Text("Refresh paired phones") }
     if (!identityReady && !bundledIdentityAvailable && status.isEmpty()) {
         SettingsHelp("If authentication is missing, use Advanced connection settings to import a CarPlay identity.",
             modifier = Modifier.testTag("carPlayRequiredAction"))
@@ -182,19 +155,6 @@ internal fun CarPlayConnectionAdvanced(
         if (showScopedNetworkCredentials) CarPlayScopedNetworkCredentials(viewModel, draft, enabled)
     }
     HorizontalDivider()
-    Text("CarPlay UI restrictions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-    val forcedRestrictions = com.openautolink.app.BuildConfig.CARPLAY_DRIVING_RESTRICTIONS
-    SettingsToggleRow(label = "Vehicle-based UI restrictions",
-        checked = forcedRestrictions || draft.drivingRestrictionsEnabled,
-        onCheckedChange = { value -> viewModel.updateCarPlayDraft { it.copy(drivingRestrictionsEnabled = value) } },
-        enabled = enabled && !forcedRestrictions,
-        controlModifier = Modifier.testTag("carPlayDrivingRestrictions"),
-    ) {
-        Text("Vehicle-based UI restrictions")
-        SettingsHelp("When enabled, only fresh, valid vehicle Park unlocks the main-screen keyboard and lists. Missing or invalid gear stays restricted.")
-        if (forcedRestrictions) SettingsHelp("This build keeps restriction control enabled.")
-    }
-    SettingsHelp("Always in Park is shared with Android Auto in Input. CarPlay applies it after reconnecting your phone.")
     SettingsHelp("Battery sharing and EV routing are managed in EV & routing.")
 }
 

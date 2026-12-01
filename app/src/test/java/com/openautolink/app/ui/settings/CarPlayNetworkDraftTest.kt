@@ -7,6 +7,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CarPlayNetworkDraftTest {
+    @Test fun obsoletePhoneHintNeverBlocksSaveInPickerFreeSetup() {
+        val saved = CarPlaySettings(enabled = true, connectionMode = "wireless",
+            receiverAddress = "20:30:40:50:60:70", ssid = "existing-car-ap")
+        for (oldHint in listOf("", "invalid legacy hint", "02:00:00:00:00:00", "10:20:30:40:50:60")) {
+            assertNull(carPlayEditError(saved.copy(phoneAddress = oldHint)))
+        }
+        assertNotNull(carPlayEditError(saved.copy(receiverAddress = "02:00:00:00:00:00")))
+    }
+
     @Test fun unknownApPeerIsSaveableButNeverAdvertisedAsProvisionedReadiness() {
         val phone = CarPlayPairedPhone("10:20:30:40:50:60", "iPhone")
         val settings = CarPlaySettings(enabled = true, phoneAddress = phone.address,
@@ -15,7 +24,7 @@ class CarPlayNetworkDraftTest {
         val action = CarPlaySettingsPolicy.requiredAction(settings, listOf(phone), true, true)
         assertTrue(action, action.contains("persisted trusted controller"))
         assertFalse(action, action.startsWith("Ready"))
-        assertEquals("Enter the selected phone's numeric IP address",
+        assertEquals("Enter the phone's numeric IP address",
             CarPlaySettingsPolicy.requiredAction(settings.copy(sharedWifiOverride = true), listOf(phone), true, true))
         assertTrue(CarPlaySettingsPolicy.requiredAction(settings.copy(receiverAddress = "02:00:00:00:00:00"),
             listOf(phone), true, true).contains("Bluetooth"))

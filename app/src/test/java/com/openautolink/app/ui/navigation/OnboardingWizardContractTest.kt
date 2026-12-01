@@ -23,7 +23,7 @@ class OnboardingWizardContractTest {
         )
         assertTrue(policy.needsAndroidAutoHotspot)
         assertTrue(policy.needsCarPlayHotspotBluetoothMac)
-        assertEquals(setOf("AA hotspot SSID", "AA hotspot password", "AA AP BSSID", "CarPlay paired phone", "Head-unit Bluetooth MAC"), policy.requiredFieldLabels())
+        assertEquals(setOf("AA hotspot SSID", "AA hotspot password", "AA AP BSSID", "Head-unit Bluetooth MAC"), policy.requiredFieldLabels())
     }
 
     @Test fun usbOnlySuppressesWirelessCredentialsAndFakeStatus() {

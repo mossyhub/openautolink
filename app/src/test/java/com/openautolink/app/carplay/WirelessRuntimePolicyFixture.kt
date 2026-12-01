@@ -63,6 +63,7 @@ class WirelessRuntimePolicyFixture(context: Context) : AutoCloseable {
         every { manager.adapter } returns adapter
         every { adapter.isEnabled } returns true
         every { adapter.bondedDevices } returns setOf(device)
+        every { adapter.getRemoteDevice("AA:BB:CC:DD:EE:10") } returns device
         every { device.address } returns "AA:BB:CC:DD:EE:10"
         every { device.bondState } returns BluetoothDevice.BOND_BONDED
         every { device.createRfcommSocketToServiceRecord(any()) } returns socket

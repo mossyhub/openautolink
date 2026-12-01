@@ -140,10 +140,10 @@ class CarPlaySettingsTest {
         assertEquals("CarPlay is off", CarPlaySettingsPolicy.requiredAction(CarPlaySettings(enabled = false), phones, false, false))
         var settings = CarPlaySettings(enabled = true, sharedWifiOverride = true,
             receiverAddress = "20:30:40:50:60:70")
-        assertEquals("Select a paired phone", CarPlaySettingsPolicy.requiredAction(settings, phones, false, false))
-        settings = settings.copy(phoneAddress = phones[1].address)
         assertEquals("Provision authentication identity on this head unit", CarPlaySettingsPolicy.requiredAction(settings, phones, false, false))
-        assertEquals("Enter the selected phone's numeric IP address", CarPlaySettingsPolicy.requiredAction(settings, phones, true, false))
+        assertEquals("Enter the phone's numeric IP address", CarPlaySettingsPolicy.requiredAction(settings, phones, true, false))
+        settings = settings.copy(phoneAddress = "10:20:30:40:50:80")
+        assertEquals("Enter the phone's numeric IP address", CarPlaySettingsPolicy.requiredAction(settings, phones, true, false))
         settings = settings.copy(peerAddress = "192.0.2.21", ssid = " Car ")
         assertEquals("Save a Wi-Fi passphrase", CarPlaySettingsPolicy.requiredAction(settings, phones, true, false))
         assertEquals("Ready for an explicit connection; phone acceptance is not verified", CarPlaySettingsPolicy.requiredAction(settings, phones, true, true))

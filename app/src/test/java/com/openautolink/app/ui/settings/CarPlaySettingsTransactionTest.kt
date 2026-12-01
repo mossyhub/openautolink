@@ -7,6 +7,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CarPlaySettingsTransactionTest {
+    @Test fun playingStatusDefaultsHiddenAndExplicitOffRoundTrips() {
+        assertTrue(CarPlaySettings().hideCarPlayPlayingStatus)
+        assertTrue(CarPlaySettings.decode("{}").hideCarPlayPlayingStatus)
+        assertTrue(CarPlaySettings.decode("""{"blockNativeCarPlayPlayPause":false}""").hideCarPlayPlayingStatus)
+        assertTrue(CarPlaySettings.decode("""{"hideCarPlayPlayingStatus":"false"}""").hideCarPlayPlayingStatus)
+        assertFalse(CarPlaySettings.decode("""{"hideCarPlayPlayingStatus":false}""").hideCarPlayPlayingStatus)
+        assertFalse(CarPlaySettings.decode(CarPlaySettings.encode(CarPlaySettings(hideCarPlayPlayingStatus = false))).hideCarPlayPlayingStatus)
+    }
+
     @Test fun projectedAudioRemainsDefaultAndTheBluetoothMediaFallbackIsCarHotspotOnly() {
         val settings = CarPlaySettings(connectionMode = "wireless", hotspotBluetoothAudio = true)
         assertTrue(CarPlaySettings.decode(CarPlaySettings.encode(settings)).useCarBluetoothAudio)
@@ -103,7 +112,9 @@ class CarPlaySettingsTransactionTest {
         assertNull(carPlayEditError(CarPlaySettings()))
         assertNull(carPlayEditError(CarPlaySettings(enabled = true)))
         assertNotNull(carPlayEditError(CarPlaySettings(peerAddress = "not-an-ip")))
-        assertNotNull(carPlayEditError(CarPlaySettings(phoneAddress = "placeholder")))
+        assertNull("Retired phone picker hint must not make unrelated edits unsaveable",
+            carPlayEditError(CarPlaySettings(phoneAddress = "placeholder")))
+        assertNotNull(carPlayEditError(CarPlaySettings(receiverAddress = "placeholder")))
         assertNull(carPlayEditError(CarPlaySettings(fps = 25)))
         assertNotNull(carPlayEditError(CarPlaySettings(fps = 0)))
         assertNotNull(carPlayEditError(CarPlaySettings(fps = 61)))

@@ -9,6 +9,7 @@ import com.openautolink.app.carplay.*
 import com.openautolink.app.data.AppPreferences
 import com.openautolink.carplaylab.metadata.CarPlayMediaMetadata
 import io.mockk.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.*
@@ -40,6 +41,31 @@ class CarPlayPlayingSuppressionTest {
         return OalCarPlayMetadataHost(app, lines::add) { sent.add(it); true }.also { assertTrue(it.start()) }
     }
     @After fun cleanup() { disarmIfImplemented(); OalMediaSessionManager.instanceOrNull()?.release(); unmockkAll() }
+    @Test fun savedPlayingStatusIsAppliedToTheNextLeaseAndDoesNotMutateTheActiveLease() {
+        val prefs = AppPreferences.getInstance(app)
+        val original = kotlinx.coroutines.runBlocking { prefs.effectiveCarPlaySettings.first() }
+        val next = com.openautolink.app.data.CarPlaySettings.decode("""{"hideCarPlayPlayingStatus":true}""")
+        val source = CarPlayHostMediaLeaseSource.forContext(app)
+        val first = CarPlayHostMediaLease(CarPlayHostMediaMode.NORMAL)
+        try {
+            kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(next) }
+            source.begin(first)
+            assertEquals(CarPlayHostMediaMode.SUPPRESS_PLAYING, first.mode)
+            val explicitlyOff = com.openautolink.app.data.CarPlaySettings.decode("""{"hideCarPlayPlayingStatus":false}""")
+            kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(explicitlyOff) }
+            assertEquals("Changing preferences cannot modify an active lease", CarPlayHostMediaMode.SUPPRESS_PLAYING, first.mode)
+            source.finish(first)
+            val second = CarPlayHostMediaLease(CarPlayHostMediaMode.NORMAL)
+            try {
+                source.begin(second)
+                assertEquals(CarPlayHostMediaMode.NORMAL, second.mode)
+            } finally { source.finish(second) }
+        } finally {
+            source.finish(first)
+            kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(original) }
+        }
+    }
+
     @Test fun armedActualHostSuppressesEveryPlayingPublicationWithoutChangingPhoneTruthOrSessionIdentity() {
         armIfImplemented()
         val token=manager.getSessionToken()!!
@@ -230,7 +256,8 @@ class CarPlayPlayingSuppressionTest {
             h.publish(CarPlayMediaMetadata(playing=true),null,null)
             assertEquals("media stage=playing-publication previous=paused new=none active=true mode=suppress owner=current",lines.last())
             repeat(100) { h.publish(CarPlayMediaMetadata(playing=true,title="secret $it"),null,null) }
-            assertEquals(32,lines.size)
+            assertEquals(32, lines.count { it.startsWith("media stage=playing-publication ") })
+            assertEquals(1, lines.count { it == "media stage=media-command-policy applied=forward-native-carplay-play-pause" })
             assertTrue(lines.all { CarPlayAudioDiagnostics.sanitize(1,it)!=null })
             assertTrue(lines.none { "secret" in it || "selected=" in it })
         } finally { h.close() }

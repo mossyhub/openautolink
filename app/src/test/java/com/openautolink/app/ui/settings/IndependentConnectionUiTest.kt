@@ -52,7 +52,7 @@ class IndependentConnectionUiTest {
         assertFalse(advanced.contains("CommonWirelessNetworkSettings("))
         val carPlay = source("settings/CarPlaySettings.kt")
         val wireless = function(carPlay, "CarPlayConnectionEssentials")
-        assertTrue(wireless.indexOf("if (!wireless) return") in 0 until wireless.indexOf("Text(\"Paired iPhone\""))
+        assertTrue(wireless.indexOf("if (!wireless) return") in 0 until wireless.indexOf("Text(\"Paired iPhones\""))
         assertTrue(function(carPlay, "CarPlayConnectionAdvanced").contains("if (!wireless) CarPlayReceiverAddress("))
     }
 

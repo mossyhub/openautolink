@@ -44,6 +44,25 @@ class ManagedIncomingIntegrationTest {
         Thread { rejected.close() }.also { it.start(); it.join(1000) }
         assertEquals(false, await.invoke(rejected, 0L))
     }
+    @Test fun interruptedRuntimeCanReadRetirementWithoutCrashingOrAcknowledgingPendingCleanup() {
+        val retired = java.util.ArrayDeque<() -> Unit>()
+        val bridge = ManagedIncomingBridge({ true }, {}, { it(); true },
+            retireDispatch = { retired.add(it); true })
+        fun readFromInterruptedWorker(closeFirst: Boolean): Pair<Boolean, Boolean> {
+            val read = java.util.concurrent.FutureTask {
+                // shutdownNow can set this flag before the runtime enters its finally block.
+                Thread.currentThread().interrupt()
+                if (closeFirst) bridge.close()
+                bridge.awaitClosed(0) to Thread.currentThread().isInterrupted
+            }
+            Thread(read).apply { isDaemon = true; start() }
+            return read.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        assertEquals(false to true, readFromInterruptedWorker(closeFirst = true))
+        retired.removeFirst()()
+        assertEquals(true to true, readFromInterruptedWorker(closeFirst = false))
+    }
+
     @Test fun mainCloseRetiresInlineWithoutWaitingForItsOwnQueue() {
         val tokens = mutableListOf<String>()
         val bridge = ManagedIncomingBridge({ true }, tokens::add, { it(); true }, retireDispatch = { false })

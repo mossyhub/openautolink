@@ -96,14 +96,16 @@ class CarPlayMediaControlRoutingTest {
             install!!.apply { isAccessible = true }.invoke(manager, owner, control, observer)
             callback.onPlay(); callback.onPause(); callback.onStop(); callback.onStop()
             assertEquals(listOf(GmMediaControlPolicy.Command.PLAY, GmMediaControlPolicy.Command.PAUSE, GmMediaControlPolicy.Command.STOP, GmMediaControlPolicy.Command.STOP), received)
+            assertEquals("CARPLAY_AUDIO session=7 media stage=media-command-policy applied=forward-native-carplay-play-pause", lines.first())
+            val commands = lines.drop(1)
             val expected = listOf("PLAY", "PAUSE", "STOP", "STOP").map {
                 "CARPLAY_AUDIO session=7 media stage=media-command-ingress command=$it controller=unknown"
             }
             val boundary=Regex(" sequence=([0-9]+) elapsedMs=([0-9]+)$")
-            assertTrue("source-boundary sequence and elapsedMs are required",lines.all { boundary.containsMatchIn(it) })
-            assertEquals(expected,lines.map { it.replace(boundary, "") })
-            assertEquals(listOf(1L,2L,3L,4L),lines.map { boundary.find(it)!!.groupValues[1].toLong() })
-            val elapsed=lines.map { boundary.find(it)!!.groupValues[2].toLong() }
+            assertTrue("source-boundary sequence and elapsedMs are required",commands.all { boundary.containsMatchIn(it) })
+            assertEquals(expected,commands.map { it.replace(boundary, "") })
+            assertEquals(listOf(1L,2L,3L,4L),commands.map { boundary.find(it)!!.groupValues[1].toLong() })
+            val elapsed=commands.map { boundary.find(it)!!.groupValues[2].toLong() }
             assertTrue(elapsed.zipWithNext().all { (a,b) -> b>=a })
             assertTrue("two immediate identical native STOPs must both survive export",elapsed.last()-elapsed[elapsed.lastIndex-1]<1000)
             val snapshot=lines.toList()
