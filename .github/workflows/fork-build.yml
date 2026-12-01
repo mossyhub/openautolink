@@ -14,7 +14,6 @@ on:
     branches: [main]
     paths:
       - 'app/**'
-      - 'companion/**'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'gradle/**'
@@ -98,10 +97,6 @@ jobs:
             -PappId="${{ secrets.APP_ID }}" \
             --no-daemon
 
-      - name: Build companion APK
-        run: |
-          ./gradlew :companion:assembleRelease --no-daemon
-
       - name: Get version
         id: version
         run: |
@@ -115,14 +110,11 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           TAG="v${VERSION}-$(date -u +%Y%m%d%H%M%S)"
 
-          # Rename outputs
+          # Rename the car bundle
           mv app/build/outputs/bundle/release/app-release.aab \
              "app/build/outputs/bundle/release/openautolink-car-${VERSION}.aab"
-          mv companion/build/outputs/apk/release/companion-release.apk \
-             "companion/build/outputs/apk/release/openautolink-companion-${VERSION}.apk"
 
           gh release create "$TAG" \
             --title "OpenAutoLink v${VERSION}" \
             --notes "Built from $(git rev-parse --short HEAD) with applicationId \`${{ secrets.APP_ID }}\`" \
-            "app/build/outputs/bundle/release/openautolink-car-${VERSION}.aab" \
-            "companion/build/outputs/apk/release/openautolink-companion-${VERSION}.apk"
+            "app/build/outputs/bundle/release/openautolink-car-${VERSION}.aab"

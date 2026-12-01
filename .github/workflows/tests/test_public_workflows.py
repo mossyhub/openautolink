@@ -9,8 +9,11 @@ import unittest
 from zipfile import ZipFile
 
 WORKFLOWS = Path(__file__).resolve().parents[1]
+ROOT = WORKFLOWS.parents[1]
 CI = (WORKFLOWS / "ci.yml").read_text()
+FORK = (WORKFLOWS / "fork-build.yml").read_text()
 RELEASE = (WORKFLOWS / "release-apk.yml").read_text()
+CAR_APK = "app/build/outputs/apk/release/openautolink-car-"
 
 
 def run_block(source, step):
@@ -24,17 +27,37 @@ def run_block(source, step):
 
 
 class PublicWorkflowContracts(unittest.TestCase):
+    def test_archived_companion_is_not_in_active_builds_or_workflows(self):
+        settings = (ROOT / "settings.gradle.kts").read_text()
+        self.assertNotRegex(settings, r'":?companion"')
+        for module in ("app", "carplay-lab"):
+            self.assertIn(f'include(":{module}")', settings)
+        for workflow in sorted((*WORKFLOWS.glob('*.yml'), *WORKFLOWS.glob('*.yaml'))):
+            with self.subTest(workflow=workflow.name):
+                self.assertNotIn("companion", workflow.name.casefold())
+                self.assertNotIn("companion", workflow.read_text().casefold())
+
     def test_ci_covers_lab_and_workflow_changes(self):
         for trigger in ("carplay-lab/**", ".github/workflows/release-apk.yml",
                         ".github/workflows/tests/**", "gradle.properties", "external/**"):
             self.assertIn(f"- '{trigger}'", CI)
         tasks = run_block(CI, "Run unit tests")
-        for module in ("app", "companion", "carplay-lab"):
+        for module in ("app", "carplay-lab"):
             self.assertIn(f":{module}:testDebugUnitTest", tasks)
             self.assertIn(f"{module}/build/reports/tests/testDebugUnitTest/", CI)
             self.assertIn(f"{module}/build/test-results/testDebugUnitTest/", CI)
         self.assertIn("if: always()", CI)
         self.assertIn("python3 -m unittest discover -s .github/workflows/tests -v", CI)
+
+    def test_fork_build_publishes_only_the_car_bundle(self):
+        build = run_block(FORK, "Build signed AAB")
+        self.assertIn("./gradlew :app:bundleRelease", build)
+        self.assertIn('-PappId="${{ secrets.APP_ID }}"', build)
+        release = run_block(FORK, "Create release")
+        _, assets = release.rstrip().split('--notes ', 1)
+        self.assertEqual(assets.splitlines()[1:], [
+            '  "app/build/outputs/bundle/release/openautolink-car-${VERSION}.aab"',
+        ])
 
     def test_ci_bounds_robolectric_worker_memory_without_changing_app_builds(self):
         tasks = run_block(CI, "Run unit tests")
@@ -78,67 +101,68 @@ class PublicWorkflowContracts(unittest.TestCase):
             self.assertIn("third_party/aasdk/${ABI}/lib/libaasdk.a", native)
 
     def test_archive_gate_precedes_exact_upload(self):
-        gate = RELEASE.index("- name: Verify public APKs contain no private CarPlay identity")
-        self.assertLess(RELEASE.index("- name: Rename APKs"), gate)
-        self.assertLess(gate, RELEASE.index("- name: Upload APKs to release"))
-        self.assertIn("fail_on_unmatched_files: true", RELEASE)
+        gate = RELEASE.index("- name: Verify public APK contains no private CarPlay identity")
+        self.assertLess(RELEASE.index("- name: Rename car APK"), gate)
+        upload = RELEASE.index("- name: Upload car APK to release")
+        self.assertLess(gate, upload)
+        upload_step = RELEASE[upload:]
+        self.assertIn("fail_on_unmatched_files: true", upload_step)
         self.assertNotIn("continue-on-error:", RELEASE)
-        self.assertNotIn("-*.apk", RELEASE)
-        for label, module in (("car", "app"), ("companion", "companion")):
-            self.assertIn(f"{module}/build/outputs/apk/release/openautolink-{label}-${{{{ steps.tag.outputs.value }}}}.apk", RELEASE)
-        self.assertIn("app-release.apk", RELEASE)
-        self.assertIn("companion-release.apk", RELEASE)
-        # Existing release signing is required; companion has no unsigned override.
-        for step in ("Build car app release APK", "Build companion release APK"):
-            self.assertNotIn("-PoalBuilderUnsigned", run_block(RELEASE, step))
+        self.assertEqual([line.strip() for line in upload_step.split("        files: |\n", 1)[1].splitlines()], [
+            CAR_APK + "${{ steps.tag.outputs.value }}.apk",
+        ])
+        rename = run_block(RELEASE, "Rename car APK")
+        self.assertIn('app/build/outputs/apk/release/app-release.apk', rename)
+        self.assertIn(f'"{CAR_APK}${{TAG}}.apk"', rename)
+        build = run_block(RELEASE, "Build car app release APK")
+        self.assertIn("./gradlew :app:assembleRelease", build)
+        self.assertIn("-PoalVersionCode=${{ steps.version.outputs.code }}", build)
+        self.assertIn("-PoalVersionName=${{ steps.version.outputs.name }}", build)
+        self.assertNotIn("-PoalBuilderUnsigned", build)
         self.assertNotIn("rm -f secrets/upload-key.jks", RELEASE)
         self.assertNotIn("qualify-desktop-aab", RELEASE)
 
-    def apk_gate(self, entries=None, module="app", missing=False, corrupt=False):
+    def apk_gate(self, entries=None, missing=False, corrupt=False):
         entries = entries or ["classes.dex", "assets/public-config.json"]
-        gate = run_block(RELEASE, "Verify public APKs contain no private CarPlay identity")
-        self.assertEqual(gate.count('/apksigner" verify'), 2)
+        gate = run_block(RELEASE, "Verify public APK contains no private CarPlay identity")
+        self.assertEqual(gate.count('/apksigner" verify'), 1)
+        self.assertIn(f'"{CAR_APK}${{RELEASE_TAG}}.apk"', gate)
         # APK fixtures are deliberately unsigned ZIPs; execute only the real
         # credential scan. Android signature validation requires the SDK.
         script = "python3 - <<'PY'\n" + gate.split("python3 - <<'PY'\n", 1)[1]
         with tempfile.TemporaryDirectory() as tmp:
-            for current, label in (("app", "car"), ("companion", "companion")):
-                apk = Path(tmp) / current / "build/outputs/apk/release" / f"openautolink-{label}-v0.1.400.apk"
-                apk.parent.mkdir(parents=True)
-                if current == module and missing:
-                    continue
-                if current == module and corrupt:
-                    apk.write_bytes(b"not an APK")
-                    continue
+            apk = Path(tmp) / (CAR_APK + "v0.1.620.apk")
+            apk.parent.mkdir(parents=True)
+            if corrupt:
+                apk.write_bytes(b"not an APK")
+            elif not missing:
                 with ZipFile(apk, "w") as archive:
-                    for entry in entries if current == module else ["classes.dex"]:
+                    for entry in entries:
                         archive.writestr(entry, b"synthetic test fixture")
             return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
-                                  cwd=tmp, env={**os.environ, "RELEASE_TAG": "v0.1.400"},
+                                  cwd=tmp, env={**os.environ, "RELEASE_TAG": "v0.1.620"},
                                   text=True, capture_output=True)
 
-    def test_archive_gate_accepts_clean_apks(self):
+    def test_archive_gate_accepts_clean_car_apk(self):
         result = self.apk_gate()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.count("Verified credential-free public APK:"), 2)
+        self.assertEqual(result.stdout, f"Verified credential-free public APK: {CAR_APK}v0.1.620.apk\n")
 
-    def test_archive_gate_rejects_identity_in_either_apk(self):
-        for module in ("app", "companion"):
-            for entry in ("assets/offline-mfi/identity.pk8", "assets/offline-mfi/certificate.p7b",
-                          "assets/offline-mfi/", "assets/OFFLINE-MFI/other.bin",
-                          "assets\\offline-mfi\\identity.pk8", "assets/identity.pk8",
-                          "assets/certificate.p7b"):
-                with self.subTest(module=module, entry=entry):
-                    result = self.apk_gate([entry], module)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("refusing public upload", result.stderr)
-                    self.assertNotIn(entry, result.stderr)  # Do not enumerate private files.
+    def test_archive_gate_rejects_identity_in_car_apk(self):
+        for entry in ("assets/offline-mfi/identity.pk8", "assets/offline-mfi/certificate.p7b",
+                      "assets/offline-mfi/", "assets/OFFLINE-MFI/other.bin",
+                      "assets\\offline-mfi\\identity.pk8", "assets/identity.pk8",
+                      "assets/certificate.p7b"):
+            with self.subTest(entry=entry):
+                result = self.apk_gate([entry])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("refusing public upload", result.stderr)
+                self.assertNotIn(entry, result.stderr)  # Do not enumerate private files.
 
-    def test_archive_gate_rejects_missing_or_corrupt_apks(self):
-        for module in ("app", "companion"):
-            for kwargs in ({"missing": True}, {"corrupt": True}):
-                with self.subTest(module=module, **kwargs):
-                    self.assertNotEqual(self.apk_gate(module=module, **kwargs).returncode, 0)
+    def test_archive_gate_rejects_missing_or_corrupt_car_apk(self):
+        for kwargs in ({"missing": True}, {"corrupt": True}):
+            with self.subTest(**kwargs):
+                self.assertNotEqual(self.apk_gate(**kwargs).returncode, 0)
 
     def tag_step(self, step, tag):
         script = run_block(RELEASE, step)
@@ -236,7 +260,7 @@ class PublicWorkflowContracts(unittest.TestCase):
         self.assertIn('new release after merge', result.stderr)
 
     def test_version_code_limit_and_tag_derivation(self):
-        for tag, expected in (("v0.1.400", 400), ("v0.1.2100000000", 2100000000)):
+        for tag, expected in (("v0.1.400", 400), ("v0.1.620", 620), ("v0.1.2100000000", 2100000000)):
             result, output = self.tag_step("Derive version from release tag", tag)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f"code={expected}\n", output)
