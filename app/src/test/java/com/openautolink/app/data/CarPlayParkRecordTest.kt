@@ -4,10 +4,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CarPlayParkRecordTest {
-    @Test fun explicitIndependentCarPlayParkChoiceSurvivesRecordRoundTrip() {
+    @Test fun obsoleteCarPlayRestrictionCapabilityIsNotSaved() {
         val record="{\"enabled\":true,\"alwaysInPark\":true,\"drivingRestrictionsEnabled\":true}"
         val encoded=CarPlaySettings.encode(CarPlaySettings.decode(record))
-        assertTrue("explicit CarPlay Park choice lost: $encoded",encoded.contains("\"alwaysInPark\":true"))
-        assertTrue(encoded.contains("\"drivingRestrictionsEnabled\":true"))
+        assertTrue("shared Park choice lost: $encoded", encoded.contains("\"alwaysInPark\":true"))
+        assertFalse("obsolete capability leaked into record: $encoded", encoded.contains("drivingRestrictionsEnabled"))
     }
 }

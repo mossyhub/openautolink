@@ -56,7 +56,7 @@ data class OnboardingPolicy(
     val doneClaimsConnectionVerified get() = false
     fun requiredFieldLabels(): Set<String> = buildSet {
         if (needsAndroidAutoHotspot) addAll(setOf("AA hotspot SSID", "AA hotspot password", "AA AP BSSID"))
-        if (needsCarPlayHotspotBluetoothMac) addAll(setOf("CarPlay paired phone", "Head-unit Bluetooth MAC"))
+        if (needsCarPlayHotspotBluetoothMac) addAll(setOf("Head-unit Bluetooth MAC"))
     }
     companion object { fun initial() = OnboardingPolicy() }
 }
@@ -151,12 +151,7 @@ fun OnboardingWizard(
                                 }
                                 if (cpWireless) {
                                     LaunchedEffect(cpWireless) { if (cpWireless) viewModel.refreshCarPlaySetup() }
-                                    val phones by viewModel.carPlayPhones.collectAsState()
-                                    val configuredPhone by remember(cp.phoneAddress) { mutableStateOf(cp.phoneAddress.isNotBlank()) }
-                    if (phones.isEmpty() && !configuredPhone) Text("Pair the phone to this head unit in Bluetooth settings, then return here.")
-                    phones.forEach { phone -> ChoiceRow(phone.name.ifBlank { phone.address }, cp.phoneAddress == phone.address, "oobeCpPhone_${phone.address}") {
-                                        viewModel.updateCarPlayDraft { it.copy(phoneAddress = phone.address) }
-                                    } }
+                                    Text("Pair all permitted iPhones once in the vehicle Bluetooth settings. OAL will try eligible phones automatically; no OAL iPhone picker is required.")
                                     OutlinedTextField(cp.receiverAddress, { value -> viewModel.updateCarPlayDraft { it.copy(receiverAddress = value) } }, label = { Text("Head-unit Bluetooth MAC") }, modifier = Modifier.fillMaxWidth().testTag("oobeCpBtMac"))
                                 }
                             }

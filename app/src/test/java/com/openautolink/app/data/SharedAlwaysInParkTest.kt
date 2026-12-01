@@ -39,24 +39,24 @@ class SharedAlwaysInParkTest {
             "{\"alwaysInPark\":1}", "{\"alwaysInPark\":null}")) shared(prefs(legacy = legacy), false)
     }
 
-    @Test fun sharedToggleChangesNextSessionPolicyButNotFrozenSnapshotOrSavedCapability() = runBlocking {
-        for (capability in listOf(false, true)) {
-            val prefs = prefs(false, CarPlaySettings.encode(CarPlaySettings(drivingRestrictionsEnabled = capability)))
-            val frozen = CarPlayRestrictionPolicy.from(prefs.carPlaySettings.first(), false)
-            prefs.setAlwaysInPark(true)
-            shared(prefs, true)
-            val overridden = CarPlayRestrictionPolicy.from(prefs.carPlaySettings.first(), false)
-            assertTrue(overridden.enabled)
-            assertTrue(overridden.alwaysInPark)
-            assertFalse(frozen.alwaysInPark)
-            assertEquals(capability, frozen.enabled)
-            assertEquals(capability, prefs.carPlaySettings.first().drivingRestrictionsEnabled)
-            prefs.setAlwaysInPark(false)
-            shared(prefs, false)
-            val restored = CarPlayRestrictionPolicy.from(prefs.carPlaySettings.first(), false)
-            assertEquals(capability, restored.enabled)
-            assertFalse(restored.alwaysInPark)
-        }
+    @Test fun sharedToggleChangesNextSessionPolicyButNotFrozenSnapshot() = runBlocking {
+        val prefs = prefs(false)
+        val frozen = CarPlayRestrictionPolicy.from(prefs.carPlaySettings.first())
+        assertTrue(frozen.enabled)
+        assertFalse(frozen.alwaysInPark)
+
+        prefs.setAlwaysInPark(true)
+        shared(prefs, true)
+        val overridden = CarPlayRestrictionPolicy.from(prefs.carPlaySettings.first())
+        assertTrue(overridden.enabled)
+        assertTrue(overridden.alwaysInPark)
+        assertFalse(frozen.alwaysInPark)
+
+        prefs.setAlwaysInPark(false)
+        shared(prefs, false)
+        val restored = CarPlayRestrictionPolicy.from(prefs.carPlaySettings.first())
+        assertTrue(restored.enabled)
+        assertFalse(restored.alwaysInPark)
     }
 
     @Test fun staleCarPlayDraftCannotChangeSharedChoiceIncludingLegacyFallback() = runBlocking {

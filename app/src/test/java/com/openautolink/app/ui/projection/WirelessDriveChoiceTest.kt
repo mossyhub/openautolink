@@ -4,6 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WirelessDriveChoiceTest {
+    @Test fun reverseSwitchHoldIsBoundedAndAnOlderSwitchCannotReleaseItsSuccessor() {
+        val choice = WirelessDriveChoice()
+        choice.useCarPhoneSettings(5L, null, now = 100L)
+        val old = choice.holdCarPlayForAndroidAuto(5L, 100L)
+        assertTrue(choice.blocksCarPlayReclaim(5L, 101L))
+        assertTrue(choice.permits(5L, ask = true, WirelessDriveChoice.Phone.ANDROID_AUTO))
+        assertFalse(choice.blocksCarPlayReclaim(6L, 101L))
+        choice.useCarPhoneSettings(5L, null, now = 200L)
+        val latest = choice.holdCarPlayForAndroidAuto(5L, 200L)
+        assertFalse(choice.releaseCarPlayReclaim(old))
+        assertTrue(choice.blocksCarPlayReclaim(5L, 200L + WirelessDriveChoice.REVERSE_SWITCH_MAX_MS - 1L))
+        assertFalse(choice.blocksCarPlayReclaim(5L, 200L + WirelessDriveChoice.REVERSE_SWITCH_MAX_MS))
+        assertTrue(choice.releaseCarPlayReclaim(latest))
+        assertFalse(choice.blocksCarPlayReclaim(5L, 201L))
+        val overridden = choice.holdCarPlayForAndroidAuto(5L, 250L)
+        choice.selectExplicitly(5L, WirelessDriveChoice.Phone.CARPLAY)
+        assertFalse(choice.blocksCarPlayReclaim(5L, 251L))
+        assertFalse(choice.releaseCarPlayReclaim(overridden))
+    }
+
     @Test fun manualSwitchClearsProtocolChoiceButOnlyHoldsTheOutgoingPeer() {
         val choice = WirelessDriveChoice()
         val aa = WirelessDriveChoice.Phone.ANDROID_AUTO

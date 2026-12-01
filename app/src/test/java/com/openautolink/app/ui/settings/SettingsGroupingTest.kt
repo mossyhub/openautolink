@@ -81,8 +81,7 @@ class SettingsGroupingTest {
             mount()
             for (name in SettingsTab.entries.map { it.name }) {
                 tab(name)
-                if (name == "AUDIO") compose.onNodeWithTag("saveAndConnectButton").assertDoesNotExist()
-                else compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
+                compose.onNodeWithTag("saveAndConnectButton").assertIsDisplayed()
                 capture("wide-$name-top")
             }
         } finally { finish() }

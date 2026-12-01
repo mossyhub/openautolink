@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.626 — Easier switching between CarPlay and Android Auto
+
+- Pair iPhones in the car’s Bluetooth settings once. OpenAutoLink no longer asks you to pick an iPhone in its own settings. **Switch phone** still opens the vehicle’s phone list while parked.
+- After switching from CarPlay, Android Auto has time to connect before CarPlay tries again. If needed, use **Connect Android Auto** on the parked recovery screen. Switching still depends on the phone and vehicle.
+- Fixed a crash when using **Reconnect** during CarPlay. Automatic CarPlay recovery after ignition keeps trying within its startup window if Bluetooth preparation doesn’t start a session. Hotspot auto-join can still be intermittent.
+- Audio has the shared **Save changes** button again; audio controls still autosave. **Hide CarPlay playing status** defaults on with CarPlay audio and applies on the next connection. It changes what the vehicle sees, not audio routing or media commands, and does not reliably prevent playback pauses.
+- Replace the separate CarPlay UI-restriction enable switch with one shared **Always in Park** choice under **Settings → Input → Driving restrictions**. Off uses real vehicle state and keeps restrictions when Park is not qualified; on deliberately overrides Android Auto and CarPlay.
+
 ## 0.1.620 — Wireless CarPlay, direct Android Auto, sharper driver displays
 
 - Connect a paired iPhone wirelessly on compatible car hotspots. Public GitHub builds still require your own compatible, authorized CarPlay authentication pair.

@@ -58,7 +58,10 @@ class ManagedIncomingBridge(
     /** Never wait on main for main-owned effects. False includes rejection/failure, not success. */
     fun awaitClosed(timeoutMs: Long): Boolean {
         require(timeoutMs >= 0)
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return closed.count == 0L
+        // A zero-budget check is a snapshot, including on an interrupted retiring worker.
+        if (timeoutMs == 0L || android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return closed.count == 0L
+        }
         return closed.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
     private val decoder = CallTlvDecoder()

@@ -187,7 +187,7 @@ Per-protocol advanced controls:
 - **CarPlay:** auto video quality; H.264 or **validated, supported HEVC only**; offered resolution/FPS/physical dimensions/viewArea/safeArea/dock policy. No AA GAL, DPI, seed threshold or AA UI-chrome settings. Until implemented/proven, show a read-only “H.264 · 1280×720 · 30 FPS · experimental” summary, not live controls that do nothing.
 - **Vehicle integration:** GPS/IMU, cluster, EV model and contribution consent appear only where the adapter/vehicle contract exists. AA EV model remains AA-specific. CarPlay has no current energy/cluster parity. Do not invent capabilities by reusing existing AA toggles.
 - **Maintainer:** raw network/interface diagnosis, buffer/codec logging, config-transfer listener, logging/upload controls. WPP config listener stays explicit, bounded and off by default; it transfers SSID/BSSID, not the Wi-Fi password.
-- Existing “Always in Park” override must never become shared everyday settings or bypass driving restrictions. Keep as a separately gated diagnostic compatibility setting pending safety review.
+- Keep the one shared "Always in Park" control in **Input → Driving restrictions**. It is off by default and deliberately overrides Android Auto and CarPlay driving restrictions only for safely parked use; do not add protocol-specific restriction toggles or place this control under Connection.
 
 ### 4.3 Visual and interaction specification
 

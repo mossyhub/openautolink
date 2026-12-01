@@ -35,7 +35,8 @@ class CarPlayNetworkRuntimeMappingTest {
             .substringAfter("private fun createProjectionCarPlayRuntime(", "").substringBefore("fun reconnectCarPlay()")
         assertTrue(vm.contains("val saved = preferences.effectiveCarPlaySettings.first()"))
         assertTrue(vm.contains("val target = if (gmPeer == null) saved else saved.copy(phoneAddress = gmPeer)"))
-        assertTrue(vm.contains("CarPlaySettingsPolicy.runtimeConfig(target, display)"))
+        assertTrue(vm.contains("CarPlaySettingsPolicy.runtimeConfig("))
+        assertTrue(vm.contains("target.copy(phoneAddress = candidates.first()), display, candidates"))
         assertFalse(vm.contains("preferences.wppChannelMhz"))
         assertFalse(vm.contains("preferences.wppApInterface"))
     }

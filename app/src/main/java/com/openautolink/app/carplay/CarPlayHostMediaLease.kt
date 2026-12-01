@@ -1,15 +1,26 @@
 package com.openautolink.app.carplay
 
-/** Distinct from audio tracks/focus and from browser discovery. Never persisted. */
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Distinct from audio tracks/focus and from browser discovery. Frozen per owner. */
 enum class CarPlayHostMediaMode { NORMAL, SUPPRESS_PLAYING, INACTIVE }
 
 /** Identity is the attempt, NOT the reusable protocol ownership token or metadata host. */
 class CarPlayHostMediaLease(mode: CarPlayHostMediaMode) {
-    private val normalMode = mode
+    private val diagnosticMode = mode
+    private val configuredMode = java.util.concurrent.atomic.AtomicReference<CarPlayHostMediaMode?>()
+    /** Resolve once before host media is published; explicit diagnostic modes take precedence. */
+    internal fun freezePlayingStatus(hide: Boolean) {
+        val mode = if (hide && diagnosticMode == CarPlayHostMediaMode.NORMAL)
+            CarPlayHostMediaMode.SUPPRESS_PLAYING else diagnosticMode
+        configuredMode.compareAndSet(null, mode)
+    }
     /** Changed only by the current manager-owned attempt under its ownership lock. */
     @Volatile internal var carBluetoothAudio: Boolean = false
     val mode: CarPlayHostMediaMode
-        get() = if (carBluetoothAudio) CarPlayHostMediaMode.INACTIVE else normalMode
+        get() = if (carBluetoothAudio) CarPlayHostMediaMode.INACTIVE else configuredMode.get() ?: diagnosticMode
     // Process-lifecycle sink, independent of authenticated receiver/metadata-host lifetime.
     @Volatile private var diagnosticDirectory: java.io.File? = null
     internal fun prepareDiagnostics(context: android.content.Context) {
@@ -118,8 +129,15 @@ interface CarPlayHostMediaLeaseSource {
     companion object {
         fun forContext(context: android.content.Context): CarPlayHostMediaLeaseSource {
             val manager = com.openautolink.app.media.OalMediaSessionManager.getInstance(context)
+            val preferences = com.openautolink.app.data.AppPreferences.getInstance(context)
             return object : CarPlayHostMediaLeaseSource {
-                override fun begin(lease: CarPlayHostMediaLease) = manager.beginCarPlayHostMedia(lease)
+                override fun begin(lease: CarPlayHostMediaLease) {
+                    // The coordinator invokes begin on its owner worker, outside any media lock.
+                    val saved = try { runBlocking { withTimeoutOrNull(1_500L) { preferences.effectiveCarPlaySettings.first() } } }
+                    catch (_: java.io.IOException) { null }
+                    lease.freezePlayingStatus(saved?.let { it.hideCarPlayPlayingStatus && !it.useCarBluetoothAudio } == true)
+                    manager.beginCarPlayHostMedia(lease)
+                }
                 override fun finish(lease: CarPlayHostMediaLease) = manager.finishCarPlayHostMedia(lease)
             }
         }

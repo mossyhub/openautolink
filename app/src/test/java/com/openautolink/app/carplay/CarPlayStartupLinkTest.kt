@@ -157,6 +157,35 @@ class CarPlayStartupLinkTest {
         } finally { attempt.cancelAndJoin() }
     }
 
+    @Test fun debtDrainNeverUsesASizeBasedSnapshotAndBlocksRemainingEntries() {
+        val live = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>().apply { add(1) }
+        val debt = object : AbstractSet<Int>() {
+            override val size: Int get() = error("Concurrent drain must not snapshot a size")
+            override fun iterator() = live.iterator()
+            override fun isEmpty() = live.isEmpty()
+        }
+        assertFalse(retireCarPlayStartupDebt(debt) { false })
+        assertFalse(retireCarPlayStartupDebt(debt) { true })
+        assertTrue(retireCarPlayStartupDebt(debt) { live.remove(it) })
+        assertTrue(debt.isEmpty())
+    }
+
+    @Test fun failedOwnedCloseBlocksDebtDrainUntilExactSocketRetires() = runBlocking {
+        val f = StartupLinkFixture()
+        val link = checkNotNull(f.open())
+        try {
+            every { f.socket.close() } throws IOException("fixture close failure")
+            link.close()
+            assertFalse(CarPlayStartupLink.retirePending())
+            every { f.socket.close() } answers { Unit }
+            assertTrue(CarPlayStartupLink.retirePending())
+            assertTrue(CarPlayStartupLink.retirePending())
+        } finally {
+            every { f.socket.close() } answers { Unit }
+            link.close()
+        }
+    }
+
     @Test fun failedConnectClosesWithoutAPreparedReceipt() = runBlocking {
         val f = StartupLinkFixture()
         every { f.socket.connect() } throws IOException("fixture failure")
@@ -221,11 +250,130 @@ class CarPlayStartupLinkTest {
         verify(exactly = 0) { f.device.createRfcommSocketToServiceRecord(any()) }
         verify(exactly = 0) { f.socket.connect() }
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun preparationTimeoutDuringSocketCreationDoesNotDialTheNextPeer() = runTest {
+        val f = StartupLinkFixture()
+        val next = StartupLinkFixture("AA:BB:CC:DD:EE:11", f.adapter)
+        val creating = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        every { f.device.createRfcommSocketToServiceRecord(StartupLinkFixture.UUID) } answers {
+            creating.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            f.socket
+        }
+        every { f.socket.close() } answers { closed.countDown() }
+        val attempt = async(start = CoroutineStart.UNDISPATCHED) {
+            CarPlayStartupLink.openFirst(f.context, listOf(f.address, next.address),
+                connectTimeoutMs = 1_000, elapsedRealtime = f.now::get) { true }
+        }
+        try {
+            assertTrue(creating.await(5, TimeUnit.SECONDS))
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertNull(attempt.await())
+            verify(exactly = 0) { next.device.createRfcommSocketToServiceRecord(any()) }
+        } finally {
+            release.countDown()
+            attempt.cancelAndJoin()
+            assertTrue(closed.await(5, TimeUnit.SECONDS))
+        }
+        verify(exactly = 0) { f.socket.connect() }
+        verify(exactly = 1) { f.socket.close() }
+    }
+
+    @Test fun failedSocketRetirementStopsPreparationBeforeNextCandidate() = runBlocking {
+        val f = StartupLinkFixture()
+        val next = StartupLinkFixture("AA:BB:CC:DD:EE:11", f.adapter)
+        every { f.socket.connect() } throws IOException("connect failed")
+        every { f.socket.close() } throws IOException("close failed")
+        try {
+            assertNull(f.openFirst(next))
+            verify(exactly = 1) { f.socket.close() }
+            verify(exactly = 0) { next.device.createRfcommSocketToServiceRecord(any()) }
+        } finally {
+            every { f.socket.close() } returns Unit
+            requireNotNull(next.open()).close() // Retire the exact retained debt before reuse.
+        }
+        verify(exactly = 2) { f.socket.close() }
+    }
+
+    @Test fun deniedPeerDoesNotReachDeviceLookupAndAnAllowedPeerCanPrepare() = runBlocking {
+        val f = StartupLinkFixture()
+        val next = StartupLinkFixture("AA:BB:CC:DD:EE:11", f.adapter)
+        requireNotNull(f.openFirst(next, peerAllowed = { it == next.address })).use { link ->
+            assertEquals(next.address, link.peerAddress)
+            verify(exactly = 0) { f.adapter.getRemoteDevice(f.address) }
+            verify(exactly = 1) { next.socket.connect() }
+        }
+    }
+
+    @Test fun peerRevokedDuringSocketCreationIsClosedWithoutConnectBeforeTryingNext() = runBlocking {
+        val f = StartupLinkFixture()
+        val next = StartupLinkFixture("AA:BB:CC:DD:EE:11", f.adapter)
+        val allowed = AtomicBoolean(true)
+        val closed = AtomicBoolean()
+        every { f.device.createRfcommSocketToServiceRecord(StartupLinkFixture.UUID) } answers {
+            allowed.set(false)
+            f.socket
+        }
+        every { f.socket.close() } answers { closed.set(true) }
+        every { next.socket.connect() } answers { assertTrue(closed.get()) }
+        requireNotNull(f.openFirst(next, peerAllowed = { it != f.address || allowed.get() })).use { link ->
+            assertEquals(next.address, link.peerAddress)
+            verify(exactly = 0) { f.socket.connect() }
+        }
+    }
+
+    @Test fun peerRevokedDuringConnectCannotPublish() = runBlocking {
+        val f = StartupLinkFixture()
+        val next = StartupLinkFixture("AA:BB:CC:DD:EE:11", f.adapter)
+        val allowed = AtomicBoolean(true)
+        every { f.socket.connect() } answers { allowed.set(false) }
+        requireNotNull(f.openFirst(next, peerAllowed = { it != f.address || allowed.get() })).use { link ->
+            assertEquals(next.address, link.peerAddress)
+            verify(exactly = 1) { f.socket.close() }
+        }
+    }
+
+    @Test fun publishedLinkRechecksExactPeerAdmissionBeforeTransfer() = runBlocking {
+        val f = StartupLinkFixture()
+        val allowed = AtomicBoolean(true)
+        requireNotNull(f.openFirst(peerAllowed = { allowed.get() })).use { link ->
+            allowed.set(false)
+            assertNull(link.take(f.device))
+            verify(exactly = 1) { f.socket.close() }
+        }
+    }
+
+    @Test fun overallPreparationBudgetStopsBeforeASecondCandidateIsDialed() = runBlocking {
+        val f = StartupLinkFixture()
+        val secondAddress = "AA:BB:CC:DD:EE:11"
+        val second = mockk<BluetoothDevice>()
+        every { f.socket.connect() } answers {
+            f.now.addAndGet(5_001)
+            throw IOException("first candidate absent")
+        }
+        val opened = CarPlayStartupLink.openFirst(
+            f.context,
+            listOf(StartupLinkFixture.ADDRESS, secondAddress),
+            connectTimeoutMs = 8_000,
+            overallBudgetMs = 5_000,
+            elapsedRealtime = f.now::get,
+        ) { true }
+        assertNull(opened)
+        verify(exactly = 1) { f.adapter.getRemoteDevice(StartupLinkFixture.ADDRESS) }
+        verify(exactly = 0) { f.adapter.getRemoteDevice(secondAddress) }
+        verify(exactly = 0) { second.createRfcommSocketToServiceRecord(any()) }
+    }
 }
 
-internal class StartupLinkFixture {
+internal class StartupLinkFixture(
+    val address: String = ADDRESS,
+    val adapter: BluetoothAdapter = mockk(),
+) {
     val context = mockk<Context>()
-    val adapter = mockk<BluetoothAdapter>()
     val device = mockk<BluetoothDevice>()
     val socket = mockk<BluetoothSocket>()
     val now = AtomicLong(10000L)
@@ -236,8 +384,9 @@ internal class StartupLinkFixture {
         every { context.getSystemService(BluetoothManager::class.java) } returns manager
         every { manager.adapter } returns adapter
         every { adapter.isEnabled } returns true
-        every { adapter.getRemoteDevice(ADDRESS) } returns device
-        every { device.address } returns ADDRESS
+        every { adapter.cancelDiscovery() } returns true
+        every { adapter.getRemoteDevice(address) } returns device
+        every { device.address } returns address
         every { device.bondState } returns BluetoothDevice.BOND_BONDED
         every { device.createRfcommSocketToServiceRecord(UUID) } returns socket
         every { socket.connect() } returns Unit
@@ -249,7 +398,11 @@ internal class StartupLinkFixture {
         readyLifetimeMs: Long = LIFETIME_MS,
         connectTimeoutMs: Long = 5000,
         isCurrent: () -> Boolean = { true },
-    ) = CarPlayStartupLink.open(context, ADDRESS, now::get, readyLifetimeMs, connectTimeoutMs, isCurrent)
+    ) = CarPlayStartupLink.open(context, address, now::get, readyLifetimeMs, connectTimeoutMs, isCurrent)
+
+    suspend fun openFirst(vararg next: StartupLinkFixture, peerAllowed: (String) -> Boolean = { true }) =
+        CarPlayStartupLink.openFirst(context, listOf(address) + next.map { it.address },
+            elapsedRealtime = now::get, peerAllowed = peerAllowed) { true }
 
     companion object {
         const val ADDRESS = "AA:BB:CC:DD:EE:10"

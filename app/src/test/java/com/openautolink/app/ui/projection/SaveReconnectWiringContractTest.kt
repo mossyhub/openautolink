@@ -82,6 +82,130 @@ class SaveReconnectWiringContractTest {
         assertFalse(both.contains("connectForExplicitReconnect("))
     }
 
+    @Test fun menuReconnectRecoversTheActiveProjectionWithoutOpeningGmPhoneSelection() {
+        val nav = source("ui/navigation/AppNavHost.kt")
+        val reconnect = nav.substringAfter("internal fun rememberProductionProjectionReconnectAction(")
+            .substringBefore("/** Production route:")
+        assertTrue(reconnect.contains("projectionViewModel.reconnectCurrentProjection(settingsViewModel::saveAndReconnect)"))
+        assertFalse(reconnect.contains("VehiclePhoneSettingsLauncher"))
+        val screen = source("ui/projection/ProjectionScreen.kt")
+        val layer = screen.substringAfter("CarPlayProjectionLayer(").substringBefore("onSwitchPhone =")
+        assertTrue(layer.contains("onReconnect = reconnectCarPlayFromMenu"))
+        val vm = source("ui/projection/ProjectionViewModel.kt")
+        val dispatch = vm.substringAfter("fun reconnectCurrentProjection(").substringBefore("fun reconnectCarPlay()")
+        val live = dispatch.indexOf("hasAdmittedAndroidAuto()")
+        val failure = dispatch.indexOf("_carPlayState.value.failure != null")
+        assertTrue("Actual AA must win over retained CarPlay failure", live >= 0 && failure > live)
+        assertTrue(dispatch.contains("reconnectOwnedUsbCarPlay("))
+        assertTrue(dispatch.contains("requestWirelessCarPlayReconnect("))
+        assertFalse(dispatch.contains("reconnectGmSelectedPhone("))
+    }
+
+    @Test fun parkedAndroidAutoSwitchRearmsCarPlayAfterReturningWithoutAnOemReceipt() {
+        val vm = source("ui/projection/ProjectionViewModel.kt")
+        val switch = vm.substringAfter("fun switchViaVehiclePhones(").substringBefore("private fun gmPhoneHandoffBlocked()")
+        assertTrue("Only a successful settings launch can arm the foreground retry",
+            switch.contains("if (openPhoneSettings()) {") && switch.contains("launchForeground = foreground"))
+        assertTrue("Android Auto stays available while waiting for the external chooser",
+            switch.contains("restoreNormalProjection(prepareWirelessCarPlay = launchForeground == null && reverseHold == null)"))
+        val fallback = switch.substringAfter("private suspend fun resumeParkedCarPlaySwitch(", "")
+        assertTrue("A resumed Activity after the chooser, not the initial launch, permits retry",
+            fallback.contains("foreground != launchForeground"))
+        assertTrue("Without a usable OEM receipt, reuse the normal idle-owner candidate queue",
+            fallback.contains("queueWirelessCarPlay(saved, quietStartupFailure = true, stillRequested = stillRequested)"))
+        assertTrue("An exact or overlapping live OEM report must not be treated as no report",
+            fallback.contains("selectionForProjection()?.hasConnectedPeers"))
+        assertTrue("Old owners must not be interrupted", fallback.contains("!AaWirelessBtControl.handshakeInFlight"))
+        assertFalse(fallback.contains("connectForExplicitReconnect"))
+    }
+
+    @Test fun reverseParkedSwitchKeepsAndroidAutoListeningAndKeepsItsRecoveryActionReachable() {
+        val vm = source("ui/projection/ProjectionViewModel.kt")
+        val switch = vm.substringAfter("fun switchViaVehiclePhones(").substringBefore("private fun gmPhoneHandoffBlocked()")
+        assertTrue("Only after a successful chooser launch, protect the Android Auto listening opportunity",
+            switch.indexOf("if (openPhoneSettings()) {") in 0 until switch.indexOf("holdCarPlayForAndroidAuto"))
+        assertTrue(switch.contains("restoreNormalProjection(prepareWirelessCarPlay = launchForeground == null && reverseHold == null)"))
+        assertTrue(vm.contains("driveChoice.blocksCarPlayReclaim(epoch, SystemClock.elapsedRealtime())"))
+        val recovery = source("ui/projection/ProjectionScreen.kt").substringAfter("if (carPlayState.selected) {")
+            .substringBefore("// Effective system inset")
+        assertTrue("The CarPlay-only early return must still offer Android Auto recovery",
+            recovery.contains("onAndroidAuto = (viewModel::selectWirelessAndroidAuto)"))
+    }
+
+    @Test fun ignitionDoesNotConsumeItsRetryUntilQueuedPreparationIsAdopted() {
+        val vm = source("ui/projection/ProjectionViewModel.kt")
+        val wake = vm.substringAfter("private suspend fun restartCarPlayAfterIgnition(")
+            .substringBefore("private fun cancelCarPlayWakeRestart(")
+        val mutex = wake.indexOf("val accepted = usbDispatchMutex.withLock")
+        val settled = wake.indexOf("adopted = preparation?.await() ?: true")
+        val accepted = wake.indexOf("if (adopted) return@withTimeoutOrNull true")
+        assertTrue("Await the real adoption result outside the USB/power handoff mutex",
+            mutex >= 0 && settled > mutex && accepted > settled)
+        assertTrue(wake.contains("onPreparationComplete = { preparation.complete(it) }"))
+        assertFalse(wake.contains("adopted && enabledAa -> \"candidate-queued\""))
+        val queue = vm.substringAfter("private fun queueWirelessCarPlay(").substringBefore("private val _carPlayStartupGuidance")
+        assertTrue(queue.contains("onPreparationComplete(admitted)"))
+        assertTrue(queue.indexOf("preparedCarPlayJob.compareAndSet(job, null)") < queue.indexOf("onPreparationComplete(admitted)"))
+    }
+
+    @Test fun audioUsesTheSharedSettingsSaveActionAndShowsItsErrors() {
+        val settings = source("ui/settings/SettingsScreen.kt")
+        assertFalse("Audio must not hide the shared Save changes button",
+            settings.contains("showSave = selectedTab != SettingsTab.AUDIO"))
+        assertFalse(settings.contains("selectedTab != SettingsTab.AUDIO && applyError.isNotEmpty()"))
+        val vm = source("ui/settings/SettingsViewModel.kt")
+        val save = vm.substringAfter("suspend fun commitSettings(").substringBefore("val carPlaySaved")
+        assertTrue("Save waits for already queued audio persistence before reconnect", save.contains("audioMutation.withLock"))
+    }
+
+    @Test fun everyWirelessCandidateCarriesItsOwnAdmissionRatherThanTheFirstLinkIdentity() {
+        val vm = source("ui/projection/ProjectionViewModel.kt")
+        val queue = vm.substringAfter("private fun queueWirelessCarPlay(").substringBefore("private val _carPlayStartupGuidance")
+        assertTrue(queue.contains("requiredPeer?.let(::listOf) ?: automaticCarPlayPhoneCandidates(saved)"))
+        assertTrue(queue.contains("peerAllowed = ::peerAllowed, isCurrent = ::live"))
+        assertTrue(queue.contains("stillRequested = ::live"))
+        val factory = vm.substringAfter("private fun createProjectionCarPlayRuntime(").substringBefore("fun reconnectCurrentProjection(")
+        val peerCheck = factory.substringAfter("wirelessPeerStartAdmission = { address ->", "").substringBefore("})")
+        assertTrue(peerCheck.contains("allowsSwitchPeer(WirelessDriveChoice.Phone.CARPLAY, address)"))
+        assertTrue(peerCheck.contains("additionalPeerAdmission(address) && carPlayPeerBonded(address)"))
+        val gm = vm.substringAfter("private suspend fun applyGmPhoneHandoff(").substringBefore("private suspend fun applyGmReturnToAndroidAuto()")
+        val exactReceiptQueue = gm.substringAfter("queueWirelessCarPlay(saved, requiredPeer = peer.address) {", "")
+            .substringBefore("}) gmLastCarPlayRevision")
+        assertTrue(exactReceiptQueue.contains("current() && routeEnabled() && source.stillBonded(peer.address)"))
+        assertTrue(gm.contains("if (cp.selected) return"))
+        assertFalse(vm.contains("onPhoneReady ="))
+        assertFalse(vm.contains("carPlayBluetoothAddress"))
+        assertFalse(vm.contains("rememberCarPlayPhoneSuccess("))
+    }
+
+    @Test fun ownedUsbReconnectReoffersOnlyItsExactAttachmentWithoutRestoringNormalProjection() {
+        val vm = source("ui/projection/ProjectionViewModel.kt")
+        val retry = vm.substringAfter("private fun reconnectOwnedUsbCarPlay(")
+            .substringBefore("internal fun captureWirelessCarPlayMenuReconnect(")
+        val retire = retry.indexOf("carPlayCoordinator.returnFromOwnerReceipt(carPlay, ::mayRetire)")
+        val attachment = retry.indexOf("manager.pendingDevice(generation)?.let(::sameAttachment)")
+        val admit = retry.indexOf("acceptUsbHotPlugLocked(generation, automatic = false)")
+        assertTrue(retire >= 0 && attachment > retire && admit > attachment)
+        assertTrue(retry.contains("usbOverrideGeneration == wired.generation"))
+        assertTrue(retry.contains("aaOwnerIsCurrent(aa) && attached()"))
+        assertTrue(retry.contains("if (pickerReceipt == null) exactUsbSerial(wired.device) ?: return@withLock"))
+        assertFalse(retry.contains("restoreNormalProjection("))
+        assertFalse(retry.contains("retryCandidates("))
+        assertFalse(retry.contains("effectiveDirectTransport"))
+    }
+
+    @Test fun ignitionLaunchUsesAnOffEdgeReceiptAndChecksItAtTheActualStart() {
+        val vm = source("ui/projection/ProjectionViewModel.kt")
+        val collect = vm.substringAfter("private suspend fun collectCarPlayIgnition()")
+            .substringBefore("private suspend fun restartCarPlayAfterIgnition(")
+        assertTrue(collect.contains("val drive = offDrive"))
+        assertTrue(collect.contains("ignition.gmProjectionEpoch().permits(drive)"))
+        assertTrue(collect.contains("launch = { restoreMainActivityAfterIgnition(::driveStillRunning) }"))
+        val launch = vm.substringAfter("private fun restoreMainActivityAfterIgnition(")
+            .substringBefore("private suspend fun collectCarPlayIgnition()")
+        assertTrue(launch.contains("if (!driveStillRunning()) return\n        runCatching { app.startActivity(launch) }"))
+    }
+
     @Test fun globalSaveDoesNotReuseSelectedOnlyOverlayReconnect() {
         val nav = source("ui/navigation/AppNavHost.kt")
         val save = nav.substringAfter("internal fun rememberProductionSettingsSaveAction(")

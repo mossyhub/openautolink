@@ -92,10 +92,13 @@ private fun CarPlayRecoveryPanel(
     onRetry: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onAndroidAuto: (() -> Unit)? = null,
 ) {
-    PhoneConnectionPanel("Connect your iPhone", guidance,
+    PhoneConnectionPanel(if (onAndroidAuto == null) "Connect your iPhone" else "Connect a phone", guidance,
         primary = if (enabled) PhoneConnectionAction("Connect CarPlay", onRetry) else null,
-        additional = listOf(PhoneConnectionAction("Connection settings", onSettings)),
+        additional = listOfNotNull(
+            onAndroidAuto?.let { PhoneConnectionAction("Connect Android Auto", it) },
+            PhoneConnectionAction("Connection settings", onSettings)),
         modifier = modifier.testTag("carPlayRetry"))
 }
 
@@ -229,19 +232,36 @@ fun ProjectionScreen(
             android.Manifest.permission.ACCESS_FINE_LOCATION)
     }
     var pendingIphonePermission by remember { mutableStateOf<SavedIphoneConnectionRequest?>(null) }
+    var pendingMenuIphonePermission by remember { mutableStateOf<(() -> Unit)?>(null) }
     val savedIphonePermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         val request = pendingIphonePermission
+        val reconnect = pendingMenuIphonePermission
         pendingIphonePermission = null
-        if (request != null && carPlayPermissions.all { grants[it] == true }) {
-            viewModel.completeSavedIphoneConnection(request)
+        pendingMenuIphonePermission = null
+        if (carPlayPermissions.all { grants[it] == true }) {
+            if (request != null) viewModel.completeSavedIphoneConnection(request)
+            else reconnect?.invoke()
         }
     }
     val connectSavedIphone: () -> Unit = {
-        if (pendingIphonePermission == null) {
+        if (pendingIphonePermission == null && pendingMenuIphonePermission == null) {
             viewModel.beginExplicitWirelessIphoneConnection()?.let { request ->
                 pendingIphonePermission = request
+                savedIphonePermissionLauncher.launch(carPlayPermissions)
+            }
+        }
+    }
+    val permissionContext = androidx.compose.ui.platform.LocalContext.current
+    val reconnectCarPlayFromMenu: () -> Unit = {
+        if (viewModel.usbOwnsProjection() || carPlayPermissions.all {
+                permissionContext.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            }) {
+            onReconnect()
+        } else if (pendingIphonePermission == null && pendingMenuIphonePermission == null) {
+            viewModel.captureWirelessCarPlayMenuReconnect()?.let { resume ->
+                pendingMenuIphonePermission = resume
                 savedIphonePermissionLauncher.launch(carPlayPermissions)
             }
         }
@@ -369,11 +389,12 @@ fun ProjectionScreen(
     }
 
 
+    val androidAutoWirelessWaiting = uiState.androidAutoEnabled && directTransport != "usb" && !isCarHotspotMode
     if (carPlayState.selected) {
         ProjectionViewport(uiState.displayMode) {
             CarPlayProjectionLayer(
                 viewModel = viewModel, state = carPlayState, enabled = carPlayEnabled, controls = uiState,
-                onReconnect = if (savedWirelessIphoneAvailable) connectSavedIphone else onReconnect,
+                onReconnect = reconnectCarPlayFromMenu,
                 onSwitchPhone = switchPhone,
                 showSettings = showSettings, showDiagnostics = showDiagnostics,
                 onSettings = { showSettings = true },
@@ -405,6 +426,8 @@ fun ProjectionScreen(
                     onRetry = connectSavedIphone,
                     onSettings = { showSettings = true },
                     modifier = Modifier.align(Alignment.Center),
+                    onAndroidAuto = (viewModel::selectWirelessAndroidAuto)
+                        .takeIf { androidAutoWirelessWaiting && viewModel.canSwitchWirelessPhone() },
                 )
             }
         }
@@ -704,7 +727,6 @@ fun ProjectionScreen(
                     Modifier.align(Alignment.TopEnd))
         }
         // Setup/retry is secondary recovery UI, not the normal startup mechanism.
-        val androidAutoWirelessWaiting = uiState.androidAutoEnabled && directTransport != "usb" && !isCarHotspotMode
         if (settingsSaveMessage == null &&
             (uiState.showWirelessStartupChoice || viewModel.isGmPhoneWaiting(carPlayStartupGuidance) ||
                 androidAutoWirelessWaiting && !uiState.preparingWirelessCarPlay) &&

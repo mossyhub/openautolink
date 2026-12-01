@@ -68,11 +68,13 @@ class CarPlaySettingsUiPolicyTest {
             "availableDisplays.any { profile -> profile.resolution == resolution }", "true")) }
     }
 
-    @Test fun connectionUsesSystemBluetoothAndKeepsAuthenticationInAdvanced() {
+    @Test fun connectionUsesSystemBluetoothWithoutAnOalPhonePicker() {
         val ui = source()
         assertTrue(ui.contains("Text(\"Bluetooth settings\")"))
-        assertFalse(ui.contains("Text(\"Pair a phone\")"))
-        assertTrue(ui.contains("No extra OAL pairing is needed."))
+        assertTrue(ui.contains("Pair permitted iPhones once"))
+        assertFalse(ui.contains("testTag(\"carPlayPhone\")"))
+        assertFalse(ui.contains("Select a paired iPhone"))
+        assertFalse(Regex("updateCarPlayDraft \\{ it\\.copy\\(phoneAddress\\s*=").containsMatchIn(ui))
         val essentials = ui.substringAfter("internal fun CarPlayConnectionEssentials(").substringBefore("internal fun ConnectionBluetoothSettings(")
         assertFalse(essentials.contains("CarPlayAuthenticationRecovery("))
         val advanced = ui.substringAfter("internal fun CarPlayConnectionAdvanced(").substringBefore("private fun CarPlayReceiverAddress(")
@@ -99,12 +101,12 @@ class CarPlaySettingsUiPolicyTest {
         assertFalse(ui.contains("another AP client could race first enrollment."))
     }
 
-    @Test fun phonePickerDisambiguatesIdenticalNamesAndStagesTheExactAddress() {
-        val picker = source().substringAfter("DropdownMenu(expanded = phoneMenu").substringBefore("if (draft.phoneAddress.isNotBlank()")
-        assertTrue(picker.contains("(duplicateNames[phone.name] ?: 0) > 1"))
-        assertTrue(picker.contains("\"\$name · \${phone.address}\" else name"))
-        assertTrue(picker.contains("it.copy(phoneAddress = phone.address)"))
-        assertTrue(picker.contains("enabled = enabled"))
+    @Test fun phonePickerContractIsRetiredWithoutWeakeningExactRuntimeAddressing() {
+        val ui = source()
+        assertFalse(ui.contains("DropdownMenu(expanded = phoneMenu"))
+        assertFalse(ui.contains("testTag(\"carPlayPhone\")"))
+        assertFalse(ui.contains("copy(phoneAddress = phone.address)"))
+        assertTrue(ui.contains("Pair permitted iPhones once"))
     }
 
     private fun assertResolutionWiring(ui: String) {

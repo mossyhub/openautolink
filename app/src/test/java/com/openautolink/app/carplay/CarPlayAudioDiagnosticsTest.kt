@@ -139,7 +139,9 @@ class CarPlayAudioDiagnosticsTest {
             "carplay-route publication=returned active=true instruction=ready transition=change",
             "carplay-nav kind=lifecycle parsed=1 failed=0 result=cleared state=unknown current=absent cached=false publishable=false transition=clear reason=expired",
             "media stage=media-command-ingress command=STOP controller=car-service sequence=1 elapsedMs=10",
-            "media stage=media-command-ingress command=STOP controller=car-service sequence=2 elapsedMs=10")
+            "media stage=media-command-ingress command=STOP controller=car-service sequence=2 elapsedMs=10",
+            "media stage=media-command-policy applied=block-native-carplay-play-pause",
+            "media stage=media-command-suppressed command=STOP controller=oem sequence=3 elapsedMs=10 receipt=1 capped=false")
         assertEquals("all finite schemas must survive",receipts,receipts.filter { sanitize(7,it)!=null })
         val lines=mutableListOf<String>()
         val reporter=CarPlayAudioDiagnosticReporter(7,System::nanoTime,lines::add)
@@ -159,7 +161,8 @@ class CarPlayAudioDiagnosticsTest {
             receipts[13].replace("instruction=loading","instruction=private"),
             receipts[13].replace("transition=start","transition=private"),
             receipts[16].replace("reason=expired","reason=private"),
-            "media stage=media-command-ingress command=STOP controller=private"
+            "media stage=media-command-ingress command=STOP controller=private",
+            "media stage=media-command-suppressed command=NEXT controller=oem sequence=3 elapsedMs=10 receipt=1 capped=false"
         ).forEach { assertNull(it,sanitize(7,it)) }
         val folder=java.nio.file.Files.createTempDirectory(java.nio.file.Path.of(System.getProperty("java.io.tmpdir")),"bt-audio-export").toFile()
         try {
