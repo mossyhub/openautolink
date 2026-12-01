@@ -275,7 +275,7 @@ While parked, pair your iPhone in the car’s **Bluetooth settings**, then join 
 > [!WARNING]
 > **Music can pause repeatedly on wireless CarPlay** when the iPhone is also connected to the car for Bluetooth media. On the car hotspot, use **Settings → Audio → CarPlay**: set **Car hotspot audio → Bluetooth media fallback** and **CarPlay calls → Call handling → Car Bluetooth**. Enable **Media audio** and **Phone calls** for the iPhone in the car’s Bluetooth settings, select **Bluetooth** in vehicle Audio, then reconnect CarPlay while parked.
 >
-> Bluetooth fallback disables CarPlay’s audio and microphone and does not give you independent music and navigation volume. If you want separate CarPlay audio channels, use [USB CarPlay](#usb-1) with the iPhone unpaired from the car’s Bluetooth.
+> **CarPlay stays on screen, but sound plays through your car’s Bluetooth instead.** With both Bluetooth options selected, the car handles music and calls. Music and navigation share the same volume control. If you want separate volume controls, use [wired USB CarPlay](#usb-1) with the iPhone unpaired from the car’s Bluetooth.
 >
 > **This is the current workaround.** OAL is still testing ways to keep wireless CarPlay audio playing without losing separate music and navigation volume. Check the [release notes](https://github.com/mossyhub/openautolink/releases) and this guide when you update; the recommended setup may change.
 

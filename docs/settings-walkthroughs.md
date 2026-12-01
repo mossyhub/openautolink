@@ -99,7 +99,7 @@ Open **Display → Shared**. New installations start with **System UI visible**;
 2. Under **CarPlay calls → Call handling**, select **Car Bluetooth**. These two choices save automatically.
 3. In the car’s Bluetooth settings for the iPhone, enable **Media audio** and **Phone calls**. Select **Bluetooth** in the vehicle’s **Audio** app and reconnect CarPlay to apply the new media route.
 
-Bluetooth fallback disables CarPlay audio and its microphone; it does not preserve independent music and navigation volume. For separate audio channels, follow the [USB CarPlay setup](../README.md#usb-1) and leave the iPhone unpaired from the car’s Bluetooth. **Settings → Connection → USB only → Save changes** also prevents OAL from starting wireless projection.
+**CarPlay stays on screen, but sound plays through your car’s Bluetooth instead.** With both Bluetooth options selected, the car handles music and calls. Music and navigation share the same volume control. For separate volume controls, follow the [wired USB CarPlay setup](../README.md#usb-1) and leave the iPhone unpaired from the car’s Bluetooth. **Settings → Connection → USB only → Save changes** also prevents OAL from starting wireless projection.
 
 **This is the current workaround.** OAL is still testing ways to keep wireless CarPlay audio playing without losing separate music and navigation volume. Check the [release notes](https://github.com/mossyhub/openautolink/releases) and this guide when you update; the recommended setup may change.
 
