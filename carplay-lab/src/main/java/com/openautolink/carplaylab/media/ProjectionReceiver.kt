@@ -211,6 +211,16 @@ class ProjectionReceiver(
     private val runtimeMetadata = ConcurrentHashMap<AirPlaySession, com.openautolink.carplaylab.metadata.RuntimeMetadataLink>()
     @Volatile private var runtimeOwner: AirPlaySession? = null
     @Volatile private var active: AirPlaySession? = null
+    /** Opaque, receiver-local proof. Never use it to authorize accessory features or Bluetooth selection. */
+    fun renderedWirelessProjectionOwner(requireAccessoryReady: Boolean = false): Any? {
+        if (wired || closed.get() || admissionRevoked.get()) return null
+        val session = active ?: return null
+        return session.takeIf {
+            it.controlAuthenticated && it.hasRenderedPrimaryFrame && !it.isClosed &&
+                it in sessions && engine.owns(it) && active === it && !closed.get() && !admissionRevoked.get() &&
+                (!requireAccessoryReady || (runtimeOwner === it && runtimeReady))
+        }
+    }
     @Volatile var bluetoothHandoffRequested: Boolean = false
         private set
     @Volatile var runtimeReady: Boolean = false
@@ -392,7 +402,10 @@ class ProjectionReceiver(
             }
     private val engine = CarPlayMediaEngine(mediaSink, microphoneEnabled = microphoneCapability.available,
         onDiagnostic = { session, message ->
-            if (!closed.get() && !admissionRevoked.get() && session in sessions) status(message)
+            if (!closed.get() && !admissionRevoked.get() && session in sessions) {
+                val stage = Iap2TunnelMilestone.fromReceipt(message)
+                if (stage != null) reportTunnelMilestone(stage) else status(message)
+            }
         }).apply {
         if (!wired) setRuntimeTunnelHandler(::startRuntime)
     }
@@ -647,6 +660,7 @@ class ProjectionReceiver(
                 var incoming: com.openautolink.carplaylab.telecom.ManagedIncomingBridge? = null
                 var failureStage = RuntimeControlFailureStage.IDENTIFICATION
                 try {
+                    if (!wired) reportTunnelMilestone(Iap2TunnelMilestone.RUNTIME_STARTED)
                     metadata = runtimeMetadataFactory?.invoke(session, { message ->
                         if (message.startsWith("media stage=media-command-ingress ") ||
                             message.startsWith("carplay-bt ") || message.startsWith("media stage=bluetooth-")) {
@@ -673,6 +687,7 @@ class ProjectionReceiver(
                     if (!wired) {
                         Iap2IdentificationClient(channel) { base -> carData?.identification(base) ?: base }.identify(config, 30_000)
                         status("media stage=runtime-identification-accepted")
+                        reportTunnelMilestone(Iap2TunnelMilestone.IDENTIFICATION_PASSED)
                         failureStage = RuntimeControlFailureStage.AUTHENTICATION
                         Iap2MfiAuthenticationClient(mfi).run(channel, 30_000) // No raw progress callback.
                     }
@@ -681,6 +696,7 @@ class ProjectionReceiver(
                     metadata?.authenticate()
                     advanceWirelessStartup(WirelessStartup.READY)
                     runtimeReady = true
+                    if (!wired) reportTunnelMilestone(Iap2TunnelMilestone.AUTHENTICATED)
                     metadata?.mediaAvailability(currentMediaOwner(session))
                     incoming = telecomExperiment.authenticatedLink(
                         controlSender = { command, fence -> queuePhoneControl(session, command, fence) },
@@ -732,6 +748,11 @@ class ProjectionReceiver(
                 } catch (failure: Exception) {
                     if (!closed.get()) {
                         runtimeFailureStage = failureStage
+                        if (!wired) reportTunnelMilestone(when (failureStage) {
+                            RuntimeControlFailureStage.IDENTIFICATION -> Iap2TunnelMilestone.IDENTIFICATION_FAILED
+                            RuntimeControlFailureStage.AUTHENTICATION -> Iap2TunnelMilestone.AUTHENTICATION_FAILED
+                            RuntimeControlFailureStage.TRANSPORT -> Iap2TunnelMilestone.TRANSPORT_ENDED
+                        })
                         status("media stage=runtime-control-failed type=${failure.javaClass.simpleName}")
                         generateSequence<Throwable>(failure) { it.cause }.take(4).forEach { cause ->
                             val at = cause.stackTrace.take(3).joinToString("|") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
@@ -962,6 +983,12 @@ class ProjectionReceiver(
             }
         } catch (_: RejectedExecutionException) { status("media stage=touch-queue-unavailable") }
     }
+    private val tunnelMilestones = java.util.EnumSet.noneOf(Iap2TunnelMilestone::class.java)
+    private fun reportTunnelMilestone(stage: Iap2TunnelMilestone) {
+        // Bound additions to the existing off-thread status queue before the app's export filter.
+        if (synchronized(tunnelMilestones) { tunnelMilestones.add(stage) }) status(stage.receipt)
+    }
+
     private fun status(message: String) {
         enqueueStatus(message)
     }

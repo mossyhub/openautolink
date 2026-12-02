@@ -1,5 +1,7 @@
 package com.openautolink.app.carplay
 
+import com.shilapi.xcertplay.airplay.Iap2TunnelMilestone
+
 /** Pure fail-closed export boundary. Never forward arbitrary receiver text to diagnostic sinks. */
 object CarPlayAudioDiagnostics {
     const val MAX_INPUT_LENGTH = 384
@@ -98,7 +100,7 @@ object CarPlayAudioDiagnostics {
         "CarPlay receiver MFi authentication accepted · phone AirPlay trust pending",
         "CarPlay endpoint listening · awaiting real phone / render evidence",
         "CarPlay endpoint reply id=(17152|19980|19981|19982|19983|19984) result=sent",
-        "CarPlay bootstrap retired · authenticated wireless runtime retained; HFP unchanged",
+        "CarPlay bootstrap retired · authenticated (wireless runtime|AirPlay session) retained; HFP unchanged",
         "control discovery (started|stopped|failed code=[0-9]{1,10}|stop failed code=[0-9]{1,10})",
         "control (resolution unavailable|operation failed)",
         "control endpoint declined selectedPeer=$bool validPort=$bool",
@@ -223,6 +225,7 @@ object CarPlayAudioDiagnostics {
         if (session <= 0 || message.length > maximum) return null
         val receipt = accepted.matchEntire(message)
         val safe = if (receipt != null) "BENCH_DIAG streamAccepted type=${receipt.groupValues[1]}"
+            else if (Iap2TunnelMilestone.fromReceipt(message) != null) message
             else com.openautolink.carplaylab.telecom.NativeCallDiagnostics.sanitize(message)
                 ?: message.takeIf { candidate -> schemas.any { it.matches(candidate) } } ?: return null
         return "CARPLAY_AUDIO session=$session $safe".takeIf { it.length <= MAX_LINE_LENGTH }
@@ -242,6 +245,7 @@ class CarPlayAudioDiagnosticReporter(
     private var neighborReceipts = 0
     private var networkFirstFull = false
     private var apStartupReported = false
+    private val tunnelMilestones = java.util.EnumSet.noneOf(Iap2TunnelMilestone::class.java)
     private var displayScaleOffered = false
     private var videoStartupMask = 0
     private val videoTerminals = linkedSetOf<Pair<Int, Long>>() // Eight immutable stream-end slots; never evict startup.
@@ -258,6 +262,10 @@ class CarPlayAudioDiagnosticReporter(
 
     fun record(message: String) {
         val line = CarPlayAudioDiagnostics.sanitize(session, message) ?: return
+        Iap2TunnelMilestone.fromReceipt(message)?.let { milestone ->
+            if (synchronized(this) { tunnelMilestones.add(milestone) }) runCatching { sink(line) }
+            return
+        }
         // A noisy startup can fill the ordinary detail budget before its decisive outcome.
         if (message.startsWith("CarPlay network stage=ap-startup outcome=")) {
             val admitted = synchronized(this) {

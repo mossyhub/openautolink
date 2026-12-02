@@ -43,4 +43,26 @@ class CarPlayStartupDiagnosticsTest {
             assertNull(CarPlayAudioDiagnostics.sanitize(1,line.replace("123456789","1234567890123456789012345")))
         }
     }
+
+    @Test fun tunnelMilestonesSurviveAStatusFloodWithoutLeakingOrRepeating() {
+        val lines = mutableListOf<String>()
+        val reporter = CarPlayAudioDiagnosticReporter(1, { 0L }, { lines.add(it) })
+        repeat(CarPlayAudioDiagnosticReporter.MAX_EVENTS_PER_SECOND) {
+            reporter.record("CarPlay RFCOMM connected · authentication pending")
+        }
+        val prefix = "CarPlay iap2-tunnel stage="
+        val stages = listOf("setup-requested", "setup-rejected", "listener-bound", "setup-reply-sent",
+            "tcp-connected", "first-data", "runtime-started", "identification-passed", "authenticated",
+            "transport-ended", "identification-failed", "authentication-failed", "runtime-rejected",
+            "deadline-projection-retained", "deadline-no-projection")
+        for (stage in stages) {
+            val msg = prefix + stage
+            reporter.record(msg)
+            reporter.record(msg)
+            assertNull(CarPlayAudioDiagnostics.sanitize(1, "$msg peer=fe80::1"))
+            assertNull(CarPlayAudioDiagnostics.sanitize(1, "$msg seed=123"))
+        }
+        assertNull(CarPlayAudioDiagnostics.sanitize(1, prefix + "unexpected"))
+        assertEquals(stages.map { "CARPLAY_AUDIO session=1 $prefix$it" }, lines.filter { prefix in it })
+    }
 }

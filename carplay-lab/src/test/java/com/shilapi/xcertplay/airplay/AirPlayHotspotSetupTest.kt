@@ -78,6 +78,41 @@ class AirPlayHotspotSetupTest {
         exerciseAudioChoice(config())
     }
 
+    @Test fun reportsType130SetupRejectionReplyAndRealTcpAttachmentSeparately() {
+        val auxiliary = List(2) { ServerSocket(0, 2, local) }.let { sockets ->
+            try { sockets.map { it.localPort } } finally { sockets.forEach { it.close() } }
+        }
+        val timing = DatagramSocket(InetSocketAddress(local, 0)).use { it.localPort }
+        val receipts = ArrayBlockingQueue<String>(16)
+        val engine = CarPlayMediaEngine(object : MediaSink {}, onDiagnostic = { _, message ->
+            if (Iap2TunnelMilestone.fromReceipt(message) != null) receipts.add(message)
+        }).apply { setRuntimeTunnelHandler { _, _ -> true } }
+        fun expect(stage: Iap2TunnelMilestone) = assertEquals(stage.receipt, receipts.poll(2, TimeUnit.SECONDS))
+        withSession(auxiliary, listOf(timing), media = engine) { _, phone, secrets, _ ->
+            val command = Wire(phone, secrets.control)
+            command.send("SETUP")
+            command.readPlist()
+            val request = mapOf("type" to 130, "clientTypeUUID" to "E9459FD0-BCAD-4C45-820F-1E72447EF2F2")
+            command.send("SETUP", mapOf("streams" to listOf(request))) // Missing seed: no listener.
+            assertEquals(emptyList<Any>(), command.readPlist()["streams"])
+            expect(Iap2TunnelMilestone.SETUP_REQUESTED)
+            expect(Iap2TunnelMilestone.SETUP_REJECTED)
+            command.send("SETUP", mapOf("streams" to listOf(request + ("seed" to 130L))))
+            val row = (command.readPlist()["streams"] as List<*>).single() as Map<*, *>
+            val port = (row["dataPort"] as Number).toInt()
+            expect(Iap2TunnelMilestone.SETUP_REQUESTED)
+            expect(Iap2TunnelMilestone.LISTENER_BOUND)
+            expect(Iap2TunnelMilestone.SETUP_REPLY_SENT)
+            Socket().use { tunnel ->
+                tunnel.bind(InetSocketAddress(peer, 0))
+                tunnel.connect(InetSocketAddress(local, port), 2_000)
+                expect(Iap2TunnelMilestone.TCP_CONNECTED)
+                assertTrue("TCP by itself does not qualify iAP2 data or authentication", receipts.isEmpty())
+            }
+            expect(Iap2TunnelMilestone.TRANSPORT_ENDED)
+        }
+    }
+
     @Test fun disabledAudioDeclinesBufferedSetupEvenWhenBufferedAudioIsConfigured() {
         val media = object : AirPlayMediaHandler {
             override fun onBufferedAudio(session: AirPlaySession, stream: Map<String, Any?>): Map<String, Any?> =

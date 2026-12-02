@@ -655,17 +655,17 @@ class OalCarPlayRuntime internal constructor(
         } ?: status("CarPlay network stage=activation-skipped reason=trusted-control-peer-pending; phone initiation unverified")
         status("CarPlay endpoint listening · awaiting real phone / render evidence")
         connectionStage("runtime")
-        val readyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120)
+        val deadline = WirelessProjectionDeadline(System.nanoTime())
         var handoff = false
         var wasReady = false
         fun handOffBootstrap() {
             retireBootstrap(authenticated)
             handoff = true
-            status("CarPlay bootstrap retired · authenticated wireless runtime retained; HFP unchanged")
+            status("CarPlay bootstrap retired · authenticated AirPlay session retained; HFP unchanged")
         }
         while (!canceled.get()) {
             active()
-            if (!wasReady) admitSelectedPeer()
+            if (!wasReady && !deadline.retaining) admitSelectedPeer()
             projection.hotspotPortFailure?.let { failure ->
                 hotspotPortStatus(failure.diagnostic)
                 throw CarPlayConnectionFailure(CarPlayFailureKind.RUNTIME_TRANSPORT, network.manualPeer != null, failure)
@@ -679,18 +679,29 @@ class OalCarPlayRuntime internal constructor(
                 throw CarPlayConnectionFailure(kind, network.manualPeer != null)
             }
             if (projection.runtimeReady && !wasReady) {
+                if (deadline.retaining && !deadline.retains(projection.renderedWirelessProjectionOwner(requireAccessoryReady = true))) break
                 wasReady = true
                 recordApStartupOutcome()
             }
             if (wasReady && !projection.runtimeReady) break
-            if (!wasReady && System.nanoTime() > readyDeadline)
-                throw CarPlayConnectionFailure(CarPlayFailureKind.RUNTIME_STARTUP_TIMEOUT, network.manualPeer != null)
+            if (!wasReady) {
+                when (deadline.poll(System.nanoTime()) { projection.renderedWirelessProjectionOwner() }) {
+                    WirelessProjectionDeadline.Decision.WAIT -> Unit
+                    WirelessProjectionDeadline.Decision.RETAIN ->
+                        audioDiagnostics.record(com.shilapi.xcertplay.airplay.Iap2TunnelMilestone.DEADLINE_PROJECTION_RETAINED.receipt)
+                    WirelessProjectionDeadline.Decision.END -> break
+                    WirelessProjectionDeadline.Decision.TIMEOUT -> {
+                        audioDiagnostics.record(com.shilapi.xcertplay.airplay.Iap2TunnelMilestone.DEADLINE_NO_PROJECTION.receipt)
+                        throw CarPlayConnectionFailure(CarPlayFailureKind.RUNTIME_STARTUP_TIMEOUT, network.manualPeer != null)
+                    }
+                }
+            }
             if (!handoff && projection.runtimeReady && projection.bluetoothHandoffRequested) {
                 handOffBootstrap()
             }
             if (handoff) { Thread.sleep(100); continue }
             val frame = try { bootstrap.recv(1000) } catch (failure: java.io.IOException) {
-                if (!projection.runtimeReady) throw failure
+                if (!projection.runtimeReady && !deadline.retains(projection.renderedWirelessProjectionOwner())) throw failure
                 handOffBootstrap()
                 continue
             }
@@ -704,7 +715,9 @@ class OalCarPlayRuntime internal constructor(
                 if (response != null && selectedPeerStartsAllowed()) { bootstrap.send(response, 5000); status("CarPlay endpoint reply id=${frame.messageId} result=sent") }
             }
             if (bootstrap.isClosed) {
-                check(projection.runtimeReady) { "Bootstrap closed before wireless authentication" }
+                check(projection.runtimeReady || deadline.retains(projection.renderedWirelessProjectionOwner())) {
+                    "Bootstrap closed before wireless authentication"
+                }
                 handOffBootstrap()
             }
         }

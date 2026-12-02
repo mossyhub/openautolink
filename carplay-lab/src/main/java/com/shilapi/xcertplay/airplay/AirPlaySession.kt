@@ -164,8 +164,15 @@ class AirPlaySession @JvmOverloads constructor(
 
     internal fun logDebug(message: String) { if (message.startsWith("BENCH_DIAG ")) listener.onDebugLog(message) }
 
+    @Volatile internal var hasRenderedPrimaryFrame: Boolean = false
+        private set
+
     internal fun videoFrameRendered() {
-        if (!closed.get()) listener.onVideoFrameRendered(this)
+        if (!closed.get()) {
+            // The media engine calls this only from the current primary stream's render callback.
+            hasRenderedPrimaryFrame = true
+            listener.onVideoFrameRendered(this)
+        }
     }
 
     internal fun logTrace(message: String) = Unit
