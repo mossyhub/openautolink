@@ -38,6 +38,9 @@ class ScreenStream(private val key: ByteArray, private val onDiagnostic: (String
     private val frameCounter = AtomicLong(0)
     private var nalLengthSize = 4
     private val firstFrameLogged = AtomicBoolean(false)
+    private val rendered = AtomicBoolean(false)
+    internal fun markRendered(): Boolean = !closed.get() && rendered.compareAndSet(false, true)
+    internal fun hasRendered(): Boolean = !closed.get() && rendered.get()
     private val generation = generations.incrementAndGet()
     private val terminalLogged = AtomicBoolean(false)
     private fun terminal(cause: Throwable?, locallyClosed: Boolean = false) {

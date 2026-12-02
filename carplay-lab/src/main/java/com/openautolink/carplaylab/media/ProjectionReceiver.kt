@@ -216,8 +216,8 @@ class ProjectionReceiver(
         if (wired || closed.get() || admissionRevoked.get()) return null
         val session = active ?: return null
         return session.takeIf {
-            it.controlAuthenticated && it.hasRenderedPrimaryFrame && !it.isClosed &&
-                it in sessions && engine.owns(it) && active === it && !closed.get() && !admissionRevoked.get() &&
+            it.controlAuthenticated && it in sessions && engine.hasRenderedPrimary(it) &&
+                active === it && !closed.get() && !admissionRevoked.get() &&
                 (!requireAccessoryReady || (runtimeOwner === it && runtimeReady))
         }
     }

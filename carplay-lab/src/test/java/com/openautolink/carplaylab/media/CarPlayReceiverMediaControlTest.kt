@@ -42,16 +42,21 @@ class CarPlayReceiverMediaControlTest {
     }
     @Test fun renderedProjectionProofRequiresTheExactAuthenticatedMediaOwner() {
         val receiver = receiver(wired = false)
+        val engine = field(receiver, "engine").get(receiver) as com.shilapi.xcertplay.airplay.CarPlayMediaEngine
+        val sink = field(receiver, "sink").get(receiver)
         val session = mock(AirPlaySession::class.java)
-        val engine = field(receiver, "engine").get(receiver)
         @Suppress("UNCHECKED_CAST")
         val owner = field(engine, "owner").get(engine) as java.util.concurrent.atomic.AtomicReference<AirPlaySession?>
         try {
             admit(receiver, session)
             field(receiver, "runtimeReady").set(receiver, false)
-            owner.set(session)
+            `when`(session.sharedSecret).thenReturn(ByteArray(32))
+            `when`(session.acceptsScreenStream(110)).thenReturn(true)
+            assertNotNull(engine.onScreen(session, 110, mapOf("streamConnectionID" to 1L)))
             assertNull(receiver.renderedWirelessProjectionOwner())
-            `when`(session.hasRenderedPrimaryFrame).thenReturn(true)
+            @Suppress("UNCHECKED_CAST")
+            val callback = field(sink, "diagnostic").get(sink) as (String) -> Unit
+            callback("first frame rendered")
             `when`(session.controlAuthenticated).thenReturn(false)
             assertNull(receiver.renderedWirelessProjectionOwner())
             `when`(session.controlAuthenticated).thenReturn(true)
@@ -64,7 +69,37 @@ class CarPlayReceiverMediaControlTest {
             owner.set(session)
             receiver.revokePendingAdmission()
             assertNull(receiver.renderedWirelessProjectionOwner())
-        } finally { receiver.close(); assertTrue(receiver.awaitClosed(3000)) }
+        } finally { engine.onTeardown(session, 110); receiver.close(); assertTrue(receiver.awaitClosed(3000)) }
+    }
+    @Test fun deadlineProofDoesNotSurvivePrimaryReplacementOrTeardownOnTheSameSession() {
+        val receiver = receiver(wired = false)
+        val engine = field(receiver, "engine").get(receiver) as com.shilapi.xcertplay.airplay.CarPlayMediaEngine
+        val sink = field(receiver, "sink").get(receiver)
+        val session = spy(AirPlaySession(java.net.Socket(),
+            com.shilapi.xcertplay.airplay.AirPlayConfig("test", "test", "test", "950.7.1",
+                com.shilapi.xcertplay.airplay.AirPlayDisplayConfig(800, 480)),
+            com.shilapi.xcertplay.airplay.AirPlayIdentity.generate(), com.shilapi.xcertplay.airplay.PairingStore(), null,
+            object : com.shilapi.xcertplay.airplay.AirPlaySessionListener {}, engine))
+        @Suppress("UNCHECKED_CAST")
+        fun diagnostic() = field(sink, "diagnostic").get(sink) as (String) -> Unit
+        try {
+            doReturn(true).`when`(session).controlAuthenticated
+            doReturn(ByteArray(32)).`when`(session).sharedSecret
+            (field(receiver, "sessions").get(receiver) as MutableSet<AirPlaySession>).add(session)
+            field(receiver, "active").set(receiver, session)
+            assertNotNull(engine.onScreen(session, 110, mapOf("streamConnectionID" to 1L)))
+            val first = diagnostic()
+            first("first frame rendered")
+            assertSame("current authenticated primary stream is qualified", session, receiver.renderedWirelessProjectionOwner())
+            assertNotNull(engine.onScreen(session, 110, mapOf("streamConnectionID" to 2L)))
+            first("first frame rendered")
+            assertNull("old render cannot qualify an unrendered replacement", receiver.renderedWirelessProjectionOwner())
+            diagnostic()("first frame rendered")
+            assertSame(session, receiver.renderedWirelessProjectionOwner())
+            engine.onTeardown(session, 110)
+            assertFalse("explicit primary TEARDOWN leaves AirPlay control open", session.isClosed)
+            assertNull("primary TEARDOWN revokes the deadline exemption", receiver.renderedWirelessProjectionOwner())
+        } finally { session.close(); receiver.close(); assertTrue(receiver.awaitClosed(3000)) }
     }
     @Test fun commandUsesBoundedInputWorkerAndExactAuthenticatedSession() {
         val receiver=receiver();val session=mock(AirPlaySession::class.java);val sent=CountDownLatch(1)

@@ -636,13 +636,14 @@ class AndroidMediaSink(
                     if (!closed.get() && presentation.isCurrent(target) && latestVideoConfig.get() === job &&
                         codecGeneration.get() == generation && currentVideoCodec.get() === candidate) {
                         telemetry.frameRendered(nanoTime, target.generation)
-                        if (firstRendered.compareAndSet(false, true))
-                            report("media stage=presentation-rendered generation=${target.generation} codecGeneration=$generation")
-                        val count = rendered.incrementAndGet()
-                        if (count == 1L) {
+                        if (firstRendered.compareAndSet(false, true)) {
+                            // The callback was captured by this exact codec/stream config, not the latest handler.
                             streamDiagnostic?.invoke("first frame rendered")
-                            report("media stage=first-frame-rendered count=1")
-                        } else if (count % 300 == 0L) report("media stage=frames-rendered count=$count")
+                            report("media stage=presentation-rendered generation=${target.generation} codecGeneration=$generation")
+                        }
+                        val count = rendered.incrementAndGet()
+                        if (count == 1L) report("media stage=first-frame-rendered count=1")
+                        else if (count % 300 == 0L) report("media stage=frames-rendered count=$count")
                     }
                 }, Handler(Looper.getMainLooper()))
                 if (!visible()) { candidate.release(); return }
