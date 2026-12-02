@@ -173,16 +173,25 @@ class CarPlayMediaEngine(
     }
 
     @Synchronized override fun onDataStream(session: AirPlaySession, stream: Map<String, Any?>): Map<String, Any?>? {
-        if ((stream["clientTypeUUID"] as? String)?.uppercase(java.util.Locale.ROOT) != IAP_UUID) return null
         if (session.isClosed || tunnelHandler == null) return null
-        val shared = session.sharedSecret ?: return null
-        val seed = unsignedPlistDecimal(stream["seed"]) ?: return null
-        if (!claim(session)) return null
+        fun receipt(stage: Iap2TunnelMilestone) { runCatching { onDiagnostic(session, stage.receipt) } }
+        fun reject(): Nothing? { receipt(Iap2TunnelMilestone.SETUP_REJECTED); return null }
+        receipt(Iap2TunnelMilestone.SETUP_REQUESTED)
+        if ((stream["clientTypeUUID"] as? String)?.uppercase(java.util.Locale.ROOT) != IAP_UUID) return reject()
+        val shared = session.sharedSecret ?: return reject()
+        val seed = unsignedPlistDecimal(stream["seed"]) ?: return reject()
+        if (!claim(session)) return reject()
         val key = AirPlayCrypto.hkdfSha512(shared, "DataStream-Salt$seed".toByteArray(Charsets.US_ASCII),
             OUTPUT_KEY.toByteArray(Charsets.US_ASCII), 32)
         val bridge = AirPlayIapTunnelStream(session, IapTunnel(key, expectedPeer = session.remoteAddress,
-            bindAddress = session.localAddress ?: java.net.InetAddress.getByName("::"), socketBinding = session.socketBinding))
-        val port = try { bridge.listen() } catch (failure: Exception) { bridge.close(); throw failure }
+            bindAddress = session.localAddress ?: java.net.InetAddress.getByName("::"), socketBinding = session.socketBinding),
+            onMilestone = ::receipt)
+        val port = try { bridge.listen() } catch (failure: Exception) {
+            receipt(Iap2TunnelMilestone.SETUP_REJECTED)
+            bridge.close()
+            throw failure
+        }
+        receipt(Iap2TunnelMilestone.LISTENER_BOUND)
         pending.put(session, bridge)?.close()
         streams.put(Key(session, 130), bridge)?.close()
         return linkedMapOf<String, Any?>("type" to 130, "streamID" to 1L, "dataPort" to port).apply {
@@ -191,7 +200,11 @@ class CarPlayMediaEngine(
     }
     override fun onSetupResponseSent(session: AirPlaySession) {
         val bridge = pending.remove(session) ?: return
-        if (tunnelHandler?.invoke(session, bridge) != true) { bridge.close(); session.close() }
+        reportDiagnostic(session, Iap2TunnelMilestone.SETUP_REPLY_SENT.receipt)
+        if (tunnelHandler?.invoke(session, bridge) != true) {
+            reportDiagnostic(session, Iap2TunnelMilestone.RUNTIME_REJECTED.receipt)
+            bridge.close(); session.close()
+        }
     }
     override fun onFeedback(session: AirPlaySession): Map<String, Any?>? {
         val entries = audio.entries.filter { it.key.session === session }.map { (key, meta) ->

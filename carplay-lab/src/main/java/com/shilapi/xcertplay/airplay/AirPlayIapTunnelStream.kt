@@ -19,6 +19,7 @@ internal class AirPlayIapTunnelStream(
     private val sendCommand: (ByteArray, Long) -> Boolean = { data, timeoutMillis ->
         session.sendIapMessage(data, timeoutMillis)
     },
+    private val onMilestone: (Iap2TunnelMilestone) -> Unit = {},
 ) : BlockingDuplexByteStream {
     private val lock = Object()
     private val pending = ArrayDeque<ByteArray>()
@@ -26,21 +27,25 @@ internal class AirPlayIapTunnelStream(
     private var closed = false
     private var terminalFailure: Throwable? = null
     private var closeLocation: String? = null
+    private val firstData = java.util.concurrent.atomic.AtomicBoolean()
 
     fun listen(): Int = tunnel.listen(
         object : IapTunnel.Listener {
             override fun onOpen(remoteAddress: String?) {
-                session.logDebug("BENCH_DIAG tunnelConnected")
+                onMilestone(Iap2TunnelMilestone.TCP_CONNECTED)
             }
 
-            override fun onIap(bytes: ByteArray) { session.logDebug("BENCH_DIAG tunnelReceivedBytes=${bytes.size}"); offer(bytes) }
+            override fun onIap(bytes: ByteArray) {
+                if (bytes.isNotEmpty() && firstData.compareAndSet(false, true)) onMilestone(Iap2TunnelMilestone.FIRST_DATA)
+                offer(bytes)
+            }
 
             override fun onDebug(message: String) {
                 if (message.startsWith("BENCH_DIAG ")) session.logDebug(message)
             }
 
             override fun onClosed(cause: Throwable?) {
-                session.logDebug("BENCH_DIAG tunnelClosedType=${cause?.javaClass?.simpleName ?: "EOF"}")
+                onMilestone(Iap2TunnelMilestone.TRANSPORT_ENDED)
                 val shouldCloseSession = markFailed(cause)
                 if (shouldCloseSession) session.close()
             }

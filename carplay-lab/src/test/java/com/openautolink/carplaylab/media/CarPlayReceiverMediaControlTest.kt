@@ -20,7 +20,7 @@ import java.util.concurrent.*
 @Config(sdk=[32],manifest=Config.NONE)
 class CarPlayReceiverMediaControlTest {
     private fun field(target: Any,name: String)=target.javaClass.getDeclaredField(name).apply { isAccessible=true }
-    private fun receiver(onStatus: (String) -> Unit = {}): ProjectionReceiver {
+    private fun receiver(wired: Boolean = true, onStatus: (String) -> Unit = {}): ProjectionReceiver {
         val caps=MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder()
             .setMediaFormat(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,1280,720))
             .setIsEncoder(false).setColorFormats(intArrayOf(2130708361))
@@ -28,7 +28,7 @@ class CarPlayReceiverMediaControlTest {
         ShadowMediaCodecList.addCodec(MediaCodecInfoBuilder.newBuilder().setName("media.avc").setIsEncoder(false).setCapabilities(caps).build())
         val surface=mock(Surface::class.java); `when`(surface.isValid).thenReturn(true)
         val app=RuntimeEnvironment.getApplication(); java.io.File(app.noBackupFilesDir,"pairing-probe").deleteRecursively()
-        return ProjectionReceiver(app,"02:00:00:00:00:01",surface,mock(MfiAuthenticator::class.java),wired=true,onStatus=onStatus)
+        return ProjectionReceiver(app,"02:00:00:00:00:01",surface,mock(MfiAuthenticator::class.java),wired=wired,onStatus=onStatus)
     }
     private fun admit(receiver: ProjectionReceiver,session: AirPlaySession) {
         `when`(session.controlAuthenticated).thenReturn(true); `when`(session.encryptedEventReady).thenReturn(true)
@@ -39,6 +39,32 @@ class CarPlayReceiverMediaControlTest {
         val method=receiver.javaClass.methods.find { it.name=="mediaCommand" }
         assertNotNull("authenticated exact-session media transport must be exposed to host",method)
         return method!!.invoke(receiver,session,index) as Boolean
+    }
+    @Test fun renderedProjectionProofRequiresTheExactAuthenticatedMediaOwner() {
+        val receiver = receiver(wired = false)
+        val session = mock(AirPlaySession::class.java)
+        val engine = field(receiver, "engine").get(receiver)
+        @Suppress("UNCHECKED_CAST")
+        val owner = field(engine, "owner").get(engine) as java.util.concurrent.atomic.AtomicReference<AirPlaySession?>
+        try {
+            admit(receiver, session)
+            field(receiver, "runtimeReady").set(receiver, false)
+            owner.set(session)
+            assertNull(receiver.renderedWirelessProjectionOwner())
+            `when`(session.hasRenderedPrimaryFrame).thenReturn(true)
+            `when`(session.controlAuthenticated).thenReturn(false)
+            assertNull(receiver.renderedWirelessProjectionOwner())
+            `when`(session.controlAuthenticated).thenReturn(true)
+            assertSame(session, receiver.renderedWirelessProjectionOwner())
+            assertNull(receiver.renderedWirelessProjectionOwner(requireAccessoryReady = true))
+            field(receiver, "runtimeReady").set(receiver, true)
+            assertSame(session, receiver.renderedWirelessProjectionOwner(requireAccessoryReady = true))
+            owner.set(mock(AirPlaySession::class.java))
+            assertNull(receiver.renderedWirelessProjectionOwner())
+            owner.set(session)
+            receiver.revokePendingAdmission()
+            assertNull(receiver.renderedWirelessProjectionOwner())
+        } finally { receiver.close(); assertTrue(receiver.awaitClosed(3000)) }
     }
     @Test fun commandUsesBoundedInputWorkerAndExactAuthenticatedSession() {
         val receiver=receiver();val session=mock(AirPlaySession::class.java);val sent=CountDownLatch(1)
