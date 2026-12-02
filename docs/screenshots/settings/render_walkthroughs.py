@@ -103,11 +103,14 @@ GUIDES = {
         S('Audio', 'CarPlay · Calls and Siri', 'Car microphone', 0, 'Allow microphone access if prompted. These audio choices save automatically without the Connection or Display Save button.'),
         S('Audio', 'Shared', 'Open OpenAutoLink in vehicle Audio', 0, 'On supported cars this opens the native Audio view. Use the projected phone UI to choose what to play.'),
     )),
-    'wireless-carplay-audio': ('Bluetooth calls, CarPlay sound', (
-        S('Audio', 'CarPlay · Car hotspot audio', 'CarPlay audio|Bluetooth media fallback', 0, 'Leave CarPlay audio selected for music, navigation and Siri. The Bluetooth media fallback turns CarPlay audio and microphone off.'),
-        S('Audio', 'CarPlay · Call handling', 'CarPlay|Car Bluetooth', 1, 'For a paired iPhone, choose Car Bluetooth here for phone calls only. This does not switch your media route.'),
-        S('Vehicle Bluetooth', 'Paired iPhone profile', 'Phone calls · On|Media audio · Off', 1, 'In the vehicle’s Bluetooth settings, keep Phone calls on and Media audio off for the iPhone.'),
-        S('Vehicle Audio', 'Audio source', 'OpenAutoLink', 0, 'Select OpenAutoLink in the vehicle’s Audio app. Check a call, music and navigation prompts separately while parked.'),
+    'wireless-carplay-audio': ('Wireless CarPlay: music keeps pausing?', (
+        S('Audio', 'CarPlay · Car hotspot audio', 'CarPlay audio|Bluetooth media fallback', 1, 'While parked, open Audio in OAL Settings. In the CarPlay section, tap Bluetooth media fallback under Car hotspot audio.'),
+        S('Audio', 'CarPlay calls · Call handling', 'CarPlay|Car Bluetooth', 1, 'Under Call handling, tap Car Bluetooth. This is separate from the media route.'),
+        S('Vehicle Bluetooth', 'iPhone Bluetooth profiles', 'Phone calls · On|Media audio · On', 1, 'In the car’s Bluetooth settings for the iPhone, enable both Phone calls and Media audio.'),
+        S('Vehicle Audio', 'Audio source', 'Bluetooth|OpenAutoLink', 0, 'Select Bluetooth in the car’s Audio app. The vehicle handles sound without CarPlay’s separate audio channels.'),
+        S('Audio', 'Apply the setup', 'Save changes', 0, 'Return to OAL, tap Save changes, and let CarPlay reconnect. The route takes effect on the next connection.'),
+        S('Connection', 'How to connect · Wired alternative', 'Wireless & USB|USB only|Save changes', 1, 'For separate audio channels, choose USB only and Save changes. Unpair the iPhone from the car’s Bluetooth and connect a data cable.'),
+        S('Audio', 'CarPlay calls · Call handling', 'CarPlay|Car Bluetooth', 0, 'For unpaired USB calls, choose CarPlay under Call handling and complete Set up calls if prompted.'),
     )),
     'driver-display': ('Driver-display maps or native icons', (
         S('Secondary displays', 'Driver-display video', 'Driver-display video', 0, 'Off is the default. On GM, choose video or native icons and HUD guidance, not both.'),
@@ -234,7 +237,7 @@ def render(title, step, index, length, t):
         rail_title = 'Car settings' if vehicle else ('OAL controls' if step.page == 'OAL controls' else 'Settings')
         label(d, (65, 159), rail_title, 23)
         d.rounded_rectangle((63, 209, 219, 248), radius=10, fill=SURFACE)
-        label(d, (73, 229), step.page, 19, ACCENT, anchor='lm')
+        label(d, (73, 229), step.page.removeprefix('Vehicle '), 19, ACCENT, anchor='lm')
         label(d, (253, 117), step.group, 22)
         for row, name in enumerate(step.rows):
             y = 158 + row * 64

@@ -93,9 +93,10 @@ Normal phone pause→play recovery makes one bounded MEDIA focus attempt per fre
 
 ## CarPlay keeps pausing
 
-- **Paired wireless CarPlay:** for Bluetooth calls and projected sound, leave **Audio → CarPlay → Car hotspot audio → CarPlay audio** and select **OpenAutoLink** in vehicle Audio. If the car allows separate Bluetooth profiles, keep **Phone calls on / Media audio off** for the iPhone. Pauses can still come and go on some setups.
-- **Unpaired USB CarPlay:** if the iPhone is still connected over Bluetooth, disconnect that pairing when using CarPlay for calls.
-- If pauses continue, [upload logs](settings-walkthroughs.md#troubleshooting-settings) and note the approximate time and selected vehicle Audio source. Do not select **Bluetooth media fallback** merely to use Bluetooth for calls: it turns CarPlay audio and the microphone off.
+- **Wireless CarPlay on the car hotspot:** If music keeps pausing, choose **Settings → Audio → CarPlay → Car hotspot audio → Bluetooth media fallback** and **CarPlay calls → Call handling → Car Bluetooth**. Enable **Media audio** and **Phone calls** for the iPhone, select **Bluetooth** in vehicle Audio, then tap **Save changes** in OAL and let CarPlay reconnect while parked. [Watch the setup animation](settings-walkthroughs.md#wireless-carplay-audio).
+- **What changes:** CarPlay stays on screen, but CarPlay audio and the microphone are off. The vehicle handles sound and calls over Bluetooth. For separate CarPlay audio channels, use [wired USB CarPlay](../README.md#usb-1) with the iPhone unpaired from the vehicle’s Bluetooth.
+- If you only want Bluetooth calls and playback is stable, leave **CarPlay audio** selected instead. Bluetooth media fallback is not required for Bluetooth calls.
+- If pauses continue, [upload logs](settings-walkthroughs.md#troubleshooting-settings) and note the approximate time, connection mode, and selected vehicle Audio source. The workaround does not fix the pauses on the CarPlay audio route.
 
 ## USB settings saved but the display did not change
 

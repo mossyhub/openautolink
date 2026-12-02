@@ -274,7 +274,16 @@ While parked, pair your iPhone in the car’s **Bluetooth settings**. In **Setti
 
 OAL remembers trust for multiple iPhones, but only one phone projects at a time. There’s no iPhone to select in OAL Settings. [**Switch phone**](#connection-choices) is an optional parked action, not a setup step.
 
-**Use Bluetooth for calls only:** In **Settings → Audio**, choose **CarPlay calls → Call handling → Car Bluetooth** and leave **Car hotspot audio → CarPlay audio**. In the vehicle’s Bluetooth profile for the iPhone, keep **Phone calls on** and **Media audio off**; select **OpenAutoLink** in vehicle Audio. This keeps music, navigation and Siri on CarPlay. The separate **Bluetooth media fallback** disables CarPlay audio and its microphone and is not the default. [Watch the audio-routing walkthrough](docs/settings-walkthroughs.md#wireless-carplay-audio).
+**Wireless CarPlay support is still early.** If wireless is unreliable on your setup, use [wired USB CarPlay](#usb-1) and check the [release notes](https://github.com/mossyhub/openautolink/releases) for updates.
+
+> [!WARNING]
+> **Music can pause repeatedly on some wireless CarPlay setups.** On the car hotspot, choose **Bluetooth media fallback** under **Settings → Audio → CarPlay → Car hotspot audio**, and **Car Bluetooth** under **CarPlay calls → Call handling**. Enable **Media audio** and **Phone calls** for the iPhone in the vehicle’s Bluetooth settings. Select **Bluetooth** in vehicle Audio, then tap **Save changes** in OAL and let CarPlay reconnect while parked.
+>
+> CarPlay stays on screen, but the car handles sound and calls over Bluetooth instead of CarPlay’s separate audio channels. For separate channels, use [wired USB CarPlay](#usb-1) with the iPhone unpaired from the vehicle’s Bluetooth. This is a workaround, not a fix for the pauses.
+
+![Illustrated walkthrough: choose Bluetooth media fallback and Car Bluetooth, or switch to USB CarPlay](docs/screenshots/settings/wireless-carplay-audio.gif)
+
+[Step-by-step wireless CarPlay audio setup](docs/settings-walkthroughs.md#wireless-carplay-audio).
 
 Automatic switching and hotspot join can vary by phone and vehicle. If Android Auto doesn’t start after a parked switch, use **Connect Android Auto** when offered. Use a data cable if wireless is unavailable. See the [network guide](docs/carplay-network-contract.md) for advanced setup.
 

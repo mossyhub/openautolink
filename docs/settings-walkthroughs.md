@@ -92,11 +92,18 @@ Open **Display → Shared**. New installations start with **System UI visible**;
 
 ## Wireless CarPlay audio
 
-![Keep CarPlay audio for media and navigation and choose Car Bluetooth only for phone calls](screenshots/settings/wireless-carplay-audio.gif)
+If music keeps pausing on wireless CarPlay, try Bluetooth for media and calls on the car hotspot, or switch to USB CarPlay. This does not fix pauses on the CarPlay audio route.
 
-1. In **Audio → CarPlay → Car hotspot audio**, leave **CarPlay audio** selected for music, navigation and Siri. **Bluetooth media fallback** is not a call control: it turns CarPlay audio and microphone off. A changed audio route saves automatically and applies on the next CarPlay connection.
-2. With the iPhone paired, go to **Audio → CarPlay → CarPlay calls → Call handling → Car Bluetooth** to have the car handle calls. This does not change the projected media route.
-3. In the vehicle’s Bluetooth profile for the iPhone, leave **Phone calls on** and **Media audio off**. Select **OpenAutoLink** in vehicle Audio. Check calls, music and navigation separately while parked.
+![Illustrated walkthrough: choose Bluetooth media fallback and Car Bluetooth, or switch to USB CarPlay](screenshots/settings/wireless-carplay-audio.gif)
+
+1. While parked, open **Settings → Audio → CarPlay**. Under **Car hotspot audio**, select **Bluetooth media fallback**.
+2. Under **CarPlay calls → Call handling**, select **Car Bluetooth**.
+3. In the vehicle’s Bluetooth settings for the iPhone, enable **Media audio** and **Phone calls**. Select **Bluetooth** in the vehicle’s **Audio** app.
+4. Return to OAL, tap **Save changes**, and let CarPlay reconnect. The audio route takes effect on the next connection.
+
+CarPlay stays on screen, but the car handles sound and calls over Bluetooth. **CarPlay audio and its microphone are off.** For separate audio channels, follow the [wired USB CarPlay setup](../README.md#usb-1) and leave the iPhone unpaired from the vehicle’s Bluetooth. **Settings → Connection → USB only → Save changes** also prevents OAL from starting wireless projection.
+
+If playback is stable and you only want the car to handle calls, choose **Car Bluetooth** for calls but keep **CarPlay audio** for sound. Leave **Phone calls** on and **Media audio** off for the iPhone in the vehicle, then select **OpenAutoLink** in vehicle Audio.
 
 ## Driver display
 
