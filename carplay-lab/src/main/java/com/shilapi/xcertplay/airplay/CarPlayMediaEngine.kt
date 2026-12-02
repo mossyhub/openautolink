@@ -46,6 +46,11 @@ class CarPlayMediaEngine(
     fun owns(session: AirPlaySession): Boolean = owner.get() === session
     private fun claim(session: AirPlaySession): Boolean = owns(session) || owner.compareAndSet(null, session)
     private val streams = ConcurrentHashMap<Key, Closeable>()
+    internal fun hasRenderedPrimary(session: AirPlaySession): Boolean {
+        val id = Key(session, 110)
+        val screen = streams[id] as? ScreenStream ?: return false
+        return screen.hasRendered() && owns(session) && !session.isClosed && streams[id] === screen
+    }
     // Never acquire the engine monitor from this gate. Event writes take eventWriteLock -> this
     // gate; screen mutations take engine -> this gate, with close/callbacks outside the gate.
     private val screenRecoveryLock = Any()
@@ -68,7 +73,7 @@ class CarPlayMediaEngine(
         fun current() = streams[id] === screen && owns(session) && !session.isClosed
         sink.setVideoDiagnosticHandler(type) {
             synchronized(this) {
-                if (current() && type == 110 && it == "first frame rendered") session.videoFrameRendered()
+                if (current() && type == 110 && it == "first frame rendered" && screen.markRendered()) session.videoFrameRendered()
             }
         }
         sink.setVideoRecoveryHandler(type) {

@@ -701,7 +701,7 @@ class OalCarPlayRuntime internal constructor(
             }
             if (handoff) { Thread.sleep(100); continue }
             val frame = try { bootstrap.recv(1000) } catch (failure: java.io.IOException) {
-                if (!projection.runtimeReady && !deadline.retains(projection.renderedWirelessProjectionOwner())) throw failure
+                if (!projection.runtimeReady) throw failure
                 handOffBootstrap()
                 continue
             }
@@ -715,9 +715,7 @@ class OalCarPlayRuntime internal constructor(
                 if (response != null && selectedPeerStartsAllowed()) { bootstrap.send(response, 5000); status("CarPlay endpoint reply id=${frame.messageId} result=sent") }
             }
             if (bootstrap.isClosed) {
-                check(projection.runtimeReady || deadline.retains(projection.renderedWirelessProjectionOwner())) {
-                    "Bootstrap closed before wireless authentication"
-                }
+                check(projection.runtimeReady) { "Bootstrap closed before wireless authentication" }
                 handOffBootstrap()
             }
         }
