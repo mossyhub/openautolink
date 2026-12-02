@@ -1,6 +1,6 @@
 # Wireless WPP setup
 
-OpenAutoLink uses Bluetooth to start Android Auto’s wireless connection (Wi-Fi Projection Protocol, or WPP). Android Auto then joins the car hotspot and connects to the car app.
+OpenAutoLink uses Bluetooth to start Android Auto’s wireless connection (Wi-Fi Projection Protocol, or WPP). Android Auto then joins the car hotspot and connects to the car app. You don’t need to join the hotspot manually on your phone.
 
 [Watch the wireless Android Auto setup animation](settings-walkthroughs.md#wireless-android-auto).
 
@@ -24,7 +24,7 @@ OpenAutoLink uses Bluetooth to start Android Auto’s wireless connection (Wi-Fi
 
 ### Find the hotspot’s BSSID
 
-If the car does not show the BSSID, join its hotspot temporarily on the phone and check the Wi-Fi network details or use a Wi-Fi analyzer. Use the BSSID of the car hotspot, not your home network or the phone’s hotspot. Enter six colon-separated hex pairs, such as `02:11:22:33:44:55`. `00:00:00:00:00:00` and `ff:ff:ff:ff:ff:ff` are invalid. OpenAutoLink will not advertise wireless Android Auto with a missing or invalid BSSID.
+If the car does not show the BSSID, use a Wi-Fi analyzer to find it by the hotspot’s network name. You do not need to join the hotspot to scan for it. Use the BSSID of the car hotspot, not your home network or the phone’s hotspot. Enter six colon-separated hex pairs, such as `02:11:22:33:44:55`. `00:00:00:00:00:00` and `ff:ff:ff:ff:ff:ff` are invalid. OpenAutoLink will not advertise wireless Android Auto with a missing or invalid BSSID.
 
 ## Saved Wi-Fi profile and internet behavior
 

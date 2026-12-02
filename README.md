@@ -181,6 +181,8 @@ Install the car APK only if the platform permits it. Bluetooth, networking, audi
 
 ### Current wireless path: WPP
 
+![Wireless Android Auto: enter the hotspot name and password, then the Wi-Fi access point MAC](docs/screenshots/settings/android-auto-wireless.gif)
+
 For Android Auto 17.4 or newer:
 
 1. Install or update OpenAutoLink on the car and enable the car hotspot. Pair the phone over Bluetooth and keep **Phone calls** enabled. **Media audio** may be disabled.
@@ -188,7 +190,7 @@ For Android Auto 17.4 or newer:
 3. Under **What you need → Wireless network**, enter or verify the car hotspot’s **Network name (SSID)**, **Wi-Fi passphrase**, and **Car Wi-Fi BSSID**. The BSSID is the hotspot’s Wi-Fi MAC, not the car’s Bluetooth address. Use six colon-separated hex pairs (for example, `02:11:22:33:44:55`); all-zero and broadcast addresses are invalid. See the [WPP guide](docs/wireless-wpp.md) for help finding the BSSID.
 4. Tap **Save changes** and approve Android Auto on the phone if asked.
 
-Bluetooth pairing bootstraps wireless projection; Bluetooth **Phone calls** also carries cellular call audio, a separate role. The **Audio → Android Auto → Assistant microphone** choice does not change call routing.
+On compatible setups, Android Auto joins the hotspot automatically during the Bluetooth handoff. You don’t need to join it yourself. Bluetooth **Phone calls** carries cellular call audio separately. The **Audio → Android Auto → Assistant microphone** choice does not change call routing.
 
 Wireless projection needs a compatible hotspot that lets the phone reach the car app. If wireless does not start, check the [WPP guide](docs/wireless-wpp.md) or use [USB](#usb).
 
@@ -266,7 +268,9 @@ Keep the vehicle parked while configuring. Disconnect the iPhone from any other 
 
 ### Wireless CarPlay
 
-While parked, pair your iPhone in the car’s **Bluetooth settings**. In **Settings → Connection**, choose **CarPlay** or **Both**, then **Wireless & USB**. Under **What you need**, enter the hotspot details and any required head unit Bluetooth MAC, then tap **Save changes**. Keep Bluetooth and Wi-Fi on; CarPlay sends the hotspot details during setup. Approve CarPlay on the iPhone if asked. Use **Advanced connection settings** only for authentication, recovery, or a custom network.
+![Wireless CarPlay: enter the hotspot name and password, then the head unit’s Bluetooth MAC](docs/screenshots/settings/carplay-wireless.gif)
+
+While parked, pair your iPhone in the car’s **Bluetooth settings**. In **Settings → Connection**, choose **CarPlay** or **Both**, then **Wireless & USB**. Under **What you need**, enter the hotspot details and any required head unit Bluetooth MAC, then tap **Save changes**. Keep Bluetooth and Wi-Fi on. The iPhone normally joins the hotspot automatically during setup. Approve CarPlay on the iPhone if asked. Use **Advanced connection settings** only for authentication, recovery, or a custom network.
 
 OAL remembers trust for multiple iPhones, but only one phone projects at a time. There’s no iPhone to select in OAL Settings. [**Switch phone**](#connection-choices) is an optional parked action, not a setup step.
 

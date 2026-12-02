@@ -17,10 +17,23 @@ class Step:
     target: int
     instruction: str
     motion: str = 'tap'
+    example_values: tuple[str, ...] = ()
 
 
 def S(page, group, rows, target, instruction, motion='tap'):
     return Step(page, group, tuple(rows.split('|')) if isinstance(rows, str) else tuple(rows), target, instruction, motion)
+
+
+def fields(group, labels, values, active, caption):
+    assert 0 <= active < len(labels) == len(values) <= 3
+    return Step('Connection', group, labels, active, caption, 'entry', values)
+
+
+SSID_LABELS = ('Network name (SSID)', 'Wi-Fi passphrase')
+SSID_VALUES = ('ExampleCarWiFi', '************')
+WIFI_GROUP = 'What you need · Wireless network'
+SSID_STEP = 'Copy the network name from the car’s Wi-Fi hotspot settings. Use your car’s SSID, not this example.'
+PASSPHRASE_STEP = 'Enter the car hotspot’s Wi-Fi password. It’s case-sensitive and shown masked here. Don’t use your phone PIN.'
 
 
 # Settings labels are checked against the owning production source below. Steps are
@@ -35,14 +48,20 @@ GUIDES = {
     )),
     'android-auto-wireless': ('Wireless Android Auto', (
         S('Connection', 'How to connect', 'Wireless & USB|USB only', 0, 'Pair the Android phone first. Under Phones choose Android Auto or Both, then Wireless & USB.'),
-        S('Connection', 'What you need · Wireless network', 'Network name (SSID)|Wi-Fi passphrase|Car Wi-Fi BSSID', 2, 'Use the car hotspot’s Wi-Fi MAC, not the car’s Bluetooth MAC. Enter the hotspot name and passphrase too.'),
-        S('Connection', 'Apply the setup', 'Save changes', 0, 'Save and approve Android Auto on the phone if asked. Use a data cable if your car hotspot does not support wireless projection.'),
+        fields(WIFI_GROUP, SSID_LABELS + ('Car Wi-Fi BSSID',), SSID_VALUES + ('02:11:22:33:44:55',), 0, SSID_STEP),
+        fields(WIFI_GROUP, SSID_LABELS + ('Car Wi-Fi BSSID',), SSID_VALUES + ('02:11:22:33:44:55',), 1, PASSPHRASE_STEP),
+        fields(WIFI_GROUP, SSID_LABELS + ('Car Wi-Fi BSSID',), SSID_VALUES + ('02:11:22:33:44:55',), 2,
+               'Use the hotspot’s Wi-Fi AP MAC (BSSID). Check the car hotspot details or scan for its SSID. This is not a Bluetooth address.'),
+        S('Connection', 'Apply the setup', 'Save changes', 0, 'Save and approve Android Auto if asked. The phone joins the hotspot automatically during the Bluetooth handoff.'),
     )),
     'carplay-wireless': ('Wireless CarPlay', (
-        S('Connection', 'Phones', 'Android Auto|CarPlay|Both', 1, 'While parked, pair the iPhone in the car’s Bluetooth settings and join the car hotspot on the iPhone.'),
+        S('Connection', 'Phones', 'Android Auto|CarPlay|Both', 1, 'While parked, pair the iPhone with the car over Bluetooth. Keep Bluetooth and Wi-Fi on.'),
         S('Connection', 'How to connect', 'Wireless & USB|USB only', 0, 'Select CarPlay or Both, then Wireless & USB.'),
-        S('Connection', 'What you need', 'Wireless network|Head unit Bluetooth MAC (required)', 1, 'Enter the hotspot details and the car’s Bluetooth MAC, not the Wi-Fi BSSID.'),
-        S('Connection', 'Apply the setup', 'Save changes', 0, 'Save and approve CarPlay on the iPhone if asked. There’s no iPhone to select in OAL Settings.'),
+        fields(WIFI_GROUP, SSID_LABELS, SSID_VALUES, 0, SSID_STEP),
+        fields(WIFI_GROUP, SSID_LABELS, SSID_VALUES, 1, PASSPHRASE_STEP),
+        fields('What you need · CarPlay', ('Head unit Bluetooth MAC (required)',), ('02:AA:BB:CC:DD:EE',), 0,
+               'Use the car head unit’s Bluetooth MAC from its Bluetooth info. Don’t enter the Wi-Fi BSSID or the iPhone’s Bluetooth MAC.'),
+        S('Connection', 'Apply the setup', 'Save changes', 0, 'Save and approve CarPlay if asked. The iPhone normally joins automatically. If that fails, see the wireless troubleshooting guide.'),
     )),
     'display-mode': ('Screen mode and the GM bar', (
         S('Display', 'Shared', 'System UI visible|Fullscreen', 0, 'New installations start with System UI visible. Existing saved choices take priority.'),
@@ -222,7 +241,17 @@ def render(title, step, index, length, t):
             active = row == step.target
             d.rounded_rectangle((253, y, 900, y+52), radius=11, fill=SURFACE if active else '#192638',
                                 outline=ACCENT if active else '#344963', width=round(2 + t * 2) if active and step.motion == 'focus' else (2 if active else 1))
-            label(d, (273, y+26), name, 21, anchor='lm')
+            if step.motion == 'entry':
+                label(d, (271, y+13), name, 14, SOFT, anchor='lm')
+                value = step.example_values[row]
+                shown = value if row < step.target else (value[:round(len(value)*t)] if active else '')
+                label(d, (271, y+35), shown, 19, ACCENT if active else INK, anchor='lm')
+                label(d, (878, y+34), 'EXAMPLE', 12, SOFT, anchor='rm')
+                if active and t < 1:
+                    caret = 275 + round(d.textlength(shown, font=font(19)))
+                    d.line((caret, y+25, caret, y+44), fill=ACCENT, width=2)
+            else:
+                label(d, (273, y+26), name, 21, anchor='lm')
             if active and t > 0 and step.motion == 'tap':
                 ripple(d, 868, y+26, t)
     lines = wrap(d, step.instruction, 20, 842)

@@ -24,13 +24,17 @@ Set up or adjust projection while parked. Tap the **floating OAL button** (not t
 
 1. With Android Auto 17.4 or newer, pair the phone in the vehicle and keep Bluetooth **Phone calls** on. In OAL **Connection**, choose **Android Auto** or **Both** and **Wireless & USB**.
 2. Under **What you need → Wireless network**, enter **Network name (SSID)**, **Wi-Fi passphrase** and **Car Wi-Fi BSSID**. The BSSID is the hotspot’s Wi-Fi MAC, not the car’s Bluetooth MAC.
-3. Tap **Save changes**. If wireless does not start, see the [WPP guide](wireless-wpp.md) for hotspot compatibility, upgrade instructions and USB recovery.
+3. Tap **Save changes**. Android Auto joins the hotspot during the Bluetooth handoff; there’s no need to join it manually. If wireless does not start, see the [WPP guide](wireless-wpp.md) for hotspot compatibility, upgrade instructions and USB recovery.
 
 ## Wireless CarPlay
 
+![Illustrated CarPlay setup: enter the hotspot settings and head unit Bluetooth address, then save](screenshots/settings/carplay-wireless.gif)
+
 1. While parked, pair the iPhone in the car’s **Bluetooth settings** and leave Bluetooth and Wi-Fi on. In **Connection**, choose **CarPlay** or **Both**, then **Wireless & USB**.
 2. Under **What you need**, enter the hotspot settings and **Head unit Bluetooth MAC (required)**. Use the car’s real Bluetooth address, not the phone’s address or the hotspot BSSID.
-3. Tap **Save changes** and approve CarPlay on the iPhone if asked. CarPlay sends the hotspot details during setup; there’s no iPhone to select in OAL Settings. For missing identity or custom networking, see [wireless CarPlay setup and scope](../README.md#wireless-carplay).
+3. Tap **Save changes** and approve CarPlay on the iPhone if asked. CarPlay sends the hotspot details during setup and normally joins automatically; there’s no iPhone to select in OAL Settings. For missing identity or custom networking, see [wireless CarPlay setup and scope](../README.md#wireless-carplay).
+
+**Which MAC address?** **Car Wi-Fi BSSID** is the hotspot’s Wi-Fi access point MAC, used for Android Auto. **Head unit Bluetooth MAC (required)** is the vehicle infotainment unit’s Bluetooth address, used for wireless CarPlay. If you enable **Both**, fill each into its own field. Use the same car hotspot SSID and passphrase for both. The values in these animations are examples, not values to copy.
 
 ## Switch phones
 
