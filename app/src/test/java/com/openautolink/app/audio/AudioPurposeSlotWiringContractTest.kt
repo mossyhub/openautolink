@@ -1,6 +1,7 @@
 package com.openautolink.app.audio
 
 import java.io.File
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,6 +14,7 @@ class AudioPurposeSlotWiringContractTest {
         ).readText()
 
         assertTrue(source.contains("MAX_PENDING_AUDIO_MS = 250"))
+        assertTrue(source.contains("SPEECH_BURST_PENDING_AUDIO_MS = 750"))
         assertTrue(source.contains("BoundedAudioDrain("))
         assertTrue(source.contains("maxQueuedBytes ="))
 
@@ -25,7 +27,8 @@ class AudioPurposeSlotWiringContractTest {
             feed.indexOf("lastFeedTimeNs = nowNs") < feed.indexOf("drain?.offer(data)"),
         )
         assertTrue(feed.contains("Dropped stale PCM:"))
-        assertTrue(source.contains("AudioTrack.WRITE_NON_BLOCKING"))
+        assertTrue(source.contains("AudioTrack.WRITE_BLOCKING"))
+        assertFalse(source.contains("AudioTrack.WRITE_NON_BLOCKING"))
         assertTrue(source.contains("writtenBytes < data.size"))
         assertTrue(source.contains("recordStaleDrop("))
         assertTrue(source.contains("val pendingAudioBytes:"))
@@ -75,8 +78,8 @@ class AudioPurposeSlotWiringContractTest {
         val resume = source.substringAfter("fun resume()")
             .substringBefore("val isPausedByFocus")
 
-        assertTrue(stop.contains("retireDrain(reason = \"stop\")"))
-        assertTrue(pause.contains("retireDrain(reason = \"focus-loss\")"))
+        assertTrue(stop.contains("retireDrain(reason = \"stop\", discard = false)"))
+        assertTrue(pause.contains("retireDrain(reason = \"focus-loss\", discard = true)"))
         assertTrue(resume.contains("startDrain(track)"))
         assertTrue(source.contains("private val lifecycleLock = Any()"))
         assertTrue(source.contains("@Volatile private var drain:"))
@@ -93,8 +96,10 @@ class AudioPurposeSlotWiringContractTest {
         val aacFeed = source.substringAfter("fun feedAac(data: ByteArray)")
             .substringBefore("fun release()")
         assertTrue(aacFeed.contains("aacDecoder === decoder && active.get()"))
-        val retire = source.substringAfter("private fun retireDrain(reason: String)")
+        val retire = source.substringAfter("private fun retireDrain(reason: String, discard: Boolean)")
             .substringBefore("fun setVolume(")
+        assertTrue(retire.contains("if (discard) retired.stopAndDiscard() else retired.stopAndFlush()"))
+        assertTrue(source.contains("Audio tail drain completed"))
         assertTrue(retire.contains("val retiredDecoder = aacDecoder"))
         assertTrue(retire.indexOf("aacDecoder = null") < retire.indexOf("retiredDecoder?.stop()"))
         assertTrue(retire.contains("aacRetired=${'$'}{retiredDecoder != null}"))

@@ -1,5 +1,6 @@
 package com.openautolink.app.diagnostics
 
+import com.openautolink.app.transport.ControlMessage
 import com.openautolink.app.transport.aasdk.AasdkSession
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -35,6 +36,32 @@ class EvTelemetryNativeReceiptTest {
                     it.contains("\"status\":3") && it.contains("\"statusName\":\"REROUTING\"")
             })
         } finally { scope.cancel(); recorder.disable(); recorder.flushForUpload(); dir.deleteRecursively() }
+    }
+
+    @Test fun reroutingPreservesClusterStateButInactiveStillClearsIt() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val session = AasdkSession(scope, io.mockk.mockk(relaxed = true))
+        val callback = session.javaClass.getDeclaredMethod("telemetryCallback").apply { isAccessible = true }
+            .invoke(session) as com.openautolink.app.transport.aasdk.AasdkSessionCallback
+        val messages = mutableListOf<ControlMessage>()
+        val collector = scope.launch { session.controlMessages.collect { messages += it } }
+        try {
+            callback.onVehicleEnergyForecast(10, 40000, 1, -1, -1, -1, 2, -1, -1, -1)
+            callback.onNavigationStatus(3)
+            yield()
+            assertFalse(messages.any { it is ControlMessage.NavStateClear })
+            assertNotNull(session.vehicleEnergyForecast.value)
+            callback.onNavigationStatus(2)
+            yield()
+            assertEquals(1, messages.count { it is ControlMessage.NavStateClear })
+            assertNull(session.vehicleEnergyForecast.value)
+            callback.onNavigationStatus(9)
+            yield()
+            assertEquals(2, messages.count { it is ControlMessage.NavStateClear })
+        } finally {
+            collector.cancel()
+            scope.cancel()
+        }
     }
 
     @Test fun nativeReceiptNormalizesOnlyExplicitPositiveDestinationNumbers() {

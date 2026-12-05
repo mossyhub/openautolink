@@ -224,6 +224,39 @@ class ProjectionOverlayLayoutTest {
         }
     }
 
+    @Test fun `switch phone honors Always in Park without fresh vehicle Park evidence`() {
+        val app = RuntimeEnvironment.getApplication()
+        val gm = ComponentName("com.gm.hmi.connection", "com.gm.connection.phones.PhonesActivity")
+        val action = "com.gm.settings.app.PHONES"
+        val pm = shadowOf(app.packageManager)
+        pm.addActivityIfNotPresent(gm).apply {
+            exported = true
+            enabled = true
+            applicationInfo.enabled = true
+            applicationInfo.flags = applicationInfo.flags or ApplicationInfo.FLAG_SYSTEM
+        }
+        pm.addIntentFilterForActivity(gm, IntentFilter(action).apply { addCategory(Intent.CATEGORY_DEFAULT) })
+        var open = false
+        mockkObject(MicrophoneDiagnosticPark)
+        try {
+            every { MicrophoneDiagnosticPark.isFreshPark(any(), any(), any()) } returns false
+            compose.setContent {
+                MaterialTheme {
+                    ProjectionOverlayControls(ProjectionUiState(alwaysInPark = true), {}, {}, onReconnect = null,
+                        onSwitchPhone = { stillParked, openPhoneSettings, _ ->
+                            open = stillParked() && openPhoneSettings()
+                        })
+                }
+            }
+            openMenu()
+            tapAction("Switch phone")
+            compose.runOnIdle { assertTrue(open) }
+            assertEquals(gm, shadowOf(app).nextStartedActivity?.component)
+        } finally {
+            unmockkObject(MicrophoneDiagnosticPark)
+        }
+    }
+
     @Test fun `external reset refreshes live menu without clearing unrelated preferences`() {
         prefs.edit().putString("unrelated", "keep")
             .putFloat("overlay_menu_preferred_x_dp", 100f).putFloat("overlay_menu_preferred_y_dp", 100f)

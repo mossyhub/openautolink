@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.openautolink.app.data.AppPreferences
 import com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark
 
 /** Alternate destination; never opened as a composition/lifecycle side effect. */
@@ -21,14 +23,16 @@ import com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark
 internal fun AndroidBluetoothSettingsButton() {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val alwaysInPark by remember(context) { AppPreferences.getInstance(context).alwaysInPark }
+        .collectAsStateWithLifecycle(AppPreferences.DEFAULT_ALWAYS_IN_PARK)
     var result by remember { mutableStateOf<AndroidBluetoothSettingsLauncher.Result?>(null) }
     SettingsGroup {
         OutlinedButton(onClick = {
-            // Check at the click, not a remembered snapshot or projection Always-in-Park override.
+            // Recheck foreground plus the live Park policy at the click, not a remembered Park snapshot.
             result = when {
                 !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ->
                     AndroidBluetoothSettingsLauncher.Result.FOREGROUND_REQUIRED
-                !MicrophoneDiagnosticPark.isFreshPark() -> AndroidBluetoothSettingsLauncher.Result.PARK_REQUIRED
+                !alwaysInPark && !MicrophoneDiagnosticPark.isFreshPark() -> AndroidBluetoothSettingsLauncher.Result.PARK_REQUIRED
                 else -> AndroidBluetoothSettingsLauncher.launch(context)
             }
         }, modifier = Modifier.testTag("androidBluetoothSettings")) { Text("Android Bluetooth settings") }

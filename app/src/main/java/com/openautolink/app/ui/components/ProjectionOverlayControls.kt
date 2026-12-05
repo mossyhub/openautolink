@@ -84,7 +84,7 @@ fun ProjectionOverlayControls(
             action = {
                 fun foreground() = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                     view.isAttachedToWindow && view.display?.displayId == Display.DEFAULT_DISPLAY
-                fun parked() = MicrophoneDiagnosticPark.isFreshPark()
+                fun parked() = uiState.alwaysInPark || MicrophoneDiagnosticPark.isFreshPark()
                 fun denied() = VehiclePhoneSettingsLauncher.checkLaunch(activity, foreground(), ::parked)
                 val denial = denied()
                 if (denial != null) phoneSettingsStatus = denial.message

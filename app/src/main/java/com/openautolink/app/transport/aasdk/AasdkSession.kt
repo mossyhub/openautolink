@@ -1517,7 +1517,7 @@ class AasdkSession(
         }
         scope.launch {
             com.openautolink.app.diagnostics.DiagnosticLog.i("nav", "Status: $status (${meaning.name})")
-            if (meaning.routeAction != NavigationRouteAction.ACTIVATE) {
+            if (meaning.routeAction == NavigationRouteAction.CLEAR) {
                 _vehicleEnergyForecast.value = null
                 _controlMessages.emit(ControlMessage.NavStateClear)
             }

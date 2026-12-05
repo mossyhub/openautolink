@@ -108,7 +108,7 @@ class BoundedAudioDrainTest {
     }
 
     @Test
-    fun `stop flushes after in flight write and queued audio cannot cross generation`() {
+    fun `graceful stop writes queued audio before flushing the sink`() {
         val firstWriteEntered = CountDownLatch(1)
         val releaseFirstWrite = CountDownLatch(1)
         val freshWriteCompleted = CountDownLatch(1)
@@ -146,24 +146,72 @@ class BoundedAudioDrainTest {
             stopResult = drain.stopAndFlush()
         }.also { it.start() }
 
-        assertTrue("stop must pause the sink before waiting for its write", pauseApplied.await(2, TimeUnit.SECONDS))
-        assertTrue("stop must wait until the in-flight write can be flushed", stopper.isAlive)
+        assertTrue("graceful stop must wait for queued audio", stopper.isAlive)
         releaseFirstWrite.countDown()
         stopper.join(2_000)
         assertFalse("stop must complete after the in-flight write returns", stopper.isAlive)
 
-        assertEquals(1, stopResult?.droppedChunks)
-        assertEquals(4, stopResult?.droppedBytes)
-        assertEquals(listOf(1), writes.toList())
-        assertEquals(listOf("write-1", "pause", "flush"), events.toList())
+        assertEquals(0, stopResult?.droppedChunks)
+        assertEquals(0, stopResult?.droppedBytes)
+        assertEquals(listOf(1, 2), writes.toList())
+        assertEquals(listOf("write-1", "write-2", "pause", "flush"), events.toList())
 
         val secondGeneration = drain.start()
         assertTrue(secondGeneration > firstGeneration)
         drain.offer(byteArrayOf(3, 3, 3, 3))
         assertTrue(freshWriteCompleted.await(2, TimeUnit.SECONDS))
-        assertEquals(listOf(1, 3), writes.toList())
+        assertEquals(listOf(1, 2, 3), writes.toList())
 
         drain.stopAndFlush()
+    }
+
+    @Test
+    fun `graceful stop falls back to discard when a blocking sink never returns`() {
+        val writeEntered = CountDownLatch(1)
+        val releaseWrite = CountDownLatch(1)
+        val workerFinished = CountDownLatch(1)
+        val pauseApplied = CountDownLatch(1)
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val drain = BoundedAudioDrain(
+            maxQueuedBytes = 16,
+            threadName = "bounded-audio-timeout-test",
+            gracefulStopTimeoutMs = 25,
+            onWrite = { data ->
+                events += "write-${data.first()}"
+                writeEntered.countDown()
+                assertTrue(releaseWrite.await(2, TimeUnit.SECONDS))
+            },
+            onPause = { events += "pause"; pauseApplied.countDown(); releaseWrite.countDown() },
+            onFlush = { events += "flush" },
+            onChunkFinished = { workerFinished.countDown() },
+        )
+        drain.start()
+        drain.offer(byteArrayOf(1, 1, 1, 1))
+        assertTrue(writeEntered.await(2, TimeUnit.SECONDS))
+        drain.offer(byteArrayOf(2, 2, 2, 2))
+        val result = drain.stopAndFlush()
+        assertTrue(pauseApplied.await(0, TimeUnit.MILLISECONDS))
+        assertTrue(workerFinished.await(2, TimeUnit.SECONDS))
+        assertEquals(1, result.droppedChunks)
+        assertEquals(4, result.droppedBytes)
+        assertEquals(listOf("write-1", "pause", "flush"), events.toList())
+    }
+
+    @Test
+    fun `graceful stop waits for sink tail before pause and flush`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val drain = BoundedAudioDrain(
+            maxQueuedBytes = 8,
+            threadName = "bounded-audio-tail-test",
+            onWrite = { events += "write" },
+            onTailDrain = { events += "tail" },
+            onPause = { events += "pause" },
+            onFlush = { events += "flush" },
+        )
+        drain.start()
+        drain.offer(byteArrayOf(1))
+        drain.stopAndFlush()
+        assertEquals(listOf("write", "tail", "pause", "flush"), events.toList())
     }
 
     @Test
@@ -189,7 +237,7 @@ class BoundedAudioDrainTest {
         drain.offer(byteArrayOf(7, 7, 7, 7))
         assertTrue(chunkClaimed.await(2, TimeUnit.SECONDS))
 
-        val result = drain.stopAndFlush()
+        val result = drain.stopAndDiscard()
         assertEquals(1, result.droppedChunks)
         assertEquals(4, result.droppedBytes)
 
