@@ -70,6 +70,7 @@ fun ProjectionOverlayControls(
         generateSequence(view.context) { (it as? ContextWrapper)?.baseContext?.takeUnless { base -> base === it } }
             .filterIsInstance<Activity>().firstOrNull()
     }
+    val alwaysInPark by rememberUpdatedState(uiState.alwaysInPark)
     var menuOpen by remember { mutableStateOf(false) }
     var phoneSettingsStatus by remember { mutableStateOf<String?>(null) }
     val driverVideoRestore = if(enableDriverVideoRestore) rememberProductionDriverVideoRestore() else null
@@ -84,7 +85,7 @@ fun ProjectionOverlayControls(
             action = {
                 fun foreground() = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                     view.isAttachedToWindow && view.display?.displayId == Display.DEFAULT_DISPLAY
-                fun parked() = uiState.alwaysInPark || MicrophoneDiagnosticPark.isFreshPark()
+                fun parked() = alwaysInPark || MicrophoneDiagnosticPark.isFreshPark()
                 fun denied() = VehiclePhoneSettingsLauncher.checkLaunch(activity, foreground(), ::parked)
                 val denial = denied()
                 if (denial != null) phoneSettingsStatus = denial.message

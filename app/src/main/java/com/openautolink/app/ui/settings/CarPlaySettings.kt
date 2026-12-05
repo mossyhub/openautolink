@@ -147,8 +147,9 @@ internal fun CarPlayConnectionAdvanced(
     enabled: Boolean,
     showScopedNetworkCredentials: Boolean,
 ) {
+    val settingsUiState by viewModel.uiState.collectAsStateWithLifecycle()
     CarPlayAuthenticationRecovery(viewModel, enabled)
-    AndroidBluetoothSettingsButton()
+    AndroidBluetoothSettingsButton(alwaysInParkOverride = settingsUiState.alwaysInPark)
     if (!wireless) CarPlayReceiverAddress(viewModel, draft, wireless = false, enabled = enabled)
     if (wireless) {
         CarPlayManualNetwork(viewModel, draft, enabled)

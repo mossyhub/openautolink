@@ -20,11 +20,12 @@ import com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark
 
 /** Alternate destination; never opened as a composition/lifecycle side effect. */
 @Composable
-internal fun AndroidBluetoothSettingsButton() {
+internal fun AndroidBluetoothSettingsButton(alwaysInParkOverride: Boolean? = null) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val alwaysInPark by remember(context) { AppPreferences.getInstance(context).alwaysInPark }
-        .collectAsStateWithLifecycle(AppPreferences.DEFAULT_ALWAYS_IN_PARK)
+    val storedAlwaysInPark by remember(context) { AppPreferences.getInstance(context).alwaysInPark }
+        .collectAsStateWithLifecycle(alwaysInParkOverride ?: AppPreferences.DEFAULT_ALWAYS_IN_PARK)
+    val alwaysInPark = alwaysInParkOverride ?: storedAlwaysInPark
     var result by remember { mutableStateOf<AndroidBluetoothSettingsLauncher.Result?>(null) }
     SettingsGroup {
         OutlinedButton(onClick = {

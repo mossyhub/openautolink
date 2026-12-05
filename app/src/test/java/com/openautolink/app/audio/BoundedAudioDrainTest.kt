@@ -245,4 +245,93 @@ class BoundedAudioDrainTest {
         assertTrue(chunkFinished.await(2, TimeUnit.SECONDS))
         assertTrue(writes.isEmpty())
     }
+
+    @Test
+    fun `zero-ms graceful stop timeout never hangs on join(0) and falls back to discard`() {
+        val writeEntered = CountDownLatch(1)
+        val releaseWrite = CountDownLatch(1)
+        val drain = BoundedAudioDrain(
+            maxQueuedBytes = 16,
+            gracefulStopTimeoutMs = 0,
+            threadName = "bounded-audio-zero-timeout-test",
+            onWrite = {
+                writeEntered.countDown()
+                assertTrue(releaseWrite.await(2, TimeUnit.SECONDS))
+            },
+            onPause = { releaseWrite.countDown() },
+            onFlush = {},
+        )
+        drain.start()
+        drain.offer(byteArrayOf(1, 1, 1, 1))
+        assertTrue(writeEntered.await(2, TimeUnit.SECONDS))
+        drain.offer(byteArrayOf(2, 2, 2, 2))
+        val result = drain.stopAndFlush()
+        assertEquals(1, result.droppedChunks)
+        assertEquals(4, result.droppedBytes)
+        assertFalse(result.preempted)
+    }
+
+    @Test
+    fun `stopAndDiscard preempts in-flight tail drain and avoids duplicate pause or flush`() {
+        val tailEntered = CountDownLatch(1)
+        val tailCancelled = CountDownLatch(1)
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val drain = BoundedAudioDrain(
+            maxQueuedBytes = 8,
+            threadName = "bounded-audio-preempt-tail-test",
+            onWrite = { events += "write" },
+            onTailDrain = {
+                events += "tail-start"
+                tailEntered.countDown()
+                assertTrue(tailCancelled.await(2, TimeUnit.SECONDS))
+                events += "tail-exit"
+            },
+            onCancelTailDrain = {
+                events += "cancel-tail"
+                tailCancelled.countDown()
+            },
+            onPause = { events += "pause" },
+            onFlush = { events += "flush" },
+        )
+        drain.start()
+        drain.offer(byteArrayOf(1))
+        var flushResult: BoundedAudioDrain.StopResult? = null
+        val stopper = Thread { flushResult = drain.stopAndFlush() }.also { it.start() }
+        assertTrue(tailEntered.await(2, TimeUnit.SECONDS))
+
+        val discardResult = drain.stopAndDiscard()
+        stopper.join(2_000)
+        assertFalse(stopper.isAlive)
+        assertFalse(discardResult.preempted)
+        assertTrue(flushResult?.preempted == true)
+        assertEquals(1, events.count { it == "pause" })
+        assertEquals(1, events.count { it == "flush" })
+        assertTrue(events.contains("cancel-tail"))
+    }
+
+    @Test
+    fun `graceful stop still pauses and flushes if tail drain throws`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val drain = BoundedAudioDrain(
+            maxQueuedBytes = 8,
+            threadName = "bounded-audio-tail-throws-test",
+            onWrite = { events += "write" },
+            onTailDrain = {
+                events += "tail"
+                throw IllegalStateException("simulated tail failure")
+            },
+            onPause = { events += "pause" },
+            onFlush = { events += "flush" },
+        )
+        drain.start()
+        drain.offer(byteArrayOf(1))
+        var threw = false
+        try {
+            drain.stopAndFlush()
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertEquals(listOf("write", "tail", "pause", "flush"), events.toList())
+    }
 }

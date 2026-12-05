@@ -71,21 +71,28 @@ class AudioPurposeSlotWiringContractTest {
             "app/src/main/java/com/openautolink/app/audio/AudioPurposeSlot.kt",
         ).readText()
 
-        val stop = source.substringAfter("fun stop()")
+        val stop = source.substringAfter("fun stop(")
             .substringBefore("fun pause()")
         val pause = source.substringAfter("fun pause()")
             .substringBefore("fun resume()")
         val resume = source.substringAfter("fun resume()")
             .substringBefore("val isPausedByFocus")
 
-        assertTrue(stop.contains("retireDrain(reason = \"stop\", discard = false)"))
-        assertTrue(pause.contains("retireDrain(reason = \"focus-loss\", discard = true)"))
+        assertTrue(source.contains("private fun usesGracefulStop(): Boolean"))
+        assertTrue(source.contains("track.setStartThresholdInFrames("))
+        assertTrue(stop.contains("retireDrainGracefully(reason = \"stop\", onComplete = onGracefulComplete)"))
+        assertTrue(stop.contains("retireDrainImmediate(reason = \"stop\")"))
+        assertTrue(pause.contains("retireDrainImmediate(reason = \"focus-loss\")"))
+        assertTrue(pause.contains("cancelPendingDrain(reason = \"focus-loss\")"))
+        assertTrue(resume.contains("cancelPendingDrain(reason = \"resume\")"))
         assertTrue(resume.contains("startDrain(track)"))
         assertTrue(source.contains("private val lifecycleLock = Any()"))
         assertTrue(source.contains("@Volatile private var drain:"))
+        assertTrue(source.contains("@Volatile private var pendingDrain:"))
         val start = source.substringAfter("fun start()")
-            .substringBefore("fun stop()")
+            .substringBefore("fun stop(")
         assertTrue(start.contains("synchronized(lifecycleLock)"))
+        assertTrue(start.contains("cancelPendingDrain(reason = \"restart\")"))
         assertTrue(stop.contains("synchronized(lifecycleLock)"))
         assertTrue(
             "The slot must not accept frames until its exact writer exists",
@@ -96,19 +103,33 @@ class AudioPurposeSlotWiringContractTest {
         val aacFeed = source.substringAfter("fun feedAac(data: ByteArray)")
             .substringBefore("fun release()")
         assertTrue(aacFeed.contains("aacDecoder === decoder && active.get()"))
-        val retire = source.substringAfter("private fun retireDrain(reason: String, discard: Boolean)")
-            .substringBefore("fun setVolume(")
-        assertTrue(retire.contains("if (discard) retired.stopAndDiscard() else retired.stopAndFlush()"))
+        val retireGraceful = source.substringAfter("private fun retireDrainGracefully(")
+            .substringBefore("private fun cancelPendingDrain(")
+        val retireImmediate = source.substringAfter("private fun retireDrainImmediate(")
+            .substringBefore("private fun retireDrainGracefully(")
+        assertTrue(retireGraceful.contains("retired.stopAndFlush()"))
+        assertTrue(retireImmediate.contains("retired.stopAndDiscard()"))
+        assertTrue(
+            "Graceful stop must signal AudioTrack release before invoking completion callback",
+            retireGraceful.indexOf("done.countDown()") < retireGraceful.indexOf("onComplete?.invoke()"),
+        )
         assertTrue(source.contains("Audio tail drain completed"))
-        assertTrue(retire.contains("val retiredDecoder = aacDecoder"))
-        assertTrue(retire.indexOf("aacDecoder = null") < retire.indexOf("retiredDecoder?.stop()"))
-        assertTrue(retire.contains("aacRetired=${'$'}{retiredDecoder != null}"))
+        assertTrue(retireImmediate.contains("val retiredDecoder = aacDecoder"))
+        assertTrue(retireImmediate.indexOf("aacDecoder = null") < retireImmediate.indexOf("retiredDecoder?.stop()"))
+        assertTrue(source.contains("aacRetired=${'$'}aacRetired"))
         val drain = projectFile(
             "app/src/main/java/com/openautolink/app/audio/BoundedAudioDrain.kt",
         ).readText()
         val drainStop = drain.substringAfter("fun stopAndFlush()")
             .substringBefore("private fun drainLoop")
+        assertTrue(drainStop.contains("(remainingNs + 999_999L) / 1_000_000L"))
         assertTrue(drainStop.indexOf("onPause()") < drainStop.indexOf("synchronized(writeLock)"))
+        val player = projectFile(
+            "app/src/main/java/com/openautolink/app/audio/AudioPlayerImpl.kt",
+        ).readText()
+        val focusLoss = player.substringAfter("private fun pauseAllActive()")
+            .substringBefore("private fun resumeAllPaused()")
+        assertTrue(focusLoss.contains("slot.isActive || slot.isDraining"))
     }
 
     private fun projectFile(path: String): File {

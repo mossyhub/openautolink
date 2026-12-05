@@ -18,6 +18,7 @@ internal class BoundedAudioDrain(
     private val threadName: String,
     private val onWrite: (ByteArray) -> Unit,
     private val onTailDrain: () -> Unit = {},
+    private val onCancelTailDrain: () -> Unit = {},
     private val onPause: () -> Unit,
     private val onFlush: () -> Unit,
     private val onWorkerStart: () -> Unit = {},
@@ -35,6 +36,7 @@ internal class BoundedAudioDrain(
         val generation: Long,
         val droppedChunks: Int,
         val droppedBytes: Int,
+        val preempted: Boolean = false,
     )
 
     private data class Chunk(val generation: Long, val data: ByteArray)
@@ -48,6 +50,7 @@ internal class BoundedAudioDrain(
     private var generation = 0L
     private var running = false
     private var accepting = false
+    private var cancelled = false
     private var worker: Thread? = null
     private var claimedChunk: Chunk? = null
     private var claimedWriting = false
@@ -58,12 +61,16 @@ internal class BoundedAudioDrain(
     val pendingChunks: Int
         get() = synchronized(monitor) { queue.size }
 
+    val isCancelled: Boolean
+        get() = synchronized(monitor) { cancelled }
+
     fun start(): Long = synchronized(monitor) {
         check(!running) { "audio drain is already running" }
         generation++
         val workerGeneration = generation
         running = true
         accepting = true
+        cancelled = false
         worker = Thread({ drainLoop(workerGeneration) }, threadName).apply {
             isDaemon = true
             start()
@@ -112,6 +119,14 @@ internal class BoundedAudioDrain(
         val stoppedGeneration: Long
         val writer: Thread?
         synchronized(monitor) {
+            if (!running && worker == null) {
+                return StopResult(
+                    generation = generation,
+                    droppedChunks = 0,
+                    droppedBytes = 0,
+                    preempted = cancelled,
+                )
+            }
             stoppedGeneration = generation
             accepting = false
             writer = worker
@@ -119,12 +134,20 @@ internal class BoundedAudioDrain(
         }
         val deadlineNs = System.nanoTime() + gracefulStopTimeoutMs.coerceAtLeast(0L) * 1_000_000L
         var interrupted = false
-        while (writer?.isAlive == true && System.nanoTime() < deadlineNs) {
+        while (writer?.isAlive == true && !isCancelled) {
+            val remainingNs = deadlineNs - System.nanoTime()
+            if (remainingNs <= 0L) break
+            // Ceil to >=1ms: Thread.join(0) waits indefinitely in Java.
+            val waitMs = (remainingNs + 999_999L) / 1_000_000L
             try {
-                writer.join((deadlineNs - System.nanoTime()).coerceAtLeast(1L) / 1_000_000L)
+                writer.join(waitMs)
             } catch (_: InterruptedException) {
                 interrupted = true
             }
+        }
+        if (isCancelled) {
+            if (interrupted) Thread.currentThread().interrupt()
+            return StopResult(stoppedGeneration, 0, 0, preempted = true)
         }
         val drained = writer?.isAlive != true
         if (!drained) {
@@ -134,6 +157,10 @@ internal class BoundedAudioDrain(
         }
         val drainedResult: StopResult
         synchronized(monitor) {
+            if (cancelled) {
+                if (interrupted) Thread.currentThread().interrupt()
+                return StopResult(stoppedGeneration, 0, 0, preempted = true)
+            }
             var droppedBytes = 0
             for (chunk in queue) droppedBytes += chunk.data.size
             val claimedDrop = claimedChunk?.takeIf {
@@ -151,11 +178,18 @@ internal class BoundedAudioDrain(
             worker = null
             monitor.notifyAll()
         }
-        onTailDrain()
-        onPause()
-        synchronized(writeLock) { onFlush() }
+        var preempted = false
+        try {
+            onTailDrain()
+        } finally {
+            preempted = isCancelled
+            if (!preempted) {
+                onPause()
+                synchronized(writeLock) { onFlush() }
+            }
+        }
         if (interrupted) Thread.currentThread().interrupt()
-        return drainedResult
+        return if (preempted) drainedResult.copy(preempted = true) else drainedResult
     }
 
     fun stopAndDiscard(): StopResult {
@@ -164,6 +198,7 @@ internal class BoundedAudioDrain(
             val stoppedGeneration = generation
             accepting = false
             running = false
+            cancelled = true
             generation++
             var droppedBytes = 0
             for (chunk in queue) droppedBytes += chunk.data.size
@@ -180,6 +215,7 @@ internal class BoundedAudioDrain(
             worker = null
             monitor.notifyAll()
         }
+        onCancelTailDrain()
         onPause()
         synchronized(writeLock) { onFlush() }
         return result

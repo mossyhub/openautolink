@@ -69,6 +69,18 @@ class AndroidBluetoothSettingsButtonTest {
         compose.onNodeWithText(AndroidBluetoothSettingsLauncher.Result.OPENED.message).assertExists()
     }
 
+    @Test fun alwaysInParkOverrideAppliesImmediatelyWithoutWaitingForPreferencesFlow() {
+        val app = RuntimeEnvironment.getApplication()
+        val target = ComponentName("com.android.car.settings", "com.android.car.settings.common.CarSettingActivities\$BluetoothSettingsActivity")
+        shadowOf(app.packageManager).addActivityIfNotPresent(target).apply { exported = true; enabled = true }
+        parked = false
+        alwaysInPark.value = false
+        compose.setContent { MaterialTheme { AndroidBluetoothSettingsButton(alwaysInParkOverride = true) } }
+        compose.onNodeWithText("Android Bluetooth settings").performClick()
+        assertEquals(target, shadowOf(app).nextStartedActivity?.component)
+        compose.onNodeWithText(AndroidBluetoothSettingsLauncher.Result.OPENED.message).assertExists()
+    }
+
     @Test fun backgroundPanelDoesNotLaunchEvenWithParkEvidence() {
         val owner = object : androidx.lifecycle.LifecycleOwner {
             val registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(this)
