@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.630 — Complete navigation prompts, steady cluster reroutes, Always in Park controls
+
+- Fixed Android Auto navigation voice prompts getting cut off early by giving prompt audio startup headroom and letting the active prompt finish playing before stopping its audio track.
+- Kept instrument-cluster turn icon and text visible while Android Auto is rerouting, instead of briefly clearing and restarting the cluster card.
+- Applied **Always in Park** to **Switch phone**, **Android Bluetooth settings**, and wireless phone/protocol switching. Real Park is still required for microphone diagnostics and EV telemetry uploads.
+
+## 0.1.629 — Keep wireless CarPlay connected
+
+- Fixed a startup timeout that could end wireless CarPlay after two minutes while projection was already active and playing audio.
+
 ## 0.1.628 — Restore normal CarPlay media status
 
 - Removed **Hide CarPlay playing status** and its saved override. CarPlay reports Playing normally again; audio routing, Bluetooth fallback, and media commands are unchanged. This does not resolve intermittent playback pauses.
