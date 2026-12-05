@@ -334,4 +334,30 @@ class BoundedAudioDrainTest {
         assertTrue(threw)
         assertEquals(listOf("write", "tail", "pause", "flush"), events.toList())
     }
+
+    @Test
+    fun `graceful stop still flushes and restores interrupt if onPause throws`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val drain = BoundedAudioDrain(
+            maxQueuedBytes = 8,
+            threadName = "bounded-audio-pause-throws-test",
+            onWrite = { events += "write" },
+            onTailDrain = { events += "tail" },
+            onPause = {
+                events += "pause"
+                throw IllegalStateException("simulated pause failure")
+            },
+            onFlush = { events += "flush" },
+        )
+        drain.start()
+        drain.offer(byteArrayOf(1))
+        var threw = false
+        try {
+            drain.stopAndFlush()
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertEquals(listOf("write", "tail", "pause", "flush"), events.toList())
+    }
 }

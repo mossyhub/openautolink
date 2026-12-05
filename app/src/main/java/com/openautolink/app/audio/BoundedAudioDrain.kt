@@ -180,15 +180,21 @@ internal class BoundedAudioDrain(
         }
         var preempted = false
         try {
-            onTailDrain()
-        } finally {
-            preempted = isCancelled
-            if (!preempted) {
-                onPause()
-                synchronized(writeLock) { onFlush() }
+            try {
+                onTailDrain()
+            } finally {
+                preempted = isCancelled
+                if (!preempted) {
+                    try {
+                        onPause()
+                    } finally {
+                        synchronized(writeLock) { onFlush() }
+                    }
+                }
             }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
-        if (interrupted) Thread.currentThread().interrupt()
         return if (preempted) drainedResult.copy(preempted = true) else drainedResult
     }
 
