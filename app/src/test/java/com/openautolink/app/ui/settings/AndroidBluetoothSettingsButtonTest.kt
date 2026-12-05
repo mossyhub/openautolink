@@ -81,6 +81,36 @@ class AndroidBluetoothSettingsButtonTest {
         compose.onNodeWithText(AndroidBluetoothSettingsLauncher.Result.OPENED.message).assertExists()
     }
 
+    @Test fun alwaysInParkStillRequiresForegroundAndRestoresParkGateWhenToggledOff() {
+        val app = RuntimeEnvironment.getApplication()
+        val target = ComponentName("com.android.car.settings", "com.android.car.settings.common.CarSettingActivities\$BluetoothSettingsActivity")
+        shadowOf(app.packageManager).addActivityIfNotPresent(target).apply { exported = true; enabled = true }
+        parked = false
+        alwaysInPark.value = true
+        val owner = object : androidx.lifecycle.LifecycleOwner {
+            val registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(this)
+            override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
+        }
+        owner.registry.currentState = androidx.lifecycle.Lifecycle.State.STARTED
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
+                MaterialTheme { AndroidBluetoothSettingsButton() }
+            }
+        }
+        compose.onNodeWithText("Android Bluetooth settings").performClick()
+        compose.onNodeWithText(AndroidBluetoothSettingsLauncher.Result.FOREGROUND_REQUIRED.message).assertExists()
+        assertNull(shadowOf(app).nextStartedActivity)
+
+        compose.runOnIdle {
+            owner.registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED
+            alwaysInPark.value = false
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Android Bluetooth settings").performClick()
+        compose.onNodeWithText(AndroidBluetoothSettingsLauncher.Result.PARK_REQUIRED.message).assertExists()
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
     @Test fun backgroundPanelDoesNotLaunchEvenWithParkEvidence() {
         val owner = object : androidx.lifecycle.LifecycleOwner {
             val registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(this)

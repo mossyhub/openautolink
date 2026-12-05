@@ -232,7 +232,7 @@ class AudioPurposeSlot(
             maxQueuedBytes = maxQueuedBytes,
             threadName = "AudioWrite-$purpose",
             onWorkerStart = { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) },
-            onWrite = { pcm -> writePcm(track, pcm) },
+            onWrite = { pcm -> writePcm(track, pcm) { newDrain.isCancelled } },
             onTailDrain = { waitForAudioTrackTail(track) { newDrain.isCancelled } },
             onCancelTailDrain = { synchronized(tailCancelLock) { tailCancelLock.notifyAll() } },
             onPause = { track.pause() },
@@ -246,11 +246,11 @@ class AudioPurposeSlot(
         )
     }
 
-    private fun writePcm(track: AudioTrack, data: ByteArray) {
+    private fun writePcm(track: AudioTrack, data: ByteArray, cancelled: () -> Boolean) {
         val writeStartNs = System.nanoTime()
         var offset = 0
         var error = 0
-        while (offset < data.size) {
+        while (offset < data.size && !cancelled()) {
             val written = track.write(
                 data,
                 offset,
@@ -272,7 +272,7 @@ class AudioPurposeSlot(
             framesWritten.addAndGet(frames)
             generationFramesWritten.addAndGet(frames)
         }
-        if (writtenBytes < data.size) {
+        if (writtenBytes < data.size && !cancelled()) {
             recordStaleDrop(
                 chunks = 1,
                 bytes = data.size - writtenBytes,
