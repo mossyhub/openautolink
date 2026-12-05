@@ -229,15 +229,28 @@ class AudioPlayerImpl(private val audioManager: AudioManager) : AudioPlayer {
     override fun stopPurpose(purpose: AudioPurpose) {
         synchronized(slotLifecycleLock) {
             val slot = slots[purpose] ?: return@synchronized
-            slot.stop()
             explicitStopTimes[purpose] = System.currentTimeMillis()
+            val draining = slot.stop(
+                onGracefulComplete = { finishStoppedPurpose(purpose, slot) },
+            )
+            if (!draining && !slot.isDraining) {
+                // Notify coordinator and restore volumes immediately when no tail drain is in flight.
+                val actions = coordinator.onPurposeStopped(purpose)
+                applyVolumeActions(actions)
+            }
 
-            // Notify coordinator and restore volumes
+            Log.i(TAG, "Stopped $purpose (draining=$draining, call=${coordinator.callState.value})")
+            DiagnosticLog.i("audio", "AudioTrack stopped: purpose=$purpose draining=$draining")
+            updateStats()
+        }
+    }
+
+    private fun finishStoppedPurpose(purpose: AudioPurpose, expectedSlot: AudioPurposeSlot) {
+        synchronized(slotLifecycleLock) {
+            val current = slots[purpose] ?: return@synchronized
+            if (current !== expectedSlot || current.isActive || current.isDraining) return@synchronized
             val actions = coordinator.onPurposeStopped(purpose)
             applyVolumeActions(actions)
-
-            Log.i(TAG, "Stopped $purpose (call=${coordinator.callState.value})")
-            DiagnosticLog.i("audio", "AudioTrack stopped: purpose=$purpose")
             updateStats()
         }
     }
@@ -267,8 +280,13 @@ class AudioPlayerImpl(private val audioManager: AudioManager) : AudioPlayer {
     private fun pauseAllActive() {
         synchronized(slotLifecycleLock) {
             for ((purpose, slot) in slots) {
-                if (slot.isActive) {
+                if (slot.isActive || slot.isDraining) {
+                    val wasDrainingOnly = !slot.isActive && slot.isDraining
                     slot.pause()
+                    if (wasDrainingOnly) {
+                        val actions = coordinator.onPurposeStopped(purpose)
+                        applyVolumeActions(actions)
+                    }
                     Log.d(TAG, "Paused $purpose (focus loss)")
                 }
             }
@@ -361,8 +379,9 @@ class AudioPlayerImpl(private val audioManager: AudioManager) : AudioPlayer {
                 val idle = slot.idleMs()
                 val timeout = if (purpose == AudioPurpose.MEDIA) IDLE_TIMEOUT_MEDIA_MS else IDLE_TIMEOUT_OTHER_MS
                 if (idle >= timeout) {
-                    slot.stop()
-                    coordinator.onPurposeStopped(purpose)
+                    slot.stop(graceful = false)
+                    val actions = coordinator.onPurposeStopped(purpose)
+                    applyVolumeActions(actions)
                     Log.i(TAG, "Auto-stopped idle $purpose (idle ${idle}ms)")
                     DiagnosticLog.i("audio", "Auto-stopped idle $purpose (${idle}ms)")
                     changed = true

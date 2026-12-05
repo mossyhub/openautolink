@@ -257,6 +257,48 @@ class ProjectionOverlayLayoutTest {
         }
     }
 
+    @Test fun `switch phone rechecks live Always in Park during async disconnect`() {
+        val app = RuntimeEnvironment.getApplication()
+        val gm = ComponentName("com.gm.hmi.connection", "com.gm.connection.phones.PhonesActivity")
+        val action = "com.gm.settings.app.PHONES"
+        val pm = shadowOf(app.packageManager)
+        pm.addActivityIfNotPresent(gm).apply {
+            exported = true
+            enabled = true
+            applicationInfo.enabled = true
+            applicationInfo.flags = applicationInfo.flags or ApplicationInfo.FLAG_SYSTEM
+        }
+        pm.addIntentFilterForActivity(gm, IntentFilter(action).apply { addCategory(Intent.CATEGORY_DEFAULT) })
+        var stillParkedCallback: (() -> Boolean)? = null
+        var openCallback: (() -> Boolean)? = null
+        val liveState = androidx.compose.runtime.mutableStateOf(ProjectionUiState(alwaysInPark = true))
+        mockkObject(MicrophoneDiagnosticPark)
+        try {
+            every { MicrophoneDiagnosticPark.isFreshPark(any(), any(), any()) } returns false
+            compose.setContent {
+                MaterialTheme {
+                    ProjectionOverlayControls(liveState.value, {}, {}, onReconnect = null,
+                        onSwitchPhone = { stillParked, openPhoneSettings, _ ->
+                            stillParkedCallback = stillParked
+                            openCallback = openPhoneSettings
+                        })
+                }
+            }
+            openMenu()
+            tapAction("Switch phone")
+            compose.runOnIdle { assertTrue(checkNotNull(stillParkedCallback).invoke()) }
+            liveState.value = ProjectionUiState(alwaysInPark = false)
+            compose.waitForIdle()
+            compose.runOnIdle {
+                assertFalse(checkNotNull(stillParkedCallback).invoke())
+                assertFalse(checkNotNull(openCallback).invoke())
+            }
+            assertNull(shadowOf(app).nextStartedActivity)
+        } finally {
+            unmockkObject(MicrophoneDiagnosticPark)
+        }
+    }
+
     @Test fun `external reset refreshes live menu without clearing unrelated preferences`() {
         prefs.edit().putString("unrelated", "keep")
             .putFloat("overlay_menu_preferred_x_dp", 100f).putFloat("overlay_menu_preferred_y_dp", 100f)

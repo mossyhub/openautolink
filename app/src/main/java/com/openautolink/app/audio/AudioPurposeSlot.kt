@@ -7,6 +7,7 @@ import android.os.Process
 import android.util.Log
 import com.openautolink.app.diagnostics.DiagnosticLog
 import com.openautolink.app.transport.AudioPurpose
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -38,9 +39,17 @@ class AudioPurposeSlot(
     private var aacDecoder: AacDecoder? = null
     private var trackBufferDurationMs: Long = bufferDurationMs.toLong()
     private val lifecycleLock = Any()
+    private val tailCancelLock = Object()
+
+    private class PendingDrain(
+        val drain: BoundedAudioDrain,
+        val done: CountDownLatch,
+    )
 
     /** One bounded, generation-owned writer per active interval. */
     @Volatile private var drain: BoundedAudioDrain? = null
+    /** Non-blocking graceful prompt drain still playing out its tail; preempted on restart/focus-loss/release. */
+    @Volatile private var pendingDrain: PendingDrain? = null
 
     private val active = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
@@ -79,7 +88,7 @@ class AudioPurposeSlot(
         trackBufferDurationMs = ((trackBufSize.toLong() * 1000L) /
             (sampleRate.toLong() * channelCount.toLong() * 2L)).coerceAtLeast(1L)
 
-        audioTrack = AudioTrack.Builder()
+        val track = AudioTrack.Builder()
             .setAudioAttributes(buildAudioAttributes(purpose))
             .setAudioFormat(AudioFormat.Builder()
                 .setSampleRate(sampleRate)
@@ -89,6 +98,18 @@ class AudioPurposeSlot(
             .setBufferSizeInBytes(trackBufSize)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
+        if (usesGracefulStop()) {
+            val frameBytes = (channelCount * 2).coerceAtLeast(2)
+            val minFrames = if (minBufSize > 0) (minBufSize / frameBytes).coerceAtLeast(1) else 1
+            val promptStartFrames = (sampleRate / 50).coerceAtLeast(1)
+            val capFrames = track.bufferCapacityInFrames.coerceAtLeast(1)
+            runCatching {
+                track.setStartThresholdInFrames(
+                    minOf(minFrames, promptStartFrames).coerceIn(1, capFrames),
+                )
+            }
+        }
+        audioTrack = track
 
         Log.d(TAG, "Initialized $purpose: ${sampleRate}Hz ${channelCount}ch, track=${trackBufSize}B")
     }
@@ -96,6 +117,7 @@ class AudioPurposeSlot(
     fun start() {
         synchronized(lifecycleLock) {
             if (released.get() || active.get()) return@synchronized
+            cancelPendingDrain(reason = "restart")
             val track = audioTrack ?: return@synchronized
             startedAtNs = System.nanoTime()
             generationFramesWritten.set(0)
@@ -107,23 +129,42 @@ class AudioPurposeSlot(
         }
     }
 
-    fun stop() {
-        synchronized(lifecycleLock) {
-            pausedByFocusLoss.set(false)
-            if (!active.getAndSet(false)) return@synchronized
-            startedAtNs = 0L
-            lastFeedTimeNs = 0L
-            retireDrain(reason = "stop", discard = false)
-            Log.d(TAG, "$purpose stopped")
+    /**
+     * Stop playback. Prompt/speech purposes drain queued PCM and the AudioTrack tail
+     * asynchronously so callers do not hold audio/session locks across the tail.
+     * Returns true when a background graceful drain was started.
+     */
+    fun stop(
+        graceful: Boolean = usesGracefulStop(),
+        onGracefulComplete: (() -> Unit)? = null,
+    ): Boolean = synchronized(lifecycleLock) {
+        pausedByFocusLoss.set(false)
+        if (!active.getAndSet(false)) {
+            if (!graceful) cancelPendingDrain(reason = "stop")
+            return@synchronized false
         }
+        startedAtNs = 0L
+        lastFeedTimeNs = 0L
+        val drainingAsync = if (graceful) {
+            retireDrainGracefully(reason = "stop", onComplete = onGracefulComplete)
+        } else {
+            retireDrainImmediate(reason = "stop")
+            false
+        }
+        Log.d(TAG, "$purpose stopped (drainingAsync=$drainingAsync)")
+        drainingAsync
     }
 
     fun pause() {
         synchronized(lifecycleLock) {
-            if (!active.getAndSet(false)) return@synchronized
-            pausedByFocusLoss.set(true)
-            retireDrain(reason = "focus-loss", discard = true)
-            Log.d(TAG, "$purpose paused")
+            if (active.getAndSet(false)) {
+                pausedByFocusLoss.set(true)
+                retireDrainImmediate(reason = "focus-loss")
+                Log.d(TAG, "$purpose paused")
+            } else if (pendingDrain != null) {
+                cancelPendingDrain(reason = "focus-loss")
+                Log.d(TAG, "$purpose pending drain cancelled on focus loss")
+            }
         }
     }
 
@@ -131,6 +172,7 @@ class AudioPurposeSlot(
         synchronized(lifecycleLock) {
             if (released.get() || active.get()) return@synchronized
             if (!pausedByFocusLoss.getAndSet(false)) return@synchronized
+            cancelPendingDrain(reason = "resume")
             val track = audioTrack ?: return@synchronized
             startedAtNs = System.nanoTime()
             lastFeedTimeNs = 0L
@@ -170,10 +212,13 @@ class AudioPurposeSlot(
         }
     }
 
-    private fun pendingAudioWindowMs(): Int = when (purpose) {
-        AudioPurpose.NAVIGATION, AudioPurpose.ASSISTANT, AudioPurpose.ALERT -> SPEECH_BURST_PENDING_AUDIO_MS
-        else -> MAX_PENDING_AUDIO_MS
+    private fun usesGracefulStop(): Boolean = when (purpose) {
+        AudioPurpose.NAVIGATION, AudioPurpose.ASSISTANT, AudioPurpose.ALERT -> true
+        else -> false
     }
+
+    private fun pendingAudioWindowMs(): Int =
+        if (usesGracefulStop()) SPEECH_BURST_PENDING_AUDIO_MS else MAX_PENDING_AUDIO_MS
 
     private fun startDrain(track: AudioTrack) {
         val bytesPerSecond = sampleRate.toLong() * channelCount * 2L
@@ -182,12 +227,14 @@ class AudioPurposeSlot(
             .coerceAtLeast(1L)
             .coerceAtMost(Int.MAX_VALUE.toLong())
             .toInt()
-        val newDrain = BoundedAudioDrain(
+        lateinit var newDrain: BoundedAudioDrain
+        newDrain = BoundedAudioDrain(
             maxQueuedBytes = maxQueuedBytes,
             threadName = "AudioWrite-$purpose",
             onWorkerStart = { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) },
             onWrite = { pcm -> writePcm(track, pcm) },
-            onTailDrain = { waitForAudioTrackTail(track) },
+            onTailDrain = { waitForAudioTrackTail(track) { newDrain.isCancelled } },
+            onCancelTailDrain = { synchronized(tailCancelLock) { tailCancelLock.notifyAll() } },
             onPause = { track.pause() },
             onFlush = { track.flush() },
         )
@@ -246,30 +293,36 @@ class AudioPurposeSlot(
         }
     }
 
-    private fun waitForAudioTrackTail(track: AudioTrack) {
+    private fun waitForAudioTrackTail(track: AudioTrack, cancelled: () -> Boolean) {
         val submittedFrames = generationFramesWritten.get()
-        if (submittedFrames <= 0) return
+        if (submittedFrames <= 0 || cancelled()) return
 
         val startedNs = System.nanoTime()
         val timeoutMs = (trackBufferDurationMs + AUDIO_TRACK_TAIL_MARGIN_MS).coerceAtLeast(1L)
         val deadlineNs = startedNs + timeoutMs * 1_000_000L
         var playedFrames = 0L
-        while (System.nanoTime() < deadlineNs) {
+        while (!cancelled()) {
             val currentHead = track.playbackHeadPosition
             playedFrames = AudioTrackFrameProgress.framesPlayed(
                 generationPlaybackHeadStart.get().toInt(), currentHead,
             )
             if (playedFrames >= submittedFrames) break
-            try {
-                Thread.sleep(AUDIO_TRACK_TAIL_POLL_MS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                break
+            val remainingNs = deadlineNs - System.nanoTime()
+            if (remainingNs <= 0L) break
+            val waitMs = ((remainingNs + 999_999L) / 1_000_000L).coerceAtMost(AUDIO_TRACK_TAIL_POLL_MS)
+            synchronized(tailCancelLock) {
+                if (cancelled()) return@synchronized
+                try {
+                    tailCancelLock.wait(waitMs)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return@waitForAudioTrackTail
+                }
             }
         }
         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
-        val message = "Audio tail drain completed: purpose=$purpose submitted=${submittedFrames} " +
-            "played=$playedFrames elapsedMs=$elapsedMs timeoutMs=$timeoutMs"
+        val message = "Audio tail drain completed: purpose=$purpose submitted=$submittedFrames " +
+            "played=$playedFrames elapsedMs=$elapsedMs timeoutMs=$timeoutMs cancelled=${cancelled()}"
         Log.i(TAG, message)
         DiagnosticLog.i("audio", message)
     }
@@ -299,17 +352,16 @@ class AudioPurposeSlot(
         }
     }
 
-    private fun retireDrain(reason: String, discard: Boolean) {
+    private fun retireDrainImmediate(reason: String) {
         val retiredDecoder = aacDecoder
         aacDecoder = null
         retiredDecoder?.stop()
         val retired = drain
         drain = null
         val result = if (retired != null) {
-            if (discard) retired.stopAndDiscard() else retired.stopAndFlush()
+            retired.stopAndDiscard()
         } else {
             audioTrack?.let { track ->
-                if (!discard) waitForAudioTrackTail(track)
                 track.pause()
                 track.flush()
             }
@@ -318,11 +370,84 @@ class AudioPurposeSlot(
         if (result != null && result.droppedBytes > 0) {
             staleBytesDropped.addAndGet(result.droppedBytes.toLong())
         }
+        logStopApplied(reason, result, aacRetired = retiredDecoder != null)
+    }
+
+    private fun retireDrainGracefully(reason: String, onComplete: (() -> Unit)?): Boolean {
+        val retiredDecoder = aacDecoder
+        aacDecoder = null
+        retiredDecoder?.stop()
+        val retired = drain
+        drain = null
+        if (retired == null) {
+            audioTrack?.let { track ->
+                track.pause()
+                track.flush()
+            }
+            logStopApplied(reason, null, aacRetired = retiredDecoder != null)
+            return false
+        }
+        val done = CountDownLatch(1)
+        val pending = PendingDrain(retired, done)
+        pendingDrain = pending
+        Thread({
+            var preempted = false
+            try {
+                val result = retired.stopAndFlush()
+                preempted = result.preempted
+                if (result.droppedBytes > 0) {
+                    staleBytesDropped.addAndGet(result.droppedBytes.toLong())
+                }
+                if (!preempted) {
+                    logStopApplied(reason, result, aacRetired = retiredDecoder != null)
+                }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "$purpose graceful stop failed", e)
+                preempted = retired.isCancelled
+            } finally {
+                if (pendingDrain === pending) pendingDrain = null
+                done.countDown()
+            }
+            if (!preempted) {
+                onComplete?.invoke()
+            }
+        }, "AudioStop-$purpose").apply {
+            isDaemon = true
+            start()
+        }
+        return true
+    }
+
+    private fun cancelPendingDrain(reason: String) {
+        val pending = pendingDrain ?: return
+        pendingDrain = null
+        val result = pending.drain.stopAndDiscard()
+        if (result.droppedBytes > 0) {
+            staleBytesDropped.addAndGet(result.droppedBytes.toLong())
+        }
+        var interrupted = false
+        while (true) {
+            try {
+                pending.done.await()
+                break
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
+        logStopApplied(reason, result, aacRetired = false)
+    }
+
+    private fun logStopApplied(
+        reason: String,
+        result: BoundedAudioDrain.StopResult?,
+        aacRetired: Boolean,
+    ) {
         val message = "Audio stop applied: purpose=$purpose reason=$reason " +
             "generation=${result?.generation ?: -1} " +
             "droppedQueuedChunks=${result?.droppedChunks ?: 0} " +
             "droppedQueuedBytes=${result?.droppedBytes ?: 0} " +
-            "aacRetired=${retiredDecoder != null} flushed=true"
+            "aacRetired=$aacRetired flushed=true"
         Log.i(TAG, message)
         DiagnosticLog.i("audio", message)
     }
@@ -356,7 +481,8 @@ class AudioPurposeSlot(
     fun release() {
         synchronized(lifecycleLock) {
             if (released.getAndSet(true)) return@synchronized
-            if (active.getAndSet(false)) retireDrain(reason = "release", discard = true)
+            if (active.getAndSet(false)) retireDrainImmediate(reason = "release")
+            cancelPendingDrain(reason = "release")
             aacDecoder?.stop()
             aacDecoder = null
             drain = null
@@ -367,7 +493,8 @@ class AudioPurposeSlot(
     }
 
     val isActive: Boolean get() = active.get()
-    val pendingAudioBytes: Int get() = drain?.pendingBytes ?: 0
+    val isDraining: Boolean get() = pendingDrain?.let { it.done.count > 0L } == true
+    val pendingAudioBytes: Int get() = (drain ?: pendingDrain?.drain)?.pendingBytes ?: 0
     val staleAudioBytesDropped: Long get() = staleBytesDropped.get()
     val ringBufferAvailable: Int get() = 0
     val ringBufferCapacity: Int get() = 0
