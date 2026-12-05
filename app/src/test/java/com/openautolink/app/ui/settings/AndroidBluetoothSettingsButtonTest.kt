@@ -20,13 +20,25 @@ import org.robolectric.annotation.Config
 class AndroidBluetoothSettingsButtonTest {
     @get:Rule val compose = createOalComposeRule()
     private var parked = true
+    private val alwaysInPark = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private val preferences = io.mockk.mockk<com.openautolink.app.data.AppPreferences>()
 
     @org.junit.Before fun parkFixture() {
-        io.mockk.mockkObject(com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark)
+        parked = true
+        alwaysInPark.value = false
+        io.mockk.mockkObject(
+            com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark,
+            com.openautolink.app.data.AppPreferences.Companion,
+        )
+        io.mockk.every { com.openautolink.app.data.AppPreferences.getInstance(any()) } returns preferences
+        io.mockk.every { preferences.alwaysInPark } returns alwaysInPark
         io.mockk.every { com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark.isFreshPark(any(), any(), any()) } answers { parked }
     }
     @org.junit.After fun clearParkFixture() {
-        io.mockk.unmockkObject(com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark)
+        io.mockk.unmockkObject(
+            com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark,
+            com.openautolink.app.data.AppPreferences.Companion,
+        )
     }
 
     @Test fun unknownOrNonParkShowsRetryGuidanceAndRechecksParkOnNextUserClick() {
@@ -41,6 +53,19 @@ class AndroidBluetoothSettingsButtonTest {
         parked = true
         compose.onNodeWithText("Android Bluetooth settings").performClick()
         assertEquals(target, shadowOf(app).nextStartedActivity?.component)
+        compose.onNodeWithText(AndroidBluetoothSettingsLauncher.Result.OPENED.message).assertExists()
+    }
+
+    @Test fun alwaysInParkBypassesOnlyTheFreshParkRequirement() {
+        val app = RuntimeEnvironment.getApplication()
+        val target = ComponentName("com.android.car.settings", "com.android.car.settings.common.CarSettingActivities\$BluetoothSettingsActivity")
+        shadowOf(app.packageManager).addActivityIfNotPresent(target).apply { exported = true; enabled = true }
+        parked = false
+        alwaysInPark.value = true
+        compose.setContent { MaterialTheme { AndroidBluetoothSettingsButton() } }
+        compose.onNodeWithText("Android Bluetooth settings").performClick()
+        assertEquals(target, shadowOf(app).nextStartedActivity?.component)
+        io.mockk.verify(exactly = 0) { com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark.isFreshPark(any(), any(), any()) }
         compose.onNodeWithText(AndroidBluetoothSettingsLauncher.Result.OPENED.message).assertExists()
     }
 

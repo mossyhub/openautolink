@@ -101,6 +101,7 @@ data class ProjectionUiState(
      * car sits in after an ignition cycle while it waits for the phone.
      */
     val reconnectAttempt: Int = 0,
+    val alwaysInPark: Boolean = AppPreferences.DEFAULT_ALWAYS_IN_PARK,
     /** Shows the floating "simulate ignition cycle" button. Maintainer tool. */
     val simulateIgnitionButton: Boolean = false,
     /** Visibility of the user-configurable floating controls. */
@@ -118,6 +119,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private val preferences = AppPreferences.getInstance(application)
+    private val alwaysInPark = preferences.alwaysInPark
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppPreferences.DEFAULT_ALWAYS_IN_PARK)
     private val knownPhonesStore = KnownPhonesStore(preferences)
     private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val connectivityManager = application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -224,7 +227,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun parkedForWirelessChoice(): Boolean =
-        !getApplication<Application>().packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOMOTIVE) ||
+        alwaysInPark.value ||
+            !getApplication<Application>().packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOMOTIVE) ||
             com.openautolink.app.input.IgnitionMonitor.isConfirmedParked()
 
     private fun refreshWirelessStartupChoice() {
@@ -2383,7 +2387,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
         preferences.overlayPhoneSwitchButton,
         preferences.overlayReconnectButton,
         preferences.projectionConnectionPolicy.state,
-        startupChoice.map { it != null }, preparingWirelessCarPlay,
+        startupChoice.map { it != null }, preparingWirelessCarPlay, alwaysInPark,
     ) { values ->
         ProjectionUiState(
             sessionState = values[0] as SessionState,
@@ -2424,6 +2428,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
             androidAutoEnabled = (values[34] as com.openautolink.app.transport.ProjectionConnectionPolicy.Snapshot).androidAutoAllowed,
             showWirelessStartupChoice = values[35] as Boolean,
             preparingWirelessCarPlay = values[36] as Boolean,
+            alwaysInPark = values[37] as Boolean,
         )
     }.stateIn(
         viewModelScope,
@@ -2445,7 +2450,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val power = com.openautolink.app.input.IgnitionMonitor
             combine(power.ignitionState, power.gearSelection, preferences.projectionConnectionPolicy.state,
-                sessionManager.sessionState, _carPlayState,
+                sessionManager.sessionState, _carPlayState, alwaysInPark,
                 sessionManager.callState ?: kotlinx.coroutines.flow.flowOf(com.openautolink.app.audio.CallState.IDLE)) { Unit }.collect {
                 refreshWirelessStartupChoice()
             }

@@ -415,6 +415,25 @@ class UsbSettingsSaveTransactionTest {
         verify(exactly = 0) { settings.saveAndReconnect() }
     }
 
+    @Test fun alwaysInParkReleasesWirelessPhoneSwitchAdmissionWithoutFreshPark() = runBlocking {
+        setup(configuredAa = "wpp", actualAa = "wpp",
+            cp = CarPlaySettings(enabled = true, connectionMode = "wireless"))
+        val app = RuntimeEnvironment.getApplication()
+        org.robolectric.Shadows.shadowOf(app.packageManager)
+            .setSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOMOTIVE, true)
+        val power = com.openautolink.app.input.IgnitionMonitor
+        mockkObject(power)
+        every { power.isOffOrLocked() } returns false
+        every { power.isConfirmedParked() } returns false
+        awaitMainOutcome(5000) { preferences.projectionConnectionPolicy.wirelessAllowed }
+        assertFalse(projection.canSwitchWirelessPhone())
+        preferences.setAlwaysInPark(true)
+        awaitMainOutcome(5000) { projection.canSwitchWirelessPhone() }
+        assertTrue(projection.canSwitchWirelessPhone())
+        preferences.setAlwaysInPark(false)
+        awaitMainOutcome(5000) { !projection.canSwitchWirelessPhone() }
+    }
+
     @Test fun liveWirelessSwitchIsAvailableUntilUsbActuallyOwnsProjection() {
         setup(configuredAa = "wpp", actualAa = "wpp",
             cp = CarPlaySettings(enabled = true, connectionMode = "wireless"))

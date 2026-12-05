@@ -2197,6 +2197,7 @@ private fun InputTab(viewModel: SettingsViewModel, uiState: SettingsUiState) {
             Text(
                 text = "Tell Android Auto and CarPlay that the vehicle is parked. When off, both use real vehicle state; " +
                     "missing or invalid gear keeps driving restrictions in place. Enable only while safely parked. " +
+                    "OAL phone switching, wireless phone choices and parked phone-settings actions follow this choice. " +
                     "Android Auto applies changes immediately; CarPlay applies them after the next phone connection. " +
                     "Actual vehicle data, secondary displays and video permissions are unchanged.",
                 style = MaterialTheme.typography.bodyMedium,
