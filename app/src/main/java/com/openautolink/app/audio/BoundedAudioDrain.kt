@@ -8,13 +8,16 @@ import java.util.ArrayDeque
  * [offer] never blocks the protocol callback. When the pending-byte budget is
  * exceeded, the oldest queued chunks are discarded so a temporary slow
  * AudioTrack cannot turn into seconds of stale playback. [stopAndFlush]
- * invalidates the exact writer generation, clears pending chunks, waits for an
- * in-flight write to leave the sink, and only then flushes it.
+ * closes admission, lets the worker finish accepted chunks, waits for any sink
+ * tail, and only then pauses/flushes. [stopAndDiscard] keeps the immediate
+ * cancellation path for focus loss and teardown.
  */
 internal class BoundedAudioDrain(
     maxQueuedBytes: Int,
+    private val gracefulStopTimeoutMs: Long = 1_500L,
     private val threadName: String,
     private val onWrite: (ByteArray) -> Unit,
+    private val onTailDrain: () -> Unit = {},
     private val onPause: () -> Unit,
     private val onFlush: () -> Unit,
     private val onWorkerStart: () -> Unit = {},
@@ -44,6 +47,7 @@ internal class BoundedAudioDrain(
     private var queuedBytes = 0
     private var generation = 0L
     private var running = false
+    private var accepting = false
     private var worker: Thread? = null
     private var claimedChunk: Chunk? = null
     private var claimedWriting = false
@@ -59,6 +63,7 @@ internal class BoundedAudioDrain(
         generation++
         val workerGeneration = generation
         running = true
+        accepting = true
         worker = Thread({ drainLoop(workerGeneration) }, threadName).apply {
             isDaemon = true
             start()
@@ -67,7 +72,7 @@ internal class BoundedAudioDrain(
     }
 
     fun offer(data: ByteArray): OfferResult = synchronized(monitor) {
-        if (!running || data.isEmpty()) {
+        if (!running || !accepting || data.isEmpty()) {
             return@synchronized OfferResult(
                 accepted = false,
                 droppedChunks = 0,
@@ -104,9 +109,60 @@ internal class BoundedAudioDrain(
     }
 
     fun stopAndFlush(): StopResult {
+        val stoppedGeneration: Long
+        val writer: Thread?
+        synchronized(monitor) {
+            stoppedGeneration = generation
+            accepting = false
+            writer = worker
+            monitor.notifyAll()
+        }
+        val deadlineNs = System.nanoTime() + gracefulStopTimeoutMs.coerceAtLeast(0L) * 1_000_000L
+        var interrupted = false
+        while (writer?.isAlive == true && System.nanoTime() < deadlineNs) {
+            try {
+                writer.join((deadlineNs - System.nanoTime()).coerceAtLeast(1L) / 1_000_000L)
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+        val drained = writer?.isAlive != true
+        if (!drained) {
+            val fallback = stopAndDiscard()
+            if (interrupted) Thread.currentThread().interrupt()
+            return fallback
+        }
+        val drainedResult: StopResult
+        synchronized(monitor) {
+            var droppedBytes = 0
+            for (chunk in queue) droppedBytes += chunk.data.size
+            val claimedDrop = claimedChunk?.takeIf {
+                !claimedWriting && it.generation == stoppedGeneration
+            }
+            drainedResult = StopResult(
+                stoppedGeneration,
+                queue.size + if (claimedDrop != null) 1 else 0,
+                droppedBytes + (claimedDrop?.data?.size ?: 0),
+            )
+            queue.clear()
+            queuedBytes = 0
+            running = false
+            generation++
+            worker = null
+            monitor.notifyAll()
+        }
+        onTailDrain()
+        onPause()
+        synchronized(writeLock) { onFlush() }
+        if (interrupted) Thread.currentThread().interrupt()
+        return drainedResult
+    }
+
+    fun stopAndDiscard(): StopResult {
         val result: StopResult
         synchronized(monitor) {
             val stoppedGeneration = generation
+            accepting = false
             running = false
             generation++
             var droppedBytes = 0
@@ -124,18 +180,8 @@ internal class BoundedAudioDrain(
             worker = null
             monitor.notifyAll()
         }
-
-        // Pause first. Android's streaming AudioTrack can otherwise leave a
-        // blocking write waiting for playback capacity while stop waits for the
-        // same write to release this lock.
         onPause()
-        // Do not interrupt the worker here: it may already be inside the sink.
-        // notifyAll() above wakes a worker waiting for queued data.
-        // If a write already entered the sink, let it return before flushing.
-        // If it has not entered yet, its generation check below will reject it.
-        synchronized(writeLock) {
-            onFlush()
-        }
+        synchronized(writeLock) { onFlush() }
         return result
     }
 
@@ -144,6 +190,7 @@ internal class BoundedAudioDrain(
         while (true) {
             val chunk = synchronized(monitor) {
                 while (running && generation == workerGeneration && queue.isEmpty()) {
+                    if (!accepting) return
                     try {
                         monitor.wait()
                     } catch (_: InterruptedException) {
