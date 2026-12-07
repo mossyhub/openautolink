@@ -356,7 +356,13 @@ class OalMediaSessionManager private constructor(private val context: Context) {
                     }
                 }
                 runCatching { target.onDiagnostic("media stage=media-command-ingress command=${command.name} controller=$controller sequence=$sequence elapsedMs=$elapsedMs") }
-                target.callback.onCommand(command)
+                // A vehicle source switch while the car's own Bluetooth still reaches the phone is
+                // arbitration between two faces of one phone, not a user pause. Only the projection
+                // can decide that; anything it does not handle keeps the ordinary Pause.
+                if (GmMediaControlPolicy.isVehicleSourceSwitch(command, controller) &&
+                    runCatching { target.callback.onVehicleSourceSwitch() }.getOrDefault(false)) {
+                    runCatching { target.onDiagnostic("media stage=media-command-policy command=STOP controller=car-service applied=release-local-output reason=car-bluetooth-media") }
+                } else target.callback.onCommand(command)
             }
             if(command==GmMediaControlPolicy.Command.PLAY) MediaReadinessDiagnostics.event(if(delivered)
                 MediaReadinessDiagnostics.Event.CALLBACK_PLAY_ADMITTED else MediaReadinessDiagnostics.Event.CALLBACK_PLAY_STALE_OWNER)
@@ -381,6 +387,9 @@ class OalMediaSessionManager private constructor(private val context: Context) {
     interface MediaControlCallback {
         fun onCommand(command: GmMediaControlPolicy.Command)
         fun onCommandForOwner(command:GmMediaControlPolicy.Command,owner:Any,nativeGeneration:Long) { onCommand(command) }
+        /** CarMediaService STOP on a vehicle source switch. True only when the projection quiesced
+         * its own output WITHOUT commanding the phone; false keeps the ordinary [onCommand] STOP. */
+        fun onVehicleSourceSwitch(): Boolean = false
     }
 
     fun initialize() {

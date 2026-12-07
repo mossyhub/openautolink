@@ -931,6 +931,23 @@ class ProjectionReceiver(
             true
         } catch (_: RejectedExecutionException) { commandQueue(index, "deferred", "queue-full"); false }
     }
+    /**
+     * Vehicle source arbitration (CarMediaService STOP) while the car's own Bluetooth media links
+     * still reach the phone. Pausing the phone there only feeds the loop between its two sources.
+     * Revoke play/resume authority and publish blocked output exactly like Pause ingress, but never
+     * command the phone. False unless this is the exact authenticated media owner; the caller then
+     * keeps the ordinary Pause.
+     */
+    fun releaseMediaOutput(session: AirPlaySession): Boolean {
+        if (!currentMediaOwner(session)) return false
+        mediaPlayEpoch.incrementAndGet()
+        playbackRevision.incrementAndGet()
+        if (resumeCandidate.getAndSet(null)!=null) status("media stage=media-resume-policy reason=phone-resume result=canceled")
+        sink.cancelPhoneResume()
+        sink.cancelPendingMediaPlay()
+        status("media stage=media-control index=2 outcome=withheld reason=car-bluetooth-media")
+        return true
+    }
     private fun commandQueue(index: Int, outcome: String, reason: String) {
         status("media stage=media-command-queue index=$index outcome=$outcome reason=$reason")
     }

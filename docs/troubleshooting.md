@@ -93,10 +93,11 @@ Normal phone pause→play recovery makes one bounded MEDIA focus attempt per fre
 
 ## CarPlay keeps pausing
 
+- **“The car’s Bluetooth media is connected to a phone” notice:** OAL shows this during CarPlay audio while the car’s own Bluetooth media link is still connected. That can be **Media audio**, or the car’s play/pause link, which can stay connected after Media audio is turned off. The car then treats the iPhone as a second audio source and can pause CarPlay music. While parked, tap **Phone settings** on the notice and turn off **Media audio** for the iPhone. If the notice stays, disconnect and reconnect the iPhone on that screen. **Phone settings** does not end CarPlay. While the notice shows, OAL no longer pauses the iPhone when the car switches its own audio source; steering-wheel and on-screen Pause still work.
 - **Wireless CarPlay on the car hotspot:** If music keeps pausing, choose **Settings → Audio → CarPlay → Car hotspot audio → Bluetooth media fallback** and **CarPlay calls → Call handling → Car Bluetooth**. Enable **Media audio** and **Phone calls** for the iPhone, select **Bluetooth** in vehicle Audio, then tap **Save changes** in OAL and let CarPlay reconnect while parked. [Watch the setup animation](settings-walkthroughs.md#wireless-carplay-audio).
 - **What changes:** CarPlay stays on screen, but CarPlay audio and the microphone are off. The vehicle handles sound and calls over Bluetooth. For separate CarPlay audio channels, use [wired USB CarPlay](../README.md#usb-1) with the iPhone unpaired from the vehicle’s Bluetooth.
 - If you only want Bluetooth calls and playback is stable, leave **CarPlay audio** selected instead. Bluetooth media fallback is not required for Bluetooth calls.
-- If pauses continue, [upload logs](settings-walkthroughs.md#troubleshooting-settings) and note the approximate time, connection mode, and selected vehicle Audio source. The workaround does not fix the pauses on the CarPlay audio route.
+- If pauses continue, [upload logs](settings-walkthroughs.md#troubleshooting-settings) and note the approximate time, connection mode, and selected vehicle Audio source. Logs record whether the car’s Bluetooth media link was connected. The Bluetooth media fallback workaround does not fix the pauses on the CarPlay audio route.
 
 ## USB settings saved but the display did not change
 

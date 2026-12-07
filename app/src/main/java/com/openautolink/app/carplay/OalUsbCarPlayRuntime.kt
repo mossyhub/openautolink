@@ -383,9 +383,14 @@ class OalUsbCarPlayRuntime(
                     sendLimitedUI = session::setLimitedUIIfEventReady, evCapture = evCapture))
             },runtimeMetadataFactory={ session, receipt -> own {
                 active()
+                // Same-iPhone USB + car Bluetooth media is the same second-controller conflict.
+                val carBluetoothMedia = own { CarBluetoothMediaConflict.acquire(context, receipt) }
                 val metadata = OalCarPlayMetadataLink(SystemClock::elapsedRealtime, receipt,
                     OalCarPlayMetadataHost(context.applicationContext, receipt = receipt, attemptContext = attemptContext,
-                        clusterSelection = clusterSelection) { index ->
+                        clusterSelection = clusterSelection,
+                        sourceSwitchRelease = {
+                            carBluetoothMedia.mediaConnected() && receiver?.releaseMediaOutput(session) == true
+                        }) { index ->
                         receiver?.mediaCommand(session, index) == true
                     }).apply {
                         capturePlaybackObservation = capture@ {

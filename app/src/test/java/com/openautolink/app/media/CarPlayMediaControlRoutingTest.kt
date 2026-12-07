@@ -151,6 +151,74 @@ class CarPlayMediaControlRoutingTest {
             assertTrue(receipts.all { !it.contains("com.") && !it.contains(" uid=") && !it.contains(" pid=") })
         } finally { MetadataHostOwnership.process.retire(owner) {}; manager.release() }
     }
+    private fun controller(packageName: String) {
+        every { anyConstructed<MediaSessionCompat>().currentControllerInfo } returns
+            androidx.media.MediaSessionManager.RemoteUserInfo(packageName, 123, 456)
+    }
+    @Test fun vehicleSourceSwitchStopIsReleasedLocallyOnlyWhenTheProjectionHandlesIt() {
+        val (manager,callback)=manager()
+        val owner=Any(); val receipts=mutableListOf<String>(); val received=mutableListOf<GmMediaControlPolicy.Command>()
+        var release=true; var consulted=0
+        assertTrue(MetadataHostOwnership.process.claim(owner))
+        try {
+            manager.installCarPlayControls(owner, object : OalMediaSessionManager.MediaControlCallback {
+                override fun onCommand(command: GmMediaControlPolicy.Command) { received.add(command) }
+                override fun onVehicleSourceSwitch(): Boolean { consulted++; return release }
+            }, receipts::add)
+            controller("com.android.car")
+            callback.onStop()
+            assertEquals("a handled source switch must not pause the phone",emptyList<GmMediaControlPolicy.Command>(),received)
+            assertEquals(1,consulted)
+            assertEquals("media stage=media-command-policy command=STOP controller=car-service applied=release-local-output reason=car-bluetooth-media",receipts.last())
+            assertTrue("the original ingress receipt is retained",receipts[receipts.lastIndex-1].startsWith("media stage=media-command-ingress command=STOP controller=car-service "))
+            callback.onPause()
+            assertEquals("car-service PAUSE is not source arbitration",listOf(GmMediaControlPolicy.Command.PAUSE),received)
+            release=false
+            callback.onStop()
+            assertEquals("an unhandled source switch keeps the ordinary Pause",
+                listOf(GmMediaControlPolicy.Command.PAUSE,GmMediaControlPolicy.Command.STOP),received)
+            assertEquals(2,consulted)
+            release=true
+            listOf("com.gm.rhmi","com.android.systemui","com.android.bluetooth").forEach { pkg ->
+                controller(pkg)
+                callback.onStop()
+            }
+            assertEquals("user STOPs from vehicle UI still pause the phone",5,received.size)
+            assertEquals("only car-service STOP consults the projection",2,consulted)
+            every { anyConstructed<MediaSessionCompat>().currentControllerInfo } throws IllegalStateException("outside callback")
+            callback.onStop()
+            assertEquals("unknown controllers keep the ordinary Pause",6,received.size)
+            assertEquals(2,consulted)
+        } finally { MetadataHostOwnership.process.retire(owner) {}; manager.release() }
+    }
+    @Test fun productionHostReleasesVehicleSourceSwitchWithoutHidAndKeepsPauseOtherwise() {
+        val (manager,callback)=manager()
+        val app=RuntimeEnvironment.getApplication()
+        val prefs=mockk<com.openautolink.app.data.AppPreferences>()
+        mockkObject(com.openautolink.app.data.AppPreferences.Companion)
+        every { com.openautolink.app.data.AppPreferences.getInstance(any()) } returns prefs
+        every { prefs.clusterNavigation } returns kotlinx.coroutines.flow.flowOf(false)
+        every { prefs.distanceUnits } returns kotlinx.coroutines.flow.flowOf("auto")
+        mockkObject(OalMediaSessionManager.Companion)
+        every { OalMediaSessionManager.getInstance(any()) } returns manager
+        val sent=mutableListOf<Int>(); var release=true; var releases=0
+        val host=com.openautolink.app.carplay.OalCarPlayMetadataHost(app,
+            sourceSwitchRelease={ releases++; release }) { sent.add(it);true }
+        try {
+            assertTrue(host.start())
+            controller("com.android.car")
+            callback.onStop()
+            assertEquals("released source switch writes no HID Pause",emptyList<Int>(),sent)
+            assertEquals(1,releases)
+            release=false
+            callback.onStop()
+            assertEquals(listOf(2),sent)
+            controller("com.gm.rhmi")
+            callback.onStop();callback.onPlay()
+            assertEquals(listOf(2,2,1),sent)
+            assertEquals("vehicle UI STOP never consults the release",2,releases)
+        } finally { host.close();manager.release() }
+    }
     @Test fun carPlayOwnedStopNeverFallsBackToAndroidAuto() {
         val (manager,callback)=manager()
         val aa=mockk<OalMediaSessionManager.MediaControlCallback>(relaxed=true)

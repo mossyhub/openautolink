@@ -111,6 +111,25 @@ class CarPlayReceiverMediaControlTest {
             assertFalse(command(receiver,session,7))
         } finally { receiver.close();assertTrue(receiver.awaitClosed(3000)) }
     }
+    @Test fun vehicleSourceReleaseRevokesPlayAuthorityWithoutCommandingThePhone() {
+        val lines=CopyOnWriteArrayList<String>(); val receiver=receiver { lines.add(it) }
+        val session=mock(AirPlaySession::class.java); admit(receiver,session)
+        val sink=field(receiver,"sink").get(receiver) as com.shilapi.xcertplay.media.AndroidMediaSink
+        val input=field(receiver,"input").get(receiver) as ExecutorService
+        val statuses=field(receiver,"statuses").get(receiver) as ExecutorService
+        val epoch=field(receiver,"mediaPlayEpoch").get(receiver) as java.util.concurrent.atomic.AtomicLong
+        try {
+            val playEpoch=epoch.get(); val resumeEpoch=sink.phoneResumeGeneration()
+            assertTrue(receiver.releaseMediaOutput(session))
+            input.submit {}.get(3,TimeUnit.SECONDS); statuses.submit {}.get(3,TimeUnit.SECONDS)
+            assertTrue("an in-flight Play cannot survive the source switch",epoch.get()>playEpoch)
+            assertTrue("pending phone-resume authority is revoked",sink.phoneResumeGeneration()>resumeEpoch)
+            verify(session,never()).sendMedia(org.mockito.ArgumentMatchers.anyInt(),(org.mockito.ArgumentMatchers.any<() -> Boolean>() ?: { true }))
+            verify(session,never()).sendMedia(org.mockito.ArgumentMatchers.anyInt())
+            assertTrue(lines.contains("media stage=media-control index=2 outcome=withheld reason=car-bluetooth-media"))
+            assertFalse("only the exact authenticated media owner",receiver.releaseMediaOutput(mock(AirPlaySession::class.java)))
+        } finally { receiver.close();assertTrue(receiver.awaitClosed(3000)) }
+    }
     @Test fun userPlayTransportWaitsForFocusGrantInsteadOfOverridingCallDenial() {
         val receiver=receiver();val session=mock(AirPlaySession::class.java);admit(receiver,session)
         val manager=RuntimeEnvironment.getApplication().getSystemService(android.media.AudioManager::class.java)
