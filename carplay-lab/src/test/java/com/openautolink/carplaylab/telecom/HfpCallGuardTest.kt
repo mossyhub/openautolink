@@ -96,6 +96,27 @@ class HfpCallGuardTest {
         assertFalse("old proxy survives disconnect", guard.isClear)
         guard.close()
     }
+    @Test fun everyProxyHandedOverIsClosedOnceAndALateOneAtOnce() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT)
+        shadowOf(app.getSystemService(BluetoothManager::class.java).adapter).setState(BluetoothAdapter.STATE_ON)
+        val guard = HfpCallGuard(app); val closed = mutableListOf<BluetoothProfile>()
+        guard.retireProxy = { closed.add(it) }
+        val original = Profile(); val retry = Profile()
+        guard.listener.onServiceConnected(16, original)
+        // Bluetooth restart: the original drops, the poll's retry hands over a second proxy, and
+        // the original then reconnects by itself. Nothing is closed while the guard runs.
+        guard.listener.onServiceDisconnected(16)
+        guard.listener.onServiceConnected(16, retry)
+        guard.listener.onServiceConnected(16, original)
+        assertTrue(closed.isEmpty())
+        guard.close()
+        assertEquals("each registered proxy is closed exactly once", 2, closed.size)
+        assertTrue(closed.any { it === original } && closed.any { it === retry })
+        val late = Profile()
+        guard.listener.onServiceConnected(16, late)
+        assertSame("a proxy that connects after close is closed at once", late, closed.last())
+    }
     @Test fun anyPassengerHfpBlocksAndEmptyOrPermissionRevocationNeverClaimsClear() {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT)

@@ -20,6 +20,16 @@ class CarBluetoothMediaConflictWiringTest {
         }
     }
 
+    @Test fun bothRuntimesReleaseTheHoldWithTheSessionAndExposeTheActiveRelease() {
+        for (name in listOf("OalCarPlayRuntime.kt", "OalUsbCarPlayRuntime.kt")) {
+            val factory = source(name).substringAfter("runtimeMetadataFactory").substringBefore("drivingRestrictions")
+            assertTrue("$name must release the census hold with the AirPlay session's metadata link",
+                factory.contains("receipt, sessionHold = carBluetoothMedia)"))
+            assertTrue("$name must let play/pause toggles see a release that is still in effect",
+                factory.contains("sourceSwitchReleaseActive = { receiver?.mediaReleaseActive(session) == true }"))
+        }
+    }
+
     @Test fun bluetoothMediaFallbackNeverReportsItsExpectedBluetoothAudioAsAConflict() {
         val factory = source("OalCarPlayRuntime.kt").substringAfter("runtimeMetadataFactory")
             .substringBefore("CarPlayBluetoothDiagnosticLink(")
@@ -37,6 +47,10 @@ class CarBluetoothMediaConflictWiringTest {
         assertTrue("notice honors Always in Park", notice.contains("alwaysInPark || MicrophoneDiagnosticPark.isFreshPark()"))
         assertTrue("screen passes the live Always-in-Park state into the notice",
             screen.contains("CarBluetoothMediaNotice(alwaysInPark = uiState.alwaysInPark"))
+        assertTrue("Hide lives in the ViewModel, so it survives the notice leaving the screen",
+            screen.contains("expanded = carBluetoothMediaNoticeExpanded") &&
+                screen.contains("onExpandedChange = viewModel::expandCarBluetoothMediaNotice"))
+        assertTrue("no composable-local expanded state", !notice.contains("rememberSaveable"))
         assertTrue("never the Switch phone disconnect path", !notice.contains("switchViaVehiclePhones") &&
             !notice.contains("onSwitchPhone"))
     }

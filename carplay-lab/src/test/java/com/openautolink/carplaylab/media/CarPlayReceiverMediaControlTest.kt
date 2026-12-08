@@ -111,6 +111,20 @@ class CarPlayReceiverMediaControlTest {
             assertFalse(command(receiver,session,7))
         } finally { receiver.close();assertTrue(receiver.awaitClosed(3000)) }
     }
+    /** Grants MEDIA focus through a real stream start and returns its request for focus changes. */
+    private fun holdMediaFocus(sink: com.shilapi.xcertplay.media.AndroidMediaSink): android.media.AudioFocusRequest {
+        org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication().getSystemService(android.media.AudioManager::class.java))
+            .setNextFocusRequestResponse(android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        sink.onAudioStarted(com.shilapi.xcertplay.airplay.AudioStreamId(100,"media"),
+            requireNotNull(com.shilapi.xcertplay.media.AudioOutputSupport.negotiate(0x4000L,100,"media")),0)
+        assertTrue(sink.holdsMediaFocus())
+        return field(sink,"focus").get(sink) as android.media.AudioFocusRequest
+    }
+    private fun focusChange(request: android.media.AudioFocusRequest, change: Int) =
+        (android.media.AudioFocusRequest::class.java.getDeclaredMethod("getOnAudioFocusChangeListener").invoke(request)
+            as android.media.AudioManager.OnAudioFocusChangeListener).onAudioFocusChange(change)
+    private fun pauses(session: AirPlaySession) =
+        mockingDetails(session).invocations.count { it.method.name=="sendMedia" && it.arguments[0]==2 }
     @Test fun vehicleSourceReleaseRevokesPlayAuthorityWithoutCommandingThePhone() {
         val lines=CopyOnWriteArrayList<String>(); val receiver=receiver { lines.add(it) }
         val session=mock(AirPlaySession::class.java); admit(receiver,session)
@@ -119,6 +133,7 @@ class CarPlayReceiverMediaControlTest {
         val statuses=field(receiver,"statuses").get(receiver) as ExecutorService
         val epoch=field(receiver,"mediaPlayEpoch").get(receiver) as java.util.concurrent.atomic.AtomicLong
         try {
+            holdMediaFocus(sink)
             val playEpoch=epoch.get(); val resumeEpoch=sink.phoneResumeGeneration()
             assertTrue(receiver.releaseMediaOutput(session))
             input.submit {}.get(3,TimeUnit.SECONDS); statuses.submit {}.get(3,TimeUnit.SECONDS)
@@ -127,7 +142,61 @@ class CarPlayReceiverMediaControlTest {
             verify(session,never()).sendMedia(org.mockito.ArgumentMatchers.anyInt(),(org.mockito.ArgumentMatchers.any<() -> Boolean>() ?: { true }))
             verify(session,never()).sendMedia(org.mockito.ArgumentMatchers.anyInt())
             assertTrue(lines.contains("media stage=media-control index=2 outcome=withheld reason=car-bluetooth-media"))
+            assertTrue("the phone still plays through OAL",receiver.mediaReleaseActive(session))
             assertFalse("only the exact authenticated media owner",receiver.releaseMediaOutput(mock(AirPlaySession::class.java)))
+        } finally { receiver.close();assertTrue(receiver.awaitClosed(3000)) }
+    }
+    @Test fun vehicleSourceReleaseWithoutMediaFocusKeepsThePause() {
+        val lines=CopyOnWriteArrayList<String>(); val receiver=receiver { lines.add(it) }
+        val session=mock(AirPlaySession::class.java); admit(receiver,session)
+        val statuses=field(receiver,"statuses").get(receiver) as ExecutorService
+        val epoch=field(receiver,"mediaPlayEpoch").get(receiver) as java.util.concurrent.atomic.AtomicLong
+        try {
+            // E.g. a native app took focus before CarMediaService sent its STOP: no later loss will come.
+            val before=epoch.get()
+            assertFalse("without focus the phone would play unheard",receiver.releaseMediaOutput(session))
+            statuses.submit {}.get(3,TimeUnit.SECONDS)
+            assertEquals("a refused release revokes nothing; the caller's Pause does",before,epoch.get())
+            assertFalse(receiver.mediaReleaseActive(session))
+            assertTrue(lines.contains("media stage=media-release-policy reason=focus-not-held action=pause"))
+        } finally { receiver.close();assertTrue(receiver.awaitClosed(3000)) }
+    }
+    @Test fun permanentFocusLossAfterAReleaseSendsTheWithheldPause() {
+        val lines=CopyOnWriteArrayList<String>(); val receiver=receiver { lines.add(it) }
+        val session=mock(AirPlaySession::class.java); admit(receiver,session)
+        val sink=field(receiver,"sink").get(receiver) as com.shilapi.xcertplay.media.AndroidMediaSink
+        val input=field(receiver,"input").get(receiver) as ExecutorService
+        val statuses=field(receiver,"statuses").get(receiver) as ExecutorService
+        try {
+            val request=holdMediaFocus(sink)
+            assertTrue(receiver.releaseMediaOutput(session))
+            focusChange(request,android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            input.submit {}.get(3,TimeUnit.SECONDS)
+            assertEquals("a transient interruption is not a takeover",0,pauses(session))
+            assertTrue(receiver.mediaReleaseActive(session))
+            focusChange(request,android.media.AudioManager.AUDIOFOCUS_GAIN)
+            // The radio or another app takes the speakers: the phone must not keep playing unheard.
+            focusChange(request,android.media.AudioManager.AUDIOFOCUS_LOSS)
+            input.submit {}.get(3,TimeUnit.SECONDS); statuses.submit {}.get(3,TimeUnit.SECONDS)
+            assertEquals(1,pauses(session))
+            assertFalse(receiver.mediaReleaseActive(session))
+            assertTrue(lines.contains("media stage=media-release-policy reason=audio-focus-loss action=pause"))
+        } finally { receiver.close();assertTrue(receiver.awaitClosed(3000)) }
+    }
+    @Test fun aLaterCommandEndsTheReleaseSoAFocusLossSendsNoExtraPause() {
+        val receiver=receiver(); val session=mock(AirPlaySession::class.java); admit(receiver,session)
+        val sink=field(receiver,"sink").get(receiver) as com.shilapi.xcertplay.media.AndroidMediaSink
+        val input=field(receiver,"input").get(receiver) as ExecutorService
+        try {
+            holdMediaFocus(sink)
+            assertTrue(receiver.releaseMediaOutput(session))
+            assertTrue(command(receiver,session,1)); input.submit {}.get(3,TimeUnit.SECONDS)
+            assertFalse("PLAY ends the release",receiver.mediaReleaseActive(session))
+            val replayed=field(sink,"focus").get(sink) as android.media.AudioFocusRequest
+            assertTrue("user PLAY re-granted MEDIA focus",sink.holdsMediaFocus())
+            focusChange(replayed,android.media.AudioManager.AUDIOFOCUS_LOSS)
+            input.submit {}.get(3,TimeUnit.SECONDS)
+            assertEquals("an ordinary loss after PLAY keeps today's behavior",0,pauses(session))
         } finally { receiver.close();assertTrue(receiver.awaitClosed(3000)) }
     }
     @Test fun userPlayTransportWaitsForFocusGrantInsteadOfOverridingCallDenial() {

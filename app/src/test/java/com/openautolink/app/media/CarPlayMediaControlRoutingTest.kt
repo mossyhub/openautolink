@@ -219,6 +219,52 @@ class CarPlayMediaControlRoutingTest {
             assertEquals("vehicle UI STOP never consults the release",2,releases)
         } finally { host.close();manager.release() }
     }
+    private fun toggle(callback: MediaSessionCompat.Callback, action: Int = android.view.KeyEvent.ACTION_DOWN, repeat: Int = 0) =
+        callback.onMediaButtonEvent(android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON).putExtra(
+            android.content.Intent.EXTRA_KEY_EVENT,
+            android.view.KeyEvent(0L, 0L, action, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, repeat)))
+    @Test fun playPauseToggleMeansPauseWhileAReleasedSourceSwitchStillPlays() {
+        val (manager,callback)=manager()
+        val owner=Any(); val received=mutableListOf<GmMediaControlPolicy.Command>()
+        var active=true
+        assertTrue(MetadataHostOwnership.process.claim(owner))
+        try {
+            manager.installCarPlayControls(owner, object : OalMediaSessionManager.MediaControlCallback {
+                override fun onCommand(command: GmMediaControlPolicy.Command) { received.add(command) }
+                override fun vehicleSourceSwitchReleaseActive(): Boolean = active
+            })
+            assertTrue(toggle(callback))
+            assertEquals("PAUSED is published but the phone plays: the first press pauses it",
+                listOf(GmMediaControlPolicy.Command.PAUSE),received)
+            assertFalse("key-up stays with the framework",toggle(callback,android.view.KeyEvent.ACTION_UP))
+            assertFalse("repeats stay with the framework",toggle(callback,repeat=1))
+            active=false
+            assertFalse("without a release the framework resolves the toggle from state",toggle(callback))
+            assertEquals(1,received.size)
+        } finally { MetadataHostOwnership.process.retire(owner) {}; manager.release() }
+    }
+    @Test fun productionHostTurnsAReleasedToggleIntoHidPause() {
+        val (manager,callback)=manager()
+        val app=RuntimeEnvironment.getApplication()
+        val prefs=mockk<com.openautolink.app.data.AppPreferences>()
+        mockkObject(com.openautolink.app.data.AppPreferences.Companion)
+        every { com.openautolink.app.data.AppPreferences.getInstance(any()) } returns prefs
+        every { prefs.clusterNavigation } returns kotlinx.coroutines.flow.flowOf(false)
+        every { prefs.distanceUnits } returns kotlinx.coroutines.flow.flowOf("auto")
+        mockkObject(OalMediaSessionManager.Companion)
+        every { OalMediaSessionManager.getInstance(any()) } returns manager
+        val sent=mutableListOf<Int>(); var active=true
+        val host=com.openautolink.app.carplay.OalCarPlayMetadataHost(app,
+            sourceSwitchReleaseActive={ active }) { sent.add(it);true }
+        try {
+            assertTrue(host.start())
+            assertTrue(toggle(callback))
+            assertEquals("HID Pause, never the no-op Play the PAUSED state implies",listOf(2),sent)
+            active=false
+            assertFalse(toggle(callback))
+            assertEquals(listOf(2),sent)
+        } finally { host.close();manager.release() }
+    }
     @Test fun carPlayOwnedStopNeverFallsBackToAndroidAuto() {
         val (manager,callback)=manager()
         val aa=mockk<OalMediaSessionManager.MediaControlCallback>(relaxed=true)

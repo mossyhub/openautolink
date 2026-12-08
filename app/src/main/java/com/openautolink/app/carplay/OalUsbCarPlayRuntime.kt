@@ -383,14 +383,17 @@ class OalUsbCarPlayRuntime(
                     sendLimitedUI = session::setLimitedUIIfEventReady, evCapture = evCapture))
             },runtimeMetadataFactory={ session, receipt -> own {
                 active()
-                // Same-iPhone USB + car Bluetooth media is the same second-controller conflict.
+                // Same-iPhone USB + car Bluetooth media is the same second-controller conflict. The
+                // link below releases this hold when the session ends; the runtime list covers a
+                // failed construction.
                 val carBluetoothMedia = own { CarBluetoothMediaConflict.acquire(context, receipt) }
                 val metadata = OalCarPlayMetadataLink(SystemClock::elapsedRealtime, receipt,
                     OalCarPlayMetadataHost(context.applicationContext, receipt = receipt, attemptContext = attemptContext,
                         clusterSelection = clusterSelection,
                         sourceSwitchRelease = {
                             carBluetoothMedia.mediaConnected() && receiver?.releaseMediaOutput(session) == true
-                        }) { index ->
+                        },
+                        sourceSwitchReleaseActive = { receiver?.mediaReleaseActive(session) == true }) { index ->
                         receiver?.mediaCommand(session, index) == true
                     }).apply {
                         capturePlaybackObservation = capture@ {
@@ -404,7 +407,7 @@ class OalUsbCarPlayRuntime(
                         (context.applicationContext as? com.openautolink.app.OalApplication)
                             ?.carBluetoothConnectionObserver?.subscribeEvidence(listener)
                     }.getOrNull()
-                }, receipt)
+                }, receipt, sessionHold = carBluetoothMedia)
             } },wired=true,drivingRestrictions = restrictionPolicy.enabled,
             clusterVideoConfiguration = clusterConfiguration,
             clusterVideoListener = clusterListener,

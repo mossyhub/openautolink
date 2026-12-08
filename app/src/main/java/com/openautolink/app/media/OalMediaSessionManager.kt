@@ -375,6 +375,19 @@ class OalMediaSessionManager private constructor(private val context: Context) {
         }
     }
 
+    /**
+     * The framework resolves a play/pause toggle from the published state. During a released
+     * vehicle source switch that state is PAUSED while the phone still plays, so the first press
+     * would send a no-op PLAY. Only the first ACTION_DOWN of a toggle key is taken over.
+     */
+    private fun isReleasedPlaybackToggle(event: android.view.KeyEvent): Boolean {
+        if (event.action != android.view.KeyEvent.ACTION_DOWN || event.repeatCount != 0 ||
+            (event.keyCode != android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE &&
+                event.keyCode != android.view.KeyEvent.KEYCODE_HEADSETHOOK)) return false
+        val controls = synchronized(sessionLock) { carPlayControls } ?: return false
+        return runCatching { controls.callback.vehicleSourceSwitchReleaseActive() }.getOrDefault(false)
+    }
+
     internal fun controllerClass(packageName: String?): String = when (packageName) {
         null, "" -> "unknown"
         "com.android.bluetooth" -> "bluetooth"
@@ -390,6 +403,9 @@ class OalMediaSessionManager private constructor(private val context: Context) {
         /** CarMediaService STOP on a vehicle source switch. True only when the projection quiesced
          * its own output WITHOUT commanding the phone; false keeps the ordinary [onCommand] STOP. */
         fun onVehicleSourceSwitch(): Boolean = false
+        /** True while that release is in effect: PAUSED is published, but the phone still plays
+         * audibly, so a play/pause toggle means PAUSE rather than the state-derived PLAY. */
+        fun vehicleSourceSwitchReleaseActive(): Boolean = false
     }
 
     fun initialize() {
@@ -447,6 +463,10 @@ class OalMediaSessionManager private constructor(private val context: Context) {
                             "input",
                             "MediaSession.onMediaButtonEvent: keycode=${ke?.keyCode} (${ke?.let { android.view.KeyEvent.keyCodeToString(it.keyCode) }}) action=${ke?.action}"
                         )
+                        if (ke != null && isReleasedPlaybackToggle(ke)) {
+                            dispatchMediaCommand(GmMediaControlPolicy.Command.PAUSE)
+                            return true
+                        }
                         return super.onMediaButtonEvent(mediaButtonEvent)
                     }
 

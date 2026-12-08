@@ -28,6 +28,8 @@ internal class OalCarPlayMetadataHost(private val context: Context,
     private val clusterSelection: com.openautolink.app.cluster.ClusterOutputSelection? = null,
     /** Vehicle source switch handled locally without commanding the phone; false keeps Pause. */
     private val sourceSwitchRelease: () -> Boolean = { false },
+    /** That release is still in effect: the phone plays while PAUSED is published. */
+    private val sourceSwitchReleaseActive: () -> Boolean = { false },
     private val mediaCommand: (Int) -> Boolean = { false }) : CarPlayMetadataHost {
     // Retain the existing JVM constructor and trailing-lambda command call sites.
     constructor(context: Context, mediaCommand: (Int) -> Boolean) : this(context, {}, null, null, mediaCommand = mediaCommand)
@@ -78,6 +80,7 @@ internal class OalCarPlayMetadataHost(private val context: Context,
                     mediaCommand(index)
                 }
                 override fun onVehicleSourceSwitch(): Boolean = sourceSwitchRelease()
+                override fun vehicleSourceSwitchReleaseActive(): Boolean = sourceSwitchReleaseActive()
             }, onDiagnostic = receipt)
             mediaManager?.setCarPlayMediaReady(owner,controlsReady)
             if (enabled) cluster = ClusterManager(context).also { it.setClusterEnabled(true) }

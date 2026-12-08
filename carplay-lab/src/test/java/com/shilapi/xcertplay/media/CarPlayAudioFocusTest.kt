@@ -68,6 +68,39 @@ class CarPlayAudioFocusTest {
             assertEquals(0f,volume(sink,id),0f)
         }
     }
+    @Test fun mediaFocusMirrorKeepsTransientLossButNotPermanentLossOrClose() {
+        var closed: AndroidMediaSink? = null
+        exercise { sink,_,request,_ ->
+            closed = sink
+            assertTrue("granted MEDIA stream-start request", sink.holdsMediaFocus())
+            change(request,AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+            change(request,AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            assertTrue("transient losses keep the grant", sink.holdsMediaFocus())
+            change(request,AudioManager.AUDIOFOCUS_GAIN)
+            change(request,AudioManager.AUDIOFOCUS_LOSS)
+            assertFalse("permanent loss blocks MEDIA", sink.holdsMediaFocus())
+        }
+        assertFalse("a closed sink holds nothing", closed!!.holdsMediaFocus())
+    }
+    @Test fun deniedMediaFocusIsNotHeld() = exercise { sink,manager,_,id ->
+        sink.onAudioStopped(id)
+        shadowOf(manager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        sink.onAudioStarted(id,requireNotNull(AudioOutputSupport.negotiate(0x4000L,100,"media")),0)
+        assertFalse(sink.holdsMediaFocus())
+    }
+    @Test fun focusLossObserverSeesOnlyPermanentLossOfGrantedMedia() = exercise { sink,_,request,_ ->
+        var losses = 0
+        var heldInCallback: Boolean? = null
+        sink.setMediaFocusLossObserver { losses++; heldInCallback = sink.holdsMediaFocus() }
+        change(request,AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        change(request,AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals("a transient loss is not a takeover", 0, losses)
+        change(request,AudioManager.AUDIOFOCUS_LOSS)
+        assertEquals(1, losses)
+        assertEquals("the observer runs after local revocation", false, heldInCallback)
+        change(request,AudioManager.AUDIOFOCUS_LOSS)
+        assertEquals("an already blocked owner reports nothing more", 1, losses)
+    }
     @Test fun onlyExplicitUserPlayMayRequestAgainAfterPermanentLoss() = exercise { sink,manager,request,id ->
         change(request,AudioManager.AUDIOFOCUS_LOSS)
         val method=sink.javaClass.methods.find { it.name=="requestFocusForUserPlay" }

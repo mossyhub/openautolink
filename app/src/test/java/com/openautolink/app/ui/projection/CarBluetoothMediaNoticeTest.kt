@@ -2,6 +2,10 @@ package com.openautolink.app.ui.projection
 
 import android.app.Application
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -27,8 +31,14 @@ import org.robolectric.annotation.GraphicsMode
 class CarBluetoothMediaNoticeTest {
     @get:Rule val compose = createOalComposeRule()
 
+    // Stands in for ProjectionViewModel's hoisted expanded state.
+    private var expanded by mutableStateOf(true)
+
+    @Composable private fun Notice(alwaysInPark: Boolean) =
+        CarBluetoothMediaNotice(alwaysInPark = alwaysInPark, expanded = expanded, onExpandedChange = { expanded = it })
+
     @Test fun noticeExplainsTheFixCollapsesAndNeverOpensSettingsWithoutPark() {
-        compose.setContent { MaterialTheme { CarBluetoothMediaNotice(alwaysInPark = false) } }
+        compose.setContent { MaterialTheme { Notice(alwaysInPark = false) } }
         compose.onNodeWithText(CAR_BLUETOOTH_MEDIA_MESSAGE).assertIsDisplayed()
 
         // No fresh VHAL Park evidence and Always in Park off: the launcher must refuse.
@@ -44,8 +54,21 @@ class CarBluetoothMediaNoticeTest {
         compose.onNodeWithText(CAR_BLUETOOTH_MEDIA_MESSAGE).assertIsDisplayed()
     }
 
+    @Test fun hideSurvivesTheNoticeLeavingTheScreen() {
+        var shown by mutableStateOf(true)
+        compose.setContent { MaterialTheme { if (shown) Notice(alwaysInPark = false) } }
+        compose.onNodeWithTag("carBluetoothMediaHide").performClick()
+        // Settings opening, a video drop or a census flip all remove the notice for a while.
+        shown = false
+        compose.waitForIdle()
+        shown = true
+        compose.waitForIdle()
+        compose.onNodeWithText(CAR_BLUETOOTH_MEDIA_MESSAGE).assertDoesNotExist()
+        compose.onNodeWithTag("carBluetoothMediaShow").assertIsDisplayed()
+    }
+
     @Test fun alwaysInParkBypassesTheParkGateWithoutFabricatingParkToStartAnActivity() {
-        compose.setContent { MaterialTheme { CarBluetoothMediaNotice(alwaysInPark = true) } }
+        compose.setContent { MaterialTheme { Notice(alwaysInPark = true) } }
         compose.onNodeWithTag("carBluetoothMediaSettings").performClick()
         // With the override on, Park can no longer be the blocker, so PARK_REQUIRED must not appear.
         compose.onNodeWithText(VehiclePhoneSettingsLauncher.Result.PARK_REQUIRED.message!!).assertDoesNotExist()

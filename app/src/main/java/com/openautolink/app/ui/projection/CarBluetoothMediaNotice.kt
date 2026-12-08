@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,10 +41,16 @@ internal const val CAR_BLUETOOTH_MEDIA_MESSAGE =
  * [alwaysInPark] is the live Settings → Input → Driving restrictions choice, passed in from the
  * projection UI state. Like the Android Bluetooth settings button and the Switch-phone action, this
  * button treats that override as "parked" so all parked-only actions agree.
+ *
+ * [expanded] is hoisted (ProjectionViewModel) so Hide survives the notice leaving the screen.
  */
 @Composable
-internal fun CarBluetoothMediaNotice(alwaysInPark: Boolean, modifier: Modifier = Modifier) {
-    var expanded by rememberSaveable { mutableStateOf(true) }
+internal fun CarBluetoothMediaNotice(
+    alwaysInPark: Boolean,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var status by remember { mutableStateOf<String?>(null) }
     val view = LocalView.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -69,11 +74,11 @@ internal fun CarBluetoothMediaNotice(alwaysInPark: Boolean, modifier: Modifier =
                         alwaysInPark || MicrophoneDiagnosticPark.isFreshPark()
                     }.message
                 }, modifier = Modifier.testTag("carBluetoothMediaSettings")) { Text("Phone settings", color = Color.White) }
-                TextButton(onClick = { expanded = false; status = null },
+                TextButton(onClick = { onExpandedChange(false); status = null },
                     modifier = Modifier.testTag("carBluetoothMediaHide")) { Text("Hide", color = Color.White) }
             }
         } else {
-            TextButton(onClick = { expanded = true }, modifier = Modifier.testTag("carBluetoothMediaShow")) {
+            TextButton(onClick = { onExpandedChange(true) }, modifier = Modifier.testTag("carBluetoothMediaShow")) {
                 Text("Bluetooth media on", color = Color.White)
             }
         }

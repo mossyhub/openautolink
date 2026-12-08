@@ -577,7 +577,8 @@ class OalCarPlayRuntime internal constructor(
             }, runtimeMetadataFactory = { session, receipt -> own {
                 admitSelectedPeer()
                 // Bluetooth media fallback deliberately routes sound over the car's Bluetooth; only
-                // CarPlay audio has a second-controller conflict to observe.
+                // CarPlay audio has a second-controller conflict to observe. The link below releases
+                // this hold when the session ends; the runtime list covers a failed construction.
                 val carBluetoothMedia = if (useCarBluetoothAudio) null
                     else own { CarBluetoothMediaConflict.acquire(context, receipt) }
                 val metadata = OalCarPlayMetadataLink(SystemClock::elapsedRealtime, receipt,
@@ -585,7 +586,8 @@ class OalCarPlayRuntime internal constructor(
                         clusterSelection = clusterSelection,
                         sourceSwitchRelease = {
                             carBluetoothMedia?.mediaConnected() == true && receiver?.releaseMediaOutput(session) == true
-                        }) { index ->
+                        },
+                        sourceSwitchReleaseActive = { receiver?.mediaReleaseActive(session) == true }) { index ->
                         receiver?.mediaCommand(session, index) == true
                     }).apply {
                         capturePlaybackObservation = capture@ {
@@ -600,7 +602,7 @@ class OalCarPlayRuntime internal constructor(
                         (context.applicationContext as? com.openautolink.app.OalApplication)
                             ?.carBluetoothConnectionObserver?.subscribeEvidence(listener)
                     }.getOrNull()
-                }, receipt)
+                }, receipt, sessionHold = carBluetoothMedia)
             } }, drivingRestrictions = config.restrictionPolicy.enabled,
             onCaptureTerminal = captureTerminalSink(context, ::receiverStatus), onStatus = ::receiverStatus) }
         attemptContext?.onInputAdvertised?.invoke(projection.inputAdvertised)

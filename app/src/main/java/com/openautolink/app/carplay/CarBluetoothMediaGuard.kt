@@ -53,6 +53,10 @@ class CarBluetoothMediaGuard(
     private val lock = Any()
     private val revision = AtomicLong()
     private val proxies = ConcurrentHashMap<Int, BluetoothProfile>()
+    // Every proxy the platform handed over, connected or not, closed once in close(). After a
+    // Bluetooth restart the retried bind adds a second one while the first reconnects by itself;
+    // closing either mid-session could drop the live one through the shared listener.
+    private val owned = java.util.IdentityHashMap<BluetoothProfile, Int>() // Guarded by lock.
     private val bindRequested: MutableSet<Int> = ConcurrentHashMap.newKeySet()
     @Volatile private var closed = false
     @Volatile private var started = false
@@ -75,7 +79,11 @@ class CarBluetoothMediaGuard(
     internal val listener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
             if (profile !in PROFILES) return
-            synchronized(lock) { if (!closed) proxies[profile] = proxy }
+            val late = synchronized(lock) {
+                if (closed) true else { owned[proxy] = profile; proxies[profile] = proxy; false }
+            }
+            // Never stored after close(), so it would otherwise stay registered for good.
+            if (late) retireProxy(profile, proxy)
             wake()
         }
         override fun onServiceDisconnected(profile: Int) {
@@ -84,6 +92,10 @@ class CarBluetoothMediaGuard(
             bindRequested.remove(profile)
             wake()
         }
+    }
+    /** Closes one proxy. Replaced only by tests, to observe every close. */
+    internal var retireProxy: (Int, BluetoothProfile) -> Unit = { profile, proxy ->
+        runCatching { adapter?.closeProfileProxy(profile, proxy) }
     }
     private val receiver = object : BroadcastReceiver() {
         // Intent state and device extras are not authority, including sender spoofing.
@@ -164,10 +176,11 @@ class CarBluetoothMediaGuard(
             if (closed) return
             closed = true
             snapshot = Snapshot(Census(), 0)
-            proxies.toMap().also { proxies.clear() } to registered
+            proxies.clear()
+            owned.toList().also { owned.clear() } to registered
         }
         if (unregister) runCatching { context.unregisterReceiver(receiver) }
-        retired.forEach { (profile, proxy) -> runCatching { adapter?.closeProfileProxy(profile, proxy) } }
+        retired.forEach { (proxy, profile) -> retireProxy(profile, proxy) }
         worker.shutdownNow()
     }
 
@@ -183,8 +196,9 @@ class CarBluetoothMediaGuard(
 }
 
 /**
- * Process owner of the session-scoped census. Each CarPlay runtime holds it while a phone is
- * projecting over CarPlay audio; the guard runs only while at least one hold is open.
+ * Process owner of the session-scoped census. Each CarPlay AirPlay session holds it while a phone
+ * is projecting over CarPlay audio, released with that session's metadata link; the guard runs
+ * only while at least one hold is open.
  */
 object CarBluetoothMediaConflict {
     private val lock = Any()

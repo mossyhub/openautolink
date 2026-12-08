@@ -28,6 +28,9 @@ class HfpCallGuard(private val context: Context, private val changed: (Status) -
     private val bindRequested = java.util.concurrent.atomic.AtomicBoolean()
     @Volatile private var closed = false
     @Volatile private var proxy: BluetoothProfile? = null
+    // Every proxy the platform handed over, connected or not, closed once in close().
+    private val owned: MutableSet<BluetoothProfile> =
+        java.util.Collections.newSetFromMap(java.util.IdentityHashMap()) // Guarded by lock.
     @Volatile private var snapshot = Snapshot(Status.UNKNOWN, 0)
     private val worker = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "carplay-hfp-census").apply { isDaemon = true }
@@ -42,7 +45,14 @@ class HfpCallGuard(private val context: Context, private val changed: (Status) -
     internal val listener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
             if (profile != HEADSET_CLIENT) return
-            synchronized(lock) { if (!closed) this@HfpCallGuard.proxy = proxy }
+            // Every proxy handed over is kept for close(): after a Bluetooth restart the poll's
+            // retry adds a second one while the first reconnects by itself, and closing either
+            // mid-session could drop the live one through this shared listener. One arriving
+            // after close() is never stored, so it is closed at once.
+            val late = synchronized(lock) {
+                if (closed) true else { owned.add(proxy); this@HfpCallGuard.proxy = proxy; false }
+            }
+            if (late) retireProxy(proxy)
             invalidate()
             if (started && !closed) worker.execute { refresh() }
         }
@@ -107,11 +117,13 @@ class HfpCallGuard(private val context: Context, private val changed: (Status) -
             if (revision.get() == ticket && !closed && proxy === exact && hasPermission) publish(value, startedAt)
         }
     }
+    /** Closes one proxy. Replaced only by tests, to observe every close. */
+    internal var retireProxy: (BluetoothProfile) -> Unit = { runCatching { adapter?.closeProfileProxy(HEADSET_CLIENT, it) } }
     override fun close() {
-        val exact = synchronized(lock) { closed = true; proxy.also { proxy = null }; }
+        val retired = synchronized(lock) { closed = true; proxy = null; owned.toList().also { owned.clear() } }
         invalidate()
         if (registered) runCatching { context.unregisterReceiver(receiver) }
-        exact?.let { runCatching { adapter?.closeProfileProxy(HEADSET_CLIENT, it) } }
+        retired.forEach(retireProxy)
         worker.shutdownNow()
     }
     companion object { private const val HEADSET_CLIENT = 16 }

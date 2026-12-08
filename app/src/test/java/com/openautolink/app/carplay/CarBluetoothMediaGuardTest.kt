@@ -121,12 +121,36 @@ class CarBluetoothMediaGuardTest {
         assertFalse(shadowOf(adapter).hasActiveProfileProxy(AVRCP_CONTROLLER))
     }
 
+    @Test fun everyProxyHandedOverIsClosedOnceAndALateOneAtOnce() {
+        bluetooth()
+        val guard = CarBluetoothMediaGuard(app)
+        val closed = mutableListOf<BluetoothProfile>()
+        guard.retireProxy = { _, proxy -> closed.add(proxy) }
+        val original = proxy(connected = true); val retry = proxy(connected = true)
+        guard.listener.onServiceConnected(A2DP_SINK, original)
+        // Bluetooth restart: the original drops, the retried bind hands over a second proxy, and
+        // the original then reconnects by itself. Nothing is closed while the guard runs.
+        guard.listener.onServiceDisconnected(A2DP_SINK)
+        guard.listener.onServiceConnected(A2DP_SINK, retry)
+        guard.listener.onServiceConnected(A2DP_SINK, original)
+        assertTrue(closed.isEmpty())
+        guard.close()
+        assertEquals("each registered proxy is closed exactly once", 2, closed.size)
+        assertTrue(closed.any { it === original } && closed.any { it === retry })
+        val late = proxy(connected = true)
+        guard.listener.onServiceConnected(AVRCP_CONTROLLER, late)
+        assertTrue("a proxy that connects after close is closed at once", closed.last() === late)
+        assertFalse(guard.census.mediaConnected)
+    }
+
     @Test fun newReceiptsPassTheFailClosedExportBoundary() {
         listOf(
             CarBluetoothMediaGuard.Census().receipt(),
             CarBluetoothMediaGuard.Census(a2dpSink = true, avrcpController = true).receipt(),
             "media stage=media-command-policy command=STOP controller=car-service applied=release-local-output reason=car-bluetooth-media",
             "media stage=media-control index=2 outcome=withheld reason=car-bluetooth-media",
+            "media stage=media-release-policy reason=audio-focus-loss action=pause",
+            "media stage=media-release-policy reason=focus-not-held action=pause",
         ).forEach { line -> assertNotNull(line, CarPlayAudioDiagnostics.sanitize(1, line)) }
         assertNull("identity suffixes fail closed", CarPlayAudioDiagnostics.sanitize(1,
             "media stage=car-bluetooth-media state=connected a2dp=connected avrcp=connected scope=device owner=02:11:22:33:44:55"))
