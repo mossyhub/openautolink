@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The OpenAutoLink logo as GM-style line art: the hollow "A" standing on two interlocked chain links,
+  drawn in white round-capped strokes on transparency. 24-unit icon grid at the stroke weight of GM's
+  outline taskbar icons. As in the logo, the right link crosses in front at the top and the left link
+  at the bottom; the gaps show which link passes behind.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- "A" -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M10.7,4.6L13.3,4.6L17.119,12.132L13.791,11.664L12,7.5L10.209,11.664L6.881,12.132Z"
+        android:strokeWidth="1.36"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Left chain link -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9.762,14.009L7.064,14.388A1,1 0 0,0 6.353,14.852L4.345,18.091A0.8,0.8 0 0,0 5.136,19.305L11.02,18.478A2.3,2.3 0 0,0 12.98,15.9"
+        android:strokeWidth="1.36"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Right chain link -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M11.019,16.498A2.3,2.3 0 0,1 13.62,13.922L16.936,14.388A1,1 0 0,1 17.647,14.852L19.655,18.091A0.8,0.8 0 0,1 18.864,19.305L14.077,18.632"
+        android:strokeWidth="1.36"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>
