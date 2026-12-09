@@ -146,20 +146,64 @@ class CarPlayReceiverMediaControlTest {
             assertFalse("only the exact authenticated media owner",receiver.releaseMediaOutput(mock(AirPlaySession::class.java)))
         } finally { receiver.close();assertTrue(receiver.awaitClosed(3000)) }
     }
-    @Test fun vehicleSourceReleaseWithoutMediaFocusKeepsThePause() {
+    @Test fun sessionStartReleaseBeforeAnyMediaFocusKeepsThePhonePlayingSoItsStreamStarts() {
         val lines=CopyOnWriteArrayList<String>(); val receiver=receiver { lines.add(it) }
         val session=mock(AirPlaySession::class.java); admit(receiver,session)
+        val sink=field(receiver,"sink").get(receiver) as com.shilapi.xcertplay.media.AndroidMediaSink
+        val input=field(receiver,"input").get(receiver) as ExecutorService
+        val statuses=field(receiver,"statuses").get(receiver) as ExecutorService
+        try {
+            // CarMediaService switches sources as CarPlay connects, before the phone's first stream
+            // has asked for focus. Not holding focus yet is not another source holding the speakers.
+            assertTrue(receiver.releaseMediaOutput(session))
+            input.submit {}.get(3,TimeUnit.SECONDS)
+            assertEquals("the phone must not be paused before its audio starts",0,pauses(session))
+            val request=holdMediaFocus(sink)
+            assertFalse("the stream's own grant ends the release",receiver.mediaReleaseActive(session))
+            focusChange(request,android.media.AudioManager.AUDIOFOCUS_LOSS)
+            input.submit {}.get(3,TimeUnit.SECONDS); statuses.submit {}.get(3,TimeUnit.SECONDS)
+            assertEquals("a later ordinary loss keeps today's behavior",0,pauses(session))
+            assertFalse(lines.any { it.startsWith("media stage=media-release-policy") })
+        } finally { receiver.close();assertTrue(receiver.awaitClosed(3000)) }
+    }
+    @Test fun releaseAfterAnotherSourceTookTheSpeakersKeepsThePause() {
+        val lines=CopyOnWriteArrayList<String>(); val receiver=receiver { lines.add(it) }
+        val session=mock(AirPlaySession::class.java); admit(receiver,session)
+        val sink=field(receiver,"sink").get(receiver) as com.shilapi.xcertplay.media.AndroidMediaSink
         val statuses=field(receiver,"statuses").get(receiver) as ExecutorService
         val epoch=field(receiver,"mediaPlayEpoch").get(receiver) as java.util.concurrent.atomic.AtomicLong
         try {
-            // E.g. a native app took focus before CarMediaService sent its STOP: no later loss will come.
+            // A native app took the speakers before CarMediaService sent its STOP: no later loss will come.
+            focusChange(holdMediaFocus(sink),android.media.AudioManager.AUDIOFOCUS_LOSS)
             val before=epoch.get()
-            assertFalse("without focus the phone would play unheard",receiver.releaseMediaOutput(session))
+            assertFalse("the phone would play unheard",receiver.releaseMediaOutput(session))
             statuses.submit {}.get(3,TimeUnit.SECONDS)
             assertEquals("a refused release revokes nothing; the caller's Pause does",before,epoch.get())
             assertFalse(receiver.mediaReleaseActive(session))
-            assertTrue(lines.contains("media stage=media-release-policy reason=focus-not-held action=pause"))
+            assertTrue(lines.contains("media stage=media-release-policy reason=focus-lost-or-denied action=pause"))
         } finally { receiver.close();assertTrue(receiver.awaitClosed(3000)) }
+    }
+    @Test fun deniedStreamFocusAfterAReleaseSendsTheWithheldPause() {
+        val lines=CopyOnWriteArrayList<String>(); val receiver=receiver { lines.add(it) }
+        val session=mock(AirPlaySession::class.java); admit(receiver,session)
+        val sink=field(receiver,"sink").get(receiver) as com.shilapi.xcertplay.media.AndroidMediaSink
+        val input=field(receiver,"input").get(receiver) as ExecutorService
+        val statuses=field(receiver,"statuses").get(receiver) as ExecutorService
+        val shadow=org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication().getSystemService(android.media.AudioManager::class.java))
+        try {
+            assertTrue(receiver.releaseMediaOutput(session))
+            // The new source keeps the speakers: the phone's stream is denied focus.
+            shadow.setNextFocusRequestResponse(android.media.AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+            sink.onAudioStarted(com.shilapi.xcertplay.airplay.AudioStreamId(100,"media"),
+                requireNotNull(com.shilapi.xcertplay.media.AudioOutputSupport.negotiate(0x4000L,100,"media")),0)
+            input.submit {}.get(3,TimeUnit.SECONDS); statuses.submit {}.get(3,TimeUnit.SECONDS)
+            assertTrue(sink.lostMediaFocus())
+            assertEquals(1,pauses(session))
+            assertTrue(lines.contains("media stage=media-release-policy reason=audio-focus-loss action=pause"))
+        } finally {
+            shadow.setNextFocusRequestResponse(android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            receiver.close();assertTrue(receiver.awaitClosed(3000))
+        }
     }
     @Test fun permanentFocusLossAfterAReleaseSendsTheWithheldPause() {
         val lines=CopyOnWriteArrayList<String>(); val receiver=receiver { lines.add(it) }

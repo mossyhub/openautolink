@@ -198,7 +198,7 @@ object CarPlayAudioDiagnostics {
         "media stage=bluetooth-observer scope=device owner=unknown enabled=$bool result=(attached|unavailable|disabled) epoch=$number",
         "media stage=media-control index=[1-5] outcome=(sent|failed)",
         "media stage=media-control index=2 outcome=withheld reason=car-bluetooth-media",
-        "media stage=media-release-policy reason=(audio-focus-loss|focus-not-held) action=pause",
+        "media stage=media-release-policy reason=(audio-focus-loss|focus-lost-or-denied) action=pause",
         "media stage=car-bluetooth-media state=(connected|unknown) a2dp=(connected|unknown) avrcp=(connected|unknown) scope=device owner=unknown",
         "media stage=microphone-capture type=100 audioType=(default|telephony|speechrecognition) frames=$number nonzeroFrames=$number state=(1|3|unknown) ended=$bool",
         "media stage=microphone-policy scope=own source=(MIC|VOICE_COMMUNICATION|VOICE_RECOGNITION) rate=(16000|24000|48000) permission=(granted|denied|unknown) mute=(true|false|unknown) route=(builtin|wired|usb|bluetooth|other|none|unknown) silenced=(true|false|unknown) result=(ok|partial|unavailable)",

@@ -945,14 +945,16 @@ class ProjectionReceiver(
      * withhold the phone Pause while OAL's MEDIA focus keeps the phone audible.
      *
      * The same STOP also arrives when the user picks the radio or another app. That source takes
-     * MEDIA focus, so a later permanent loss sends the withheld Pause; without focus now, the phone
-     * would play unheard, so this returns false. False also unless this is the exact authenticated
-     * media owner. On false the caller keeps the ordinary Pause.
+     * MEDIA focus, so a later permanent loss or denial sends the withheld Pause. If another source
+     * already holds the speakers, the phone would play unheard, so this returns false. OAL that has
+     * simply not requested focus yet (session start, between streams) still releases: its next
+     * stream requests focus as usual. False also unless this is the exact authenticated media
+     * owner. On false the caller keeps the ordinary Pause.
      */
     fun releaseMediaOutput(session: AirPlaySession): Boolean {
         if (!currentMediaOwner(session)) return false
-        if (!sink.holdsMediaFocus()) {
-            status("media stage=media-release-policy reason=focus-not-held action=pause")
+        if (sink.lostMediaFocus()) {
+            status("media stage=media-release-policy reason=focus-lost-or-denied action=pause")
             return false
         }
         val epoch = mediaPlayEpoch.incrementAndGet()
@@ -964,7 +966,7 @@ class ProjectionReceiver(
         releasedPause.set(ReleasedPause(session, epoch))
         status("media stage=media-control index=2 outcome=withheld reason=car-bluetooth-media")
         // A loss that raced this release found nothing to send; send the withheld Pause here.
-        if (!sink.holdsMediaFocus()) sendReleasedPause()
+        if (sink.lostMediaFocus()) sendReleasedPause()
         return true
     }
     /**
@@ -976,7 +978,7 @@ class ProjectionReceiver(
         return released.session === session && released.epoch == mediaPlayEpoch.get() &&
             currentMediaOwner(session) && sink.holdsMediaFocus()
     }
-    /** Another source took MEDIA focus after a local release: send the withheld Pause now. */
+    /** Another source took or kept MEDIA focus after a local release: send the withheld Pause now. */
     private fun sendReleasedPause() {
         val released = releasedPause.getAndSet(null) ?: return
         if (released.epoch != mediaPlayEpoch.get() || !currentMediaOwner(released.session)) return

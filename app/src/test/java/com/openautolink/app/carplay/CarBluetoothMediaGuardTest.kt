@@ -150,7 +150,7 @@ class CarBluetoothMediaGuardTest {
             "media stage=media-command-policy command=STOP controller=car-service applied=release-local-output reason=car-bluetooth-media",
             "media stage=media-control index=2 outcome=withheld reason=car-bluetooth-media",
             "media stage=media-release-policy reason=audio-focus-loss action=pause",
-            "media stage=media-release-policy reason=focus-not-held action=pause",
+            "media stage=media-release-policy reason=focus-lost-or-denied action=pause",
         ).forEach { line -> assertNotNull(line, CarPlayAudioDiagnostics.sanitize(1, line)) }
         assertNull("identity suffixes fail closed", CarPlayAudioDiagnostics.sanitize(1,
             "media stage=car-bluetooth-media state=connected a2dp=connected avrcp=connected scope=device owner=02:11:22:33:44:55"))
