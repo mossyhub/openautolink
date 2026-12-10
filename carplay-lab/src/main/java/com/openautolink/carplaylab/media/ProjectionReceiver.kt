@@ -289,6 +289,10 @@ class ProjectionReceiver(
     }.getOrNull()
     private val telemetry = ReceiverTelemetry(telemetryGenerations.incrementAndGet())
     fun telemetrySnapshot(): ReceiverTelemetrySnapshot = telemetry.snapshot(System.nanoTime())
+    /** The Pause [releaseMediaOutput] withheld, for one exact owner and media-command epoch. */
+    private class ReleasedPause(val session: AirPlaySession, val epoch: Long)
+    // Declared before the sink: its observers read this from their first callback.
+    private val releasedPause = java.util.concurrent.atomic.AtomicReference<ReleasedPause?>()
     private val sink = AndroidMediaSink(context, surface, display = displaySelection, onStatus = ::status, telemetry = telemetry, videoSelection = videoSelection,
         microphoneExperiment = microphoneExperiment, microphoneCapability = microphoneCapability,
         manualMicrophoneExperiment = microphoneOverride != null,
@@ -297,10 +301,13 @@ class ProjectionReceiver(
         clusterVideoSelection = this.clusterVideoConfiguration?.videoSelection,
         captureAdmission = { !closed.get() && !admissionRevoked.get() && captureAdmission() }).also { media ->
         media.setMediaOutputObserver { blocked, current ->
+            // A real grant (phone resume, stream start) ends a local source-switch release.
+            if (!blocked) releasedPause.set(null)
             val owner=active
             if (owner != null && currentMediaOwner(owner))
                 runtimeMetadata[owner]?.mediaOutput(blocked) { currentMediaOwner(owner) && current() }
         }
+        media.setMediaFocusLossObserver { sendReleasedPause() }
     }
     /** Presentation receipts do not take the session/control lifecycle lock or retire transport. */
     fun attachSurface(surface: Surface) { if (!closed.get() && !admissionRevoked.get()) sink.attachSurface(surface) }
@@ -930,6 +937,53 @@ class ProjectionReceiver(
             commandQueue(index, "accepted", "admitted")
             true
         } catch (_: RejectedExecutionException) { commandQueue(index, "deferred", "queue-full"); false }
+    }
+    /**
+     * Vehicle source arbitration (CarMediaService STOP) while the car's own Bluetooth media links
+     * still reach the phone. Pausing the phone there only feeds the loop between its two sources.
+     * Revoke play/resume authority and publish blocked output exactly like Pause ingress, but
+     * withhold the phone Pause while OAL's MEDIA focus keeps the phone audible.
+     *
+     * The same STOP also arrives when the user picks the radio or another app. That source takes
+     * MEDIA focus, so a later permanent loss or denial sends the withheld Pause. If another source
+     * already holds the speakers, the phone would play unheard, so this returns false. OAL that has
+     * simply not requested focus yet (session start, between streams) still releases: its next
+     * stream requests focus as usual. False also unless this is the exact authenticated media
+     * owner. On false the caller keeps the ordinary Pause.
+     */
+    fun releaseMediaOutput(session: AirPlaySession): Boolean {
+        if (!currentMediaOwner(session)) return false
+        if (sink.lostMediaFocus()) {
+            status("media stage=media-release-policy reason=focus-lost-or-denied action=pause")
+            return false
+        }
+        val epoch = mediaPlayEpoch.incrementAndGet()
+        playbackRevision.incrementAndGet()
+        if (resumeCandidate.getAndSet(null)!=null) status("media stage=media-resume-policy reason=phone-resume result=canceled")
+        sink.cancelPhoneResume()
+        sink.cancelPendingMediaPlay()
+        // After cancellation, so only a grant that starts later (phone resume, stream start) ends it.
+        releasedPause.set(ReleasedPause(session, epoch))
+        status("media stage=media-control index=2 outcome=withheld reason=car-bluetooth-media")
+        // A loss that raced this release found nothing to send; send the withheld Pause here.
+        if (sink.lostMediaFocus()) sendReleasedPause()
+        return true
+    }
+    /**
+     * A vehicle source switch is released locally: OAL publishes PAUSED, but the phone still plays
+     * and OAL still holds its sound. Toggle controls must then mean Pause, not the state's Play.
+     */
+    fun mediaReleaseActive(session: AirPlaySession): Boolean {
+        val released = releasedPause.get() ?: return false
+        return released.session === session && released.epoch == mediaPlayEpoch.get() &&
+            currentMediaOwner(session) && sink.holdsMediaFocus()
+    }
+    /** Another source took or kept MEDIA focus after a local release: send the withheld Pause now. */
+    private fun sendReleasedPause() {
+        val released = releasedPause.getAndSet(null) ?: return
+        if (released.epoch != mediaPlayEpoch.get() || !currentMediaOwner(released.session)) return
+        status("media stage=media-release-policy reason=audio-focus-loss action=pause")
+        mediaCommand(released.session, 2)
     }
     private fun commandQueue(index: Int, outcome: String, reason: String) {
         status("media stage=media-command-queue index=$index outcome=$outcome reason=$reason")

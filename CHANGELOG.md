@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Fewer CarPlay music pauses from car Bluetooth
+
+- When the car’s own Bluetooth media link is still connected during CarPlay audio, the car treats the iPhone as a second audio source and can switch between the two. OAL no longer pauses the iPhone when the car switches sources in that state while CarPlay keeps the speakers. If the radio or another app takes over the speakers, OAL still pauses the iPhone so it doesn’t keep playing unheard. Pause in CarPlay and the steering-wheel play/pause button still pause it.
+- CarPlay shows a notice while that link is connected. Its parked-only **Phone settings** button opens the car’s phone settings without ending projection; turn off **Media audio** for the iPhone there. **Hide** keeps the notice collapsed until OAL restarts.
+- Manual log uploads record whether the car’s Bluetooth media link was connected, when OAL kept the iPhone playing, and when it paused the iPhone because another source took over the speakers. Not yet vehicle-validated; Bluetooth media fallback and USB CarPlay remain available.
+
 ## 0.1.630 — Complete navigation prompts, steady cluster reroutes, Always in Park controls
 
 - Fixed Android Auto navigation voice prompts getting cut off early by giving prompt audio startup headroom and letting the active prompt finish playing before stopping its audio track.

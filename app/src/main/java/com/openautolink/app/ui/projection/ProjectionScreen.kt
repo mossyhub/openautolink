@@ -227,6 +227,8 @@ fun ProjectionScreen(
     val carPlayWakeReconnect by viewModel.carPlayWakeReconnect.collectAsStateWithLifecycle()
     val settingsSaveMessage by viewModel.settingsSaveMessage.collectAsStateWithLifecycle()
     val settingsSaveNoticeExpanded by viewModel.settingsSaveNoticeExpanded.collectAsStateWithLifecycle()
+    val carBluetoothMedia by com.openautolink.app.carplay.CarBluetoothMediaConflict.state.collectAsStateWithLifecycle()
+    val carBluetoothMediaNoticeExpanded by viewModel.carBluetoothMediaNoticeExpanded.collectAsStateWithLifecycle()
     val carPlayPermissions = remember {
         arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_SCAN,
             android.Manifest.permission.ACCESS_FINE_LOCATION)
@@ -402,6 +404,11 @@ fun ProjectionScreen(
             if (!showSettings && !showDiagnostics && !showCarPlaySafeEditor) settingsSaveMessage?.let {
                 SettingsSaveNotice(it, settingsSaveNoticeExpanded, viewModel::expandSettingsSaveNotice,
                     Modifier.align(Alignment.TopEnd))
+            }
+            if (!showSettings && !showDiagnostics && !showCarPlaySafeEditor && settingsSaveMessage == null &&
+                carBluetoothMedia.mediaConnected && carPlayState.evidence.videoRendered) {
+                CarBluetoothMediaNotice(alwaysInPark = uiState.alwaysInPark, expanded = carBluetoothMediaNoticeExpanded,
+                    onExpandedChange = viewModel::expandCarBluetoothMediaNotice, modifier = Modifier.align(Alignment.TopEnd))
             }
             if (CarPlayVideoWaitPolicy.shouldShow(
                     carPlayState, carPlayEnabled,

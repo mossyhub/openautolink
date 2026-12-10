@@ -34,6 +34,17 @@ class GmMediaControlPolicyTest {
     }
 
     @Test
+    fun `only a car-service STOP is vehicle source arbitration`() {
+        assertTrue(GmMediaControlPolicy.isVehicleSourceSwitch(GmMediaControlPolicy.Command.STOP, "car-service"))
+        GmMediaControlPolicy.Command.entries.filter { it != GmMediaControlPolicy.Command.STOP }.forEach {
+            assertFalse(GmMediaControlPolicy.isVehicleSourceSwitch(it, "car-service"))
+        }
+        listOf("bluetooth", "system-ui", "oem", "other", "unknown").forEach {
+            assertFalse(GmMediaControlPolicy.isVehicleSourceSwitch(GmMediaControlPolicy.Command.STOP, it))
+        }
+    }
+
+    @Test
     fun `master or music-stream mute makes the effective HU state muted`() {
         assertFalse(GmMediaControlPolicy.effectiveMuted(masterMuted = false, streamMuted = false))
         assertTrue(GmMediaControlPolicy.effectiveMuted(masterMuted = true, streamMuted = false))

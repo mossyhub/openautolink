@@ -32,6 +32,23 @@ class CarPlayBluetoothDiagnosticLinkTest {
         link.close()
     }
 
+    @Test fun sessionHoldIsReleasedOnceWithTheLinkEvenIfTheSubscriptionCloseFails() {
+        val delegate = mockk<RuntimeMetadataLink>(relaxed=true)
+        var releases = 0
+        val link = CarPlayBluetoothDiagnosticLink(delegate, { null }, {}, sessionHold = AutoCloseable { releases++ })
+        link.authenticate()
+        assertEquals(0, releases)
+        link.revoke()
+        assertEquals("session end releases the hold, not runtime retirement", 1, releases)
+        link.close()
+        assertEquals("exactly once", 1, releases)
+        val failing = CarPlayBluetoothDiagnosticLink(delegate,
+            { AutoCloseable { throw IllegalStateException("synthetic-subscription") } }, {},
+            sessionHold = AutoCloseable { releases++ })
+        assertThrows(IllegalStateException::class.java) { failing.close() }
+        assertEquals("a failing subscription close cannot skip the hold", 2, releases)
+    }
+
     @Test fun subscriptionFailureDoesNotDiscardRetryableMetadataClose() {
         val delegate = mockk<RuntimeMetadataLink>(relaxed=true)
         val link = CarPlayBluetoothDiagnosticLink(delegate,{ null },{})
@@ -48,9 +65,10 @@ class CarPlayBluetoothDiagnosticLinkTest {
         var detached = 0
         val clazz = runCatching { Class.forName("com.openautolink.app.carplay.CarPlayBluetoothDiagnosticLink") }.getOrNull()
         assertNotNull("Bluetooth diagnostics must be wired to the real metadata link retirement",clazz)
-        val link = clazz!!.declaredConstructors.single().apply { isAccessible=true }.newInstance(
+        // The primary constructor; Kotlin adds a synthetic one for the defaulted session hold.
+        val link = clazz!!.declaredConstructors.single { !it.isSynthetic }.apply { isAccessible=true }.newInstance(
             delegate, { listener: (String) -> Unit -> callback=listener;AutoCloseable { detached++ } },
-            { line: String -> receipts.add(line) },
+            { line: String -> receipts.add(line) }, null,
         ) as RuntimeMetadataLink
         link.authenticate()
         callback!!.invoke("carplay-bt event=hfp-voice state=started previous=unknown scope=device owner=unknown")

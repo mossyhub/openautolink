@@ -68,6 +68,67 @@ class CarPlayAudioFocusTest {
             assertEquals(0f,volume(sink,id),0f)
         }
     }
+    @Test fun mediaFocusMirrorKeepsTransientLossButNotPermanentLossOrClose() {
+        var closed: AndroidMediaSink? = null
+        exercise { sink,_,request,_ ->
+            closed = sink
+            assertTrue("granted MEDIA stream-start request", sink.holdsMediaFocus())
+            assertFalse(sink.lostMediaFocus())
+            change(request,AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+            change(request,AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            assertTrue("transient losses keep the grant", sink.holdsMediaFocus())
+            assertFalse("a transient loss is not another source taking the speakers", sink.lostMediaFocus())
+            change(request,AudioManager.AUDIOFOCUS_GAIN)
+            change(request,AudioManager.AUDIOFOCUS_LOSS)
+            assertFalse("permanent loss blocks MEDIA", sink.holdsMediaFocus())
+            assertTrue(sink.lostMediaFocus())
+        }
+        assertFalse("a closed sink holds nothing", closed!!.holdsMediaFocus())
+        assertFalse("a closed sink reports no loss", closed!!.lostMediaFocus())
+    }
+    @Test fun nothingRequestedYetIsNeitherHeldNorLost() {
+        val app = RuntimeEnvironment.getApplication()
+        val surface = mock(Surface::class.java)
+        `when`(surface.isValid).thenReturn(true)
+        val sink = AndroidMediaSink(app, surface,
+            display=CarPlayDisplaySelection(CarPlayDisplayPreferences(), "avc.exact", false))
+        try {
+            // Session start, before the phone's first stream asks for focus.
+            assertFalse(sink.holdsMediaFocus())
+            assertFalse(sink.lostMediaFocus())
+        } finally { sink.close(); assertTrue(sink.awaitRetired(3000)) }
+    }
+    @Test fun deniedMediaFocusIsNotHeldAndIsALoss() = exercise { sink,manager,_,id ->
+        sink.onAudioStopped(id)
+        assertFalse("a stream retiring normally is not a loss", sink.lostMediaFocus())
+        shadowOf(manager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        sink.onAudioStarted(id,requireNotNull(AudioOutputSupport.negotiate(0x4000L,100,"media")),0)
+        assertFalse(sink.holdsMediaFocus())
+        assertTrue(sink.lostMediaFocus())
+    }
+    @Test fun focusLossObserverSeesPermanentLossAndDenialOnly() = exercise { sink,manager,request,id ->
+        var losses = 0
+        var heldInCallback: Boolean? = null
+        sink.setMediaFocusLossObserver { losses++; heldInCallback = sink.holdsMediaFocus() }
+        change(request,AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        change(request,AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals("a transient loss is not a takeover", 0, losses)
+        change(request,AudioManager.AUDIOFOCUS_LOSS)
+        assertEquals(1, losses)
+        assertEquals("the observer runs after local revocation", false, heldInCallback)
+        change(request,AudioManager.AUDIOFOCUS_LOSS)
+        assertEquals("an already blocked owner reports nothing more", 1, losses)
+        // The shadow answers abandon with the next request response, so retire the old request
+        // while that is still GRANTED; the denied PLAY below then makes a real request.
+        sink.onAudioStopped(id)
+        shadowOf(manager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        assertFalse(sink.requestFocusForUserPlay())
+        assertEquals("a denied MEDIA request is the other source keeping the speakers", 2, losses)
+        shadowOf(manager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        assertTrue(sink.requestFocusForUserPlay())
+        assertEquals(2, losses)
+        assertFalse("a grant clears the loss", sink.lostMediaFocus())
+    }
     @Test fun onlyExplicitUserPlayMayRequestAgainAfterPermanentLoss() = exercise { sink,manager,request,id ->
         change(request,AudioManager.AUDIOFOCUS_LOSS)
         val method=sink.javaClass.methods.find { it.name=="requestFocusForUserPlay" }

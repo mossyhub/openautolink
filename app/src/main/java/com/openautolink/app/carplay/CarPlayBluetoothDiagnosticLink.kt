@@ -7,6 +7,8 @@ internal class CarPlayBluetoothDiagnosticLink(
     private val delegate: RuntimeMetadataLink,
     subscribe: ((String) -> Unit) -> AutoCloseable?,
     private val receipt: (String) -> Unit,
+    /** Evidence held for this AirPlay session only, released when the link is revoked or closed. */
+    private val sessionHold: AutoCloseable? = null,
 ) : RuntimeMetadataLink by delegate {
     private val lock = Any()
     private var authenticated = false
@@ -38,6 +40,7 @@ internal class CarPlayBluetoothDiagnosticLink(
         }
         // Never hold the link monitor while taking the observer's subscription monitor.
         if (detach) {
+            runCatching { sessionHold?.close() } // First: a failing subscription close must not skip it.
             subscription?.close()
             com.openautolink.app.diagnostics.BluetoothReconnectService.session(diagnosticSession, "retired")
         }

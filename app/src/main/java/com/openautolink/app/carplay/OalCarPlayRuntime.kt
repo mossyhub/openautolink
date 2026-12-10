@@ -576,9 +576,18 @@ class OalCarPlayRuntime internal constructor(
                     sendLimitedUI = session::setLimitedUIIfEventReady, evCapture = CarPlayEvLogCapture.Link())
             }, runtimeMetadataFactory = { session, receipt -> own {
                 admitSelectedPeer()
+                // Bluetooth media fallback deliberately routes sound over the car's Bluetooth; only
+                // CarPlay audio has a second-controller conflict to observe. The link below releases
+                // this hold when the session ends; the runtime list covers a failed construction.
+                val carBluetoothMedia = if (useCarBluetoothAudio) null
+                    else own { CarBluetoothMediaConflict.acquire(context, receipt) }
                 val metadata = OalCarPlayMetadataLink(SystemClock::elapsedRealtime, receipt,
                     OalCarPlayMetadataHost(context.applicationContext, receipt = receipt, attemptContext = attemptContext,
-                        clusterSelection = clusterSelection) { index ->
+                        clusterSelection = clusterSelection,
+                        sourceSwitchRelease = {
+                            carBluetoothMedia?.mediaConnected() == true && receiver?.releaseMediaOutput(session) == true
+                        },
+                        sourceSwitchReleaseActive = { receiver?.mediaReleaseActive(session) == true }) { index ->
                         receiver?.mediaCommand(session, index) == true
                     }).apply {
                         capturePlaybackObservation = capture@ {
@@ -593,7 +602,7 @@ class OalCarPlayRuntime internal constructor(
                         (context.applicationContext as? com.openautolink.app.OalApplication)
                             ?.carBluetoothConnectionObserver?.subscribeEvidence(listener)
                     }.getOrNull()
-                }, receipt)
+                }, receipt, sessionHold = carBluetoothMedia)
             } }, drivingRestrictions = config.restrictionPolicy.enabled,
             onCaptureTerminal = captureTerminalSink(context, ::receiverStatus), onStatus = ::receiverStatus) }
         attemptContext?.onInputAdvertised?.invoke(projection.inputAdvertised)
