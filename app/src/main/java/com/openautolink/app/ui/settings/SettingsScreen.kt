@@ -168,6 +168,7 @@ fun SettingsScreen(
     clusterInitializationError: String? = null,
     secondarySource: SecondaryDisplaysSource? = null,
     initialSecondaryDisplays: Boolean = false,
+    initialControlAreaEditor: Boolean = false,
     activeDirectionsProtocol: ClusterProjectionProtocol? = null,
     directionsPreviewIdle: Boolean = false,
 ) {
@@ -176,6 +177,7 @@ fun SettingsScreen(
             onNavigateToDiagnostics,
             onNavigateToCarPlaySafeAreaEditor, activeProtocolStatus, audioBindings, clusterBindings,
             clusterInitializationError, secondarySource, initialSecondaryDisplays,
+            initialControlAreaEditor,
             activeDirectionsProtocol, directionsPreviewIdle)
     }
 }
@@ -194,6 +196,7 @@ private fun SettingsScreenContent(
     clusterInitializationError: String?,
     secondarySource: SecondaryDisplaysSource?,
     initialSecondaryDisplays: Boolean,
+    initialControlAreaEditor: Boolean,
     activeDirectionsProtocol: ClusterProjectionProtocol?,
     directionsPreviewIdle: Boolean,
 ) {
@@ -206,10 +209,12 @@ private fun SettingsScreenContent(
     val carPlayDraft by viewModel.carPlaySettings.collectAsStateWithLifecycle()
     val applyError by viewModel.carPlayApplyError.collectAsStateWithLifecycle()
     val audioError by viewModel.audioSaveError.collectAsStateWithLifecycle()
-    var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (initialSecondaryDisplays) SettingsTab.INSTRUMENT_CLUSTER else SettingsTab.CONNECTION) }
+    var selectedTab by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(if (initialControlAreaEditor) SettingsTab.DISPLAY else if (initialSecondaryDisplays) SettingsTab.INSTRUMENT_CLUSTER else SettingsTab.CONNECTION)
+    }
     var connectionAdvanced by rememberSaveable { mutableStateOf(false) }
     var secondaryTargetId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    var showControlAreaEditor by remember { mutableStateOf(false) }
+    var showControlAreaEditor by remember { mutableStateOf(initialControlAreaEditor) }
     if (showControlAreaEditor) {
         AndroidAutoControlAreaEditor(viewModel) { showControlAreaEditor = false }
         return
@@ -992,10 +997,8 @@ private fun DisplayTab(
         )
 
         Text(
-            if (uiState.displayMode == "system_ui_visible")
-                "System UI visible does not send custom edges to the phone. Choose Fullscreen to use them."
-            else "Try the editor if the default area doesn’t fit your screen. Done keeps your edits as a draft; " +
-                "tap Save changes to apply them and reconnect.",
+            "Applied in both System UI visible and Fullscreen. Try the editor if the default area doesn’t fit your screen. " +
+                "Done keeps your edits as a draft; tap Save changes to apply them and reconnect.",
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(bottom = 8.dp).testTag("controlAreaApplyScope"),
         )

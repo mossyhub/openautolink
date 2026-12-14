@@ -191,6 +191,25 @@ class ReleaseAnnouncementRootTest {
         } finally { unmockkObject(launcher) }
     }
 
+    @Test fun androidAutoDisplayAnnouncementOpensExistingControlAreaEditor() {
+        version = 631
+        mount()
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("releaseAnnouncement").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("releaseAnnouncementOpenSettings").performScrollTo()
+            .assertTextEquals("Edit control area").performTouchInput { click() }
+        compose.onNodeWithTag("safeAreaEditorScreen").assertIsDisplayed()
+        compose.onNodeWithText("Main control area", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("releaseAnnouncement").assertDoesNotExist()
+        coVerify(exactly = 0) { session.stop() }
+    }
+
+    @Test fun androidAutoDisplayAnnouncementStaysQuietWhenAndroidAutoIsDisabled() = runBlocking {
+        version = 631
+        data.edit { it[androidx.datastore.preferences.core.booleanPreferencesKey("android_auto_enabled")] = false }
+        mount()
+        compose.onNodeWithTag("releaseAnnouncement").assertDoesNotExist()
+    }
+
     @Test fun openSettingsTargetsRealSecondaryPaneWithoutSaveEnableReconnectOrLostDraft() = runBlocking<Unit> {
         callState.value = CallState.IN_CALL
         mount()

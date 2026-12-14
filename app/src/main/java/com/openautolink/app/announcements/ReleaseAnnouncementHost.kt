@@ -26,6 +26,7 @@ internal fun ReleaseAnnouncementHost(
     store: ReleaseAnnouncementStore?,
     versionCode: Int,
     unobstructed: Boolean,
+    androidAutoAvailable: Boolean = true,
     onOpenSettings: () -> Unit,
 ) {
     val announcement = remember(versionCode) { ReleaseAnnouncements.forVersion(versionCode) } ?: return
@@ -74,7 +75,9 @@ internal fun ReleaseAnnouncementHost(
             }
         }
     }
-    val eligible = !finished && unobstructed && !nativeCallActive && normalDisplay && lifecycleState == Lifecycle.State.RESUMED
+    val eligible = !finished && unobstructed && !nativeCallActive && normalDisplay &&
+        (announcement.audience != ReleaseAnnouncementAudience.ANDROID_AUTO || androidAutoAvailable) &&
+        lifecycleState == Lifecycle.State.RESUMED
     val owner = remember(store, announcement) { Any() }
     val openSettings by rememberUpdatedState(onOpenSettings)
     val assistantSettingsAvailable = remember(announcement, context) {
@@ -122,6 +125,7 @@ internal fun ReleaseAnnouncementHost(
                 }, modifier = Modifier.heightIn(min = 48.dp).testTag("releaseAnnouncementOpenSettings")) {
                     Text(when (announcement.action) {
                         ReleaseAnnouncementAction.ASSISTANT_SETTINGS -> "Open assistant settings"
+                        ReleaseAnnouncementAction.CONTROL_AREA_EDITOR -> "Edit control area"
                         ReleaseAnnouncementAction.CONNECTION_SETTINGS -> "Open connection settings"
                         ReleaseAnnouncementAction.SETTINGS -> "Open settings"
                     })

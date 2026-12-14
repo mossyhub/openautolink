@@ -2258,16 +2258,6 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
-     * Push the OS-reported safe-area insets (system bars ∪ display cutouts)
-     * down to SessionManager so the next start()/reconnect() can use them
-     * as fallback for AA `content_insets` when the user hasn't manually
-     * overridden them in settings.
-     */
-    fun setSystemInsets(top: Int, bottom: Int, left: Int, right: Int) {
-        sessionManager.setSystemInsets(top, bottom, left, right)
-    }
-
-    /**
      * Push the live render-rect dims (Compose Box content area after
      * displayMode padding) and the panel's reported DPI down to
      * SessionManager so auto-DPI math can pick a density that produces

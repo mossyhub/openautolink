@@ -60,6 +60,17 @@ class ReleaseAnnouncementTest {
         for (quiet in listOf(573, 574, 576, 1000)) assertNull(ReleaseAnnouncements.forVersion(quiet))
     }
 
+    @Test fun androidAutoDisplayRealEstateReleaseIsExplicitAndActionable() {
+        val announcement = requireNotNull(ReleaseAnnouncements.forVersion(631))
+        assertEquals("android-auto-display-real-estate-631", announcement.id)
+        assertEquals("CONTROL_AREA_EDITOR", announcement.action.name)
+        assertEquals(ReleaseAnnouncementAudience.ANDROID_AUTO, announcement.audience)
+        assertTrue(announcement.body.contains("Android Auto 18.3 or newer"))
+        assertTrue(announcement.body.contains("System UI visible"))
+        assertTrue(announcement.body.contains("Fullscreen"))
+        assertTrue(announcement.body.contains("control area"))
+    }
+
     @Test fun retiredPilotAndGoldenReleaseDoNotShowAnAutomaticAnnouncement() {
         for (quiet in listOf(612, 619, 620, 621)) assertNull(ReleaseAnnouncements.forVersion(quiet))
     }

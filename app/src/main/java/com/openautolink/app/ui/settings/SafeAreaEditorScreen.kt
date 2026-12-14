@@ -542,6 +542,7 @@ internal fun AndroidAutoControlAreaEditor(viewModel: SettingsViewModel, onBack: 
         SafeAreaEditorScreen(
             state.safeAreaTop, state.safeAreaBottom, state.safeAreaLeft, state.safeAreaRight,
             title = "Main control area",
+            displayMode = state.displayMode,
             instructions = "Drag the edges to keep controls visible. After Done, tap Save changes.",
             onDone = { top, bottom, left, right ->
                 // Opening and accepting an unchanged area is not an edit.

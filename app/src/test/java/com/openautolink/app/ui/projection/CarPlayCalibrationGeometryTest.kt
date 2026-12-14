@@ -32,6 +32,15 @@ class CarPlayCalibrationGeometryTest {
         assertNotEquals(appLeft + width * .05, appLeft + 64 + (width - 64) * .05, 1.0)
     }
 
+    @Test fun androidAutoSystemUiVisibleUsesFullWidthWhileRetainingVerticalChrome() {
+        val aaChrome = ProjectionChrome.forMode("system_ui_visible", bars, cutout, androidAutoFullWidth = true)
+        assertEquals(ProjectionChrome(0, 72, 0, 108), aaChrome)
+        assertEquals(
+            ProjectionChrome(20, 72, 40, 108),
+            ProjectionChrome.forMode("system_ui_visible", bars, cutout),
+        )
+    }
+
     @Test fun systemUiVisibleExcludesMaxChromeOnceAndOffersItsOwnParentRatio() {
         val chrome = ProjectionChrome.forMode("system_ui_visible", bars, cutout)
         assertEquals(ProjectionChrome(20,72,40,108), chrome)
