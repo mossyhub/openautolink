@@ -14,11 +14,13 @@ data class ReleaseAnnouncement(
     val title: String,
     val body: String,
     val action: ReleaseAnnouncementAction = ReleaseAnnouncementAction.SETTINGS,
+    val audience: ReleaseAnnouncementAudience = ReleaseAnnouncementAudience.ALL,
 ) {
     val acknowledgementKey: String get() = "$versionCode:$id"
 }
 
-enum class ReleaseAnnouncementAction { SETTINGS, ASSISTANT_SETTINGS, CONNECTION_SETTINGS }
+enum class ReleaseAnnouncementAction { SETTINGS, CONTROL_AREA_EDITOR, ASSISTANT_SETTINGS, CONNECTION_SETTINGS }
+enum class ReleaseAnnouncementAudience { ALL, ANDROID_AUTO }
 
 internal object ReleaseAnnouncements {
     // Opt-IN release authoring: add an exact code + unique ID only for a significant feature
@@ -39,6 +41,13 @@ internal object ReleaseAnnouncements {
         "OAL can route this button to Android Auto or CarPlay while a projection session is active.\n\n" +
             "To enable it, select OpenAutoLink Beta as the car’s Digital assistant. This replaces the car’s built-in assistant until you change it back. When no projection session is active, the button may not reach the car assistant.",
         ReleaseAnnouncementAction.ASSISTANT_SETTINGS,
+    ), 631 to ReleaseAnnouncement(
+        "android-auto-display-real-estate-631", 631,
+        "More room for Android Auto",
+        "Android Auto 18.3 or newer is required to use the redesigned layout’s better handling of full-width, curved, and unusually shaped displays.\n\n" +
+            "Open the control area editor to keep controls clear of hidden or curved edges. OAL uses your control area in both System UI visible and Fullscreen modes. Older Android Auto versions may not handle this layout the same way.",
+        ReleaseAnnouncementAction.CONTROL_AREA_EDITOR,
+        ReleaseAnnouncementAudience.ANDROID_AUTO,
     ))
     fun forVersion(versionCode: Int): ReleaseAnnouncement? = catalog[versionCode]
 }

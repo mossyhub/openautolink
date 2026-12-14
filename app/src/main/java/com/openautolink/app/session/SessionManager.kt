@@ -610,30 +610,10 @@ class SessionManager(
     private val _effectiveDpi = MutableStateFlow(0)
     val effectiveDpi: StateFlow<Int> = _effectiveDpi.asStateFlow()
 
-    // Last-known OS-reported safe area (system bars + display cutouts) in
-    // pixels. Fed by ProjectionScreen via [setSystemInsets] whenever the
-    // composition picks up new WindowInsets. Used as fallback for AA
-    // content_insets when the user hasn't manually overridden them in
-    // settings — so a vehicle with a curved screen reports its rounded
-    // corners to AA out of the box, and the user only has to tweak if
-    // they want extra margin beyond what AAOS reports.
-    @Volatile private var sysInsetTop: Int = 0
-    @Volatile private var sysInsetBottom: Int = 0
-    @Volatile private var sysInsetLeft: Int = 0
-    @Volatile private var sysInsetRight: Int = 0
-    fun setSystemInsets(top: Int, bottom: Int, left: Int, right: Int) {
-        sysInsetTop = top.coerceAtLeast(0)
-        sysInsetBottom = bottom.coerceAtLeast(0)
-        sysInsetLeft = left.coerceAtLeast(0)
-        sysInsetRight = right.coerceAtLeast(0)
-    }
-
-    // Last-known live render-rect dimensions in pixels — the actual size
-    // of the projection Box AFTER displayMode padding. In
-    // fullscreen_immersive this is the full panel; in system_ui_visible
-    // it's the panel minus AAOS chrome. Fed by ProjectionScreen via
-    // [setRenderRect]. Used by auto-DPI to compute density that produces
-    // the same physical size as native AAOS apps regardless of mode.
+    // Last-known live render-rect dimensions in pixels — the actual size of
+    // the Android Auto projection Box after display-mode padding. Fullscreen
+    // uses the full app rect; system-UI-visible retains the full width and
+    // excludes only the vertical system chrome. Used by auto-DPI.
     @Volatile private var renderRectWPx: Int = 0
     @Volatile private var renderRectHPx: Int = 0
     @Volatile private var panelDensityDpi: Int = 0
@@ -1897,7 +1877,7 @@ class SessionManager(
             // This makes AA UI elements come out the same physical size as
             // native AAOS apps on the same panel, regardless of:
             //   - panel aspect ratio (margins absorb the AR difference),
-            //   - displayMode (renderRect shrinks for system_ui_visible),
+            //   - displayMode (the render rect follows system-bar visibility),
             //   - chosen codec resolution (math uses the live codec dims).
             // Falls back to user's [aaDpi] when the renderer hasn't yet
             // reported a render rect (first connect before composition).
@@ -2016,20 +1996,17 @@ class SessionManager(
         session.wppInterfaceName = wppInterfaceName
         // Select the inbound transport before start or recovery can create any WPP socket.
         session.directWppEnabled = directTransport == AppPreferences.DIRECT_TRANSPORT_WPP
-        // Effective AA content_insets:
-        //  - In `system_ui_visible` mode, the SurfaceView is already inside
-        //    the chrome-free area (Compose padding handles it), so AA's
-        //    content_insets must be 0 — pushing values would double-shrink
-        //    the UI inside an already-shrunk surface. The user's safe-area
-        //    pref is preserved in DataStore but ignored in this mode.
-        //  - In `fullscreen_immersive` mode the user's pref applies (this
-        //    is where curved-corner padding lives, since AAOS doesn't
-        //    surface curves through WindowInsets).
-        val applyUserSafeArea = lastDisplayMode != "system_ui_visible"
-        val effSafeTop = if (applyUserSafeArea) safeAreaTop else 0
-        val effSafeBottom = if (applyUserSafeArea) safeAreaBottom else 0
-        val effSafeLeft = if (applyUserSafeArea) safeAreaLeft else 0
-        val effSafeRight = if (applyUserSafeArea) safeAreaRight else 0
+        // Effective AA content_insets apply in both display modes. System UI
+        // visible now uses the full width and reserves only the existing
+        // vertical chrome in Compose; Android Auto uses this control area to
+        // keep interactive UI clear of curved or hidden edges.
+        val controlArea = AndroidAutoControlAreaPolicy.effectiveInsets(
+            lastDisplayMode, safeAreaTop, safeAreaBottom, safeAreaLeft, safeAreaRight,
+        )
+        val effSafeTop = controlArea.top
+        val effSafeBottom = controlArea.bottom
+        val effSafeLeft = controlArea.left
+        val effSafeRight = controlArea.right
         OalLog.i(TAG, "Effective AA content_insets: top=$effSafeTop bottom=$effSafeBottom " +
                 "left=$effSafeLeft right=$effSafeRight (mode=$lastDisplayMode, " +
                 "userPref=$safeAreaTop/$safeAreaBottom/$safeAreaLeft/$safeAreaRight)")

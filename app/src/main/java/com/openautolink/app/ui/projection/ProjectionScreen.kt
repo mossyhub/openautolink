@@ -322,6 +322,7 @@ fun ProjectionScreen(
             usbHotPlugPrompt == null && usbSwitchFailure == null && carPlayState.failure == null &&
             !uiState.voiceSessionActive &&
             (announcementCallState == null || announcementCallState == com.openautolink.app.audio.CallState.IDLE),
+        androidAutoAvailable = uiState.androidAutoEnabled && !carPlayState.selected,
         onOpenSettings = { onAnnouncementOpenSettings(); showSettings = true },
     )
 
@@ -441,36 +442,23 @@ fun ProjectionScreen(
         return
     }
 
-    // Effective system inset = max(systemBars, displayCutout) per edge. This
-    // is what AA should treat as `content_insets` so dropdowns/dialogs avoid
-    // both the AAOS chrome (in system_ui_visible mode) and the panel's
-    // physical curves/cutouts (always). Push to SessionManager so any
-    // start()/reconnect() picks it up as fallback when user hasn't
-    // overridden the values in settings.
+    // Android Auto renders to the full available width in system-UI-visible
+    // mode. The vertical system chrome remains reserved by ProjectionViewport;
+    // receiver control-area values keep phone-rendered controls clear of
+    // physical curves/cutouts without shrinking the map background.
+    // CarPlay keeps its existing all-edge viewport policy in its early return.
     //
-    // We do NOT auto-push system bar / cutout insets to AA as
-    // `content_insets`. In `system_ui_visible` mode the outer Box already
-    // pads the SurfaceView away from the chrome, and auto-margin +
-    // auto-DPI use the padded render rect — so AA naturally only fills
-    // the chrome-free area. Pushing insets ALSO would double-count: AA
-    // would shrink ITS UI inside the codec frame, leaving us with a
-    // small island of UI inside an already-shrunk surface.
-    //
-    // In `fullscreen_immersive` we want AA to use the full panel; no
-    // insets needed.
-    //
-    // Curved-corner / cutout cars where AAOS doesn't model the curve in
-    // its insets API still need a way to tell AA "stay X pixels away
-    // from the right edge". That's the Settings → Display Insets editor
-    // (per-edge user override). Push those values verbatim — they're
-    // the ONLY auto/system contribution to AA's content_insets now;
-    // SessionManager merges them with any user-set safeAreaTop/Bottom/etc.
-    LaunchedEffect(uiState.safeAreaTop, uiState.safeAreaBottom,
-                   uiState.safeAreaLeft, uiState.safeAreaRight) {
-        viewModel.setSystemInsets(0, 0, 0, 0)
-    }
+    // We do not auto-advertise AAOS system-bar or cutout insets as AA
+    // `content_insets`. In system-UI-visible mode the projection rect already
+    // excludes the vertical chrome, while Android Auto fills the available
+    // width. The saved control area is read separately by SessionManager and
+    // remains active in both display modes.
 
-    ProjectionViewport(uiState.displayMode, Modifier.testTag("projectionScreen")) {
+    ProjectionViewport(
+        uiState.displayMode,
+        Modifier.testTag("projectionScreen"),
+        androidAutoFullWidth = true,
+    ) {
         // The Box's content area = the "render rect" — the region where the
         // AA SurfaceView actually lands after displayMode padding. Push it
         // (plus the panel's reported DPI) to SessionManager so auto-DPI can

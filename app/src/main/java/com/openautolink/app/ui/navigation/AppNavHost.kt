@@ -234,14 +234,18 @@ fun AppNavHost(
             val reconnectProjection = rememberProductionProjectionReconnectAction(settingsViewModel, projectionViewModel)
 
             var announcementSettings by remember { mutableStateOf(false) }
+            var announcementControlAreaEditor by remember { mutableStateOf(false) }
             ProjectionScreen(
                 viewModel = projectionViewModel,
                 announcementStore = announcementStore,
                 announcementVersionCode = announcementVersionCode,
                 onAnnouncementOpenSettings = {
-                    announcementSettings = com.openautolink.app.announcements.ReleaseAnnouncements
-                        .forVersion(announcementVersionCode)?.action ==
+                    val action = com.openautolink.app.announcements.ReleaseAnnouncements
+                        .forVersion(announcementVersionCode)?.action
+                    announcementSettings = action ==
                         com.openautolink.app.announcements.ReleaseAnnouncementAction.SETTINGS
+                    announcementControlAreaEditor = action ==
+                        com.openautolink.app.announcements.ReleaseAnnouncementAction.CONTROL_AREA_EDITOR
                 },
                 onNavigateToSettings = {
                     // Legacy — no longer used, settings are an overlay now
@@ -249,10 +253,14 @@ fun AppNavHost(
                 onReconnect = reconnectProjection,
                 settingsOverlay = { onBack, onShowDiagnostics, onCarPlaySafeEditor ->
                     androidx.compose.runtime.DisposableEffect(Unit) {
-                        onDispose { announcementSettings = false }
+                        onDispose {
+                            announcementSettings = false
+                            announcementControlAreaEditor = false
+                        }
                     }
                     SettingsScreen(
                         initialSecondaryDisplays = announcementSettings,
+                        initialControlAreaEditor = announcementControlAreaEditor,
                         clusterBindings = clusterBindings,
                         clusterInitializationError = clusterInitializationError,
                         secondarySource = secondarySource,
