@@ -54,6 +54,7 @@ data class SettingsUiState(
     val galVersion: String = AppPreferences.DEFAULT_GAL_VERSION,
     val displayMode: String = AppPreferences.DEFAULT_DISPLAY_MODE,
     val oalUiScalePercent: Int = AppPreferences.DEFAULT_OAL_UI_SCALE_PERCENT,
+    val overlayButtonShape: String = AppPreferences.DEFAULT_OVERLAY_BUTTON_SHAPE,
     val micSource: String = AppPreferences.DEFAULT_MIC_SOURCE,
     val btMacOverride: String = AppPreferences.DEFAULT_BT_MAC_OVERRIDE,
     val videoScalingMode: String = AppPreferences.DEFAULT_VIDEO_SCALING_MODE,
@@ -805,6 +806,7 @@ class SettingsViewModel @JvmOverloads constructor(
         preferences.overlayReconnectButton,
         preferences.evContributionConsent,
         preferences.oalUiScalePercent,
+        preferences.overlayButtonShape,
     ) { values: Array<Any> ->
         SettingsUiState(
             videoAutoNegotiate = values[0] as Boolean,
@@ -859,6 +861,7 @@ class SettingsViewModel @JvmOverloads constructor(
             overlayReconnectButton = values[49] as Boolean,
             evContributionConsent = values[50] as Boolean,
             oalUiScalePercent = values[51] as Int,
+            overlayButtonShape = values[52] as String,
         )
     }.stateIn(
         viewModelScope,
@@ -1092,6 +1095,11 @@ class SettingsViewModel @JvmOverloads constructor(
     /** Local UI preference applies live; never enters the projection reconnect transaction. */
     fun updateOalUiScalePercent(percent: Int) {
         viewModelScope.launch { preferences.setOalUiScalePercent(percent) }
+    }
+
+    /** Local appearance preference applies immediately without reconnecting. */
+    fun updateOverlayButtonShape(shape: String) {
+        viewModelScope.launch { preferences.setOverlayButtonShape(shape) }
     }
 
     fun updateDisplayMode(mode: String) {

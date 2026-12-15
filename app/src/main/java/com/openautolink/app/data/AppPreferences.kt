@@ -235,6 +235,7 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         val DISPLAY_MODE = stringPreferencesKey("display_mode")
         /** OAL controls/text only; never used for projection DPI or video geometry. */
         val OAL_UI_SCALE_PERCENT = intPreferencesKey("oal_ui_scale_percent")
+        val OVERLAY_BUTTON_SHAPE = stringPreferencesKey("overlay_button_shape")
         val MIC_SOURCE = stringPreferencesKey("mic_source")
         // Manual override for the head unit's Bluetooth MAC, advertised in
         // the AA ServiceDiscoveryResponse's bluetooth_service.car_address.
@@ -498,6 +499,14 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         const val DEFAULT_GAL_VERSION = "6.0"
         const val DEFAULT_DISPLAY_MODE = "system_ui_visible"
         const val DEFAULT_OAL_UI_SCALE_PERCENT = 125
+        const val OVERLAY_BUTTON_SHAPE_ROUND = "round"
+        const val OVERLAY_BUTTON_SHAPE_ROUNDED_SQUARE = "rounded_square"
+        const val DEFAULT_OVERLAY_BUTTON_SHAPE = OVERLAY_BUTTON_SHAPE_ROUND
+
+        fun normalizeOverlayButtonShape(value: String?): String = when (value) {
+            OVERLAY_BUTTON_SHAPE_ROUNDED_SQUARE -> OVERLAY_BUTTON_SHAPE_ROUNDED_SQUARE
+            else -> OVERLAY_BUTTON_SHAPE_ROUND
+        }
 
         /** Clamp out-of-range values and snap old/corrupt values to the nearest choice. */
         fun normalizeOalUiScalePercent(percent: Int): Int = when (percent.coerceIn(100, 150)) {
@@ -769,6 +778,10 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
 
     val oalUiScalePercent: Flow<Int> = dataStore.data.map { prefs ->
         normalizeOalUiScalePercent(prefs[OAL_UI_SCALE_PERCENT] ?: DEFAULT_OAL_UI_SCALE_PERCENT)
+    }
+
+    val overlayButtonShape: Flow<String> = dataStore.data.map { prefs ->
+        normalizeOverlayButtonShape(prefs[OVERLAY_BUTTON_SHAPE])
     }
 
     val micSource: Flow<String> = dataStore.data.map { prefs ->
@@ -1283,6 +1296,10 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
 
     suspend fun setOalUiScalePercent(percent: Int) {
         dataStore.edit { it[OAL_UI_SCALE_PERCENT] = normalizeOalUiScalePercent(percent) }
+    }
+
+    suspend fun setOverlayButtonShape(shape: String) {
+        dataStore.edit { it[OVERLAY_BUTTON_SHAPE] = normalizeOverlayButtonShape(shape) }
     }
 
     suspend fun setMicSource(source: String) {
