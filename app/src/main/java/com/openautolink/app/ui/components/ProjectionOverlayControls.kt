@@ -190,12 +190,13 @@ fun ProjectionOverlayControls(
                 density = physicalDensity, originX = origin.x, originY = origin.y,
             )
             DraggableOverlayButton(
-                painter = painterResource(R.drawable.ic_oal_glyph),
+                painter = painterResource(R.mipmap.ic_launcher_foreground),
                 contentDescription = "OAL controls",
                 onClick = { phoneSettingsStatus = null; menuOpen = true },
                 // A new control gets its own default, not an old Settings position.
                 positionKey = "overlay_menu", geometry = geometry,
                 modifier = Modifier.testTag("settingsButton"),
+                shape = overlayButtonShape(uiState.overlayButtonShape),
                 onDragCompleted = acknowledgeHint,
                 decoration = { topLeft ->
                     if (!hintDismissed && !menuOpen) {

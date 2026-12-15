@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased — GM-style app icon option
+## Unreleased — App icon and floating button options
 
 - **Settings → Display → App icon** switches between the standard icon and the same logo drawn as a white outline with no background, matching GM’s taskbar icons. It applies right away; if OpenAutoLink is pinned to the taskbar, pin it again after switching. Because the app’s launcher entry moved, a home-screen or taskbar pin from an earlier version may need re-adding once after updating.
+- **Settings → Display → Floating OAL button** now uses the full-color OpenAutoLink logo and lets you choose a Round Android Auto style or Rounded square CarPlay style. It applies immediately without reconnecting.
 
 ## 0.1.630 — Complete navigation prompts, steady cluster reroutes, Always in Park controls
 

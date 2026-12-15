@@ -221,7 +221,7 @@ private fun OnboardingLogoCanvas(onDragCompleted: () -> Unit) {
                 view.resources.displayMetrics.density,
                 LocalOverlaySafeAreaOrigin.current.x, LocalOverlaySafeAreaOrigin.current.y)
             DraggableOverlayButton(
-                painter = painterResource(R.drawable.ic_oal_glyph), contentDescription = "OAL menu button",
+                painter = painterResource(R.mipmap.ic_launcher_foreground), contentDescription = "OAL menu button",
                 onClick = {}, positionKey = "overlay_menu", geometry = bounds,
                 modifier = Modifier.testTag("oobeDraggableLogo"),
                 onDragCompleted = { if (!moved) { moved = true; onDragCompleted() } },

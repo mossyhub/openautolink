@@ -2,20 +2,24 @@ package com.openautolink.app.ui.components
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -23,8 +27,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import com.openautolink.app.data.AppPreferences
 
-/** One full-sized touch target; drag placement is independent of the subdued idle paint. */
+internal fun overlayButtonShape(value: String): Shape =
+    if (value == AppPreferences.OVERLAY_BUTTON_SHAPE_ROUNDED_SQUARE) RoundedCornerShape(14.dp)
+    else CircleShape
+
+/** One full-sized touch target; saved placement is independent of the painted shape. */
 @Composable
 internal fun DraggableOverlayButton(
     painter: Painter,
@@ -33,6 +42,7 @@ internal fun DraggableOverlayButton(
     positionKey: String,
     geometry: OverlayButtonGeometry,
     modifier: Modifier = Modifier,
+    shape: Shape = CircleShape,
     onDragCompleted: () -> Unit = {},
     decoration: @Composable ((OverlayButtonPoint) -> Unit)? = null,
 ) {
@@ -60,7 +70,6 @@ internal fun DraggableOverlayButton(
     var dragging by remember(store, geometry, resetEpoch) { mutableStateOf(false) }
     var suppressPointerClick by remember(store, geometry, resetEpoch) { mutableStateOf(false) }
     val density = LocalDensity.current
-    val colors = MaterialTheme.colorScheme
     val currentOnDragCompleted by rememberUpdatedState(onDragCompleted)
 
     // This sibling uses exactly this frame's clamped position. It neither wraps
@@ -120,13 +129,17 @@ internal fun DraggableOverlayButton(
                     offset = next
                 }
             },
-        shape = CircleShape,
+        shape = shape,
         colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = colors.surface.copy(alpha = if (dragging) 0.85f else 0.35f),
-            contentColor = colors.onSurface.copy(alpha = if (dragging) 1f else 0.65f),
+            containerColor = if (dragging) Color.White.copy(alpha = 0.16f) else Color.Transparent,
         ),
         contentPadding = PaddingValues(0.dp),
     ) {
-        Icon(painter = painter, contentDescription = contentDescription, modifier = Modifier.size(32.dp))
+        Image(
+            painter = painter,
+            contentDescription = contentDescription,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        )
     }
 }

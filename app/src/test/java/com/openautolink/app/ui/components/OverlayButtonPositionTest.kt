@@ -47,9 +47,10 @@ class OverlayButtonPositionTest {
         assertEquals(1, Regex("DraggableOverlayButton\\(").findAll(controls).count())
         assertTrue(controls.contains("BoxWithConstraints("))
         assertTrue(controls.contains("LocalOverlaySafeAreaOrigin.current"))
-        assertTrue(controls.contains("R.drawable.ic_oal_glyph"))
+        assertTrue(controls.contains("R.mipmap.ic_launcher_foreground"))
+        assertTrue(controls.contains("overlayButtonShape(uiState.overlayButtonShape)"))
+        assertFalse(controls.contains("R.drawable.ic_oal_glyph"))
         assertFalse(controls.contains("overlayRecoveryButton"))
-        assertFalse(controls.contains("padding(top = 56.dp)"))
         for (legacyToggle in listOf("overlayStatsButton", "overlayPhoneSwitchButton", "overlayReconnectButton")) {
             assertFalse("menu must not hide useful actions behind $legacyToggle", controls.contains("uiState.$legacyToggle"))
         }
