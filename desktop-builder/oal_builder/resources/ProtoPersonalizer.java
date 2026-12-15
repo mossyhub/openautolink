@@ -31,7 +31,8 @@ public final class ProtoPersonalizer {
         entry("directBootAware", 0x01010505), entry("networkSecurityConfig", 0x01010527),
         entry("roundIcon", 0x0101052c), entry("appCategory", 0x01010545), entry("compileSdkVersion", 0x01010572),
         entry("compileSdkVersionCodename", 0x01010573), entry("appComponentFactory", 0x0101057a),
-        entry("foregroundServiceType", 0x01010599), entry("dataExtractionRules", 0x0101063e)
+        entry("foregroundServiceType", 0x01010599), entry("dataExtractionRules", 0x0101063e),
+        entry("targetActivity", 0x01010202)
     );
     private static final String OBSERVER = "com.openautolink.app.diagnostics.gm.GmPageObserverService";
     private static final Set<String> OWN_PERMISSIONS = Set.of(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION", ".permission.OBSERVE_CLUSTER_PAGE");

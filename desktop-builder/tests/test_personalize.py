@@ -38,7 +38,7 @@ ATTRIBUTE_IDS = {
     'name': 0x01010003, 'versionCode': 0x0101021b,
     'protectionLevel': 0x01010009, 'taskAffinity': 0x01010012,
     'authorities': 0x01010018, 'value': 0x01010024,
-    'sharedUserId': 0x0101000b,
+    'sharedUserId': 0x0101000b, 'targetActivity': 0x01010202,
 }
 
 
@@ -180,6 +180,18 @@ def test_unsigned_semantic_transformation_preserves_payload_and_unknown_fields(p
     assert result['changedMembers'] == [MANIFEST, RESOURCES]
     assert result['removedSignatureCount'] == 3
     assert not list((tmp_path / 'work').iterdir())
+
+
+def test_launcher_activity_alias_target_is_supported(p, tools, tmp_path):
+    alias = node('activity-alias', [
+        attr('name', 'com.openautolink.app.LauncherGmLineIcon'),
+        attr('targetActivity', 'com.openautolink.app.MainActivity'),
+    ])
+    data = entries()
+    data[MANIFEST] = manifest(extra=[alias])
+    _, output, _ = transform(p, tmp_path, tools, data)
+    with zipfile.ZipFile(output) as personalized:
+        assert personalized.read(MANIFEST) == manifest(NEW, 42, extra=[alias])
 
 
 @pytest.mark.parametrize('name', ['../bad', '/absolute', 'C:/drive', 'base/../bad', 'base//bad',
