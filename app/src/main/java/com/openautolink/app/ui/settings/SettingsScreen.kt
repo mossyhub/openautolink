@@ -928,6 +928,8 @@ private fun DisplayTab(
     ) {
         OalInterfaceSizeSetting(uiState.oalUiScalePercent, viewModel::updateOalUiScalePercent)
         Spacer(Modifier.height(16.dp))
+        LauncherIconSetting()
+        Spacer(Modifier.height(16.dp))
         SectionHeader("Shared")
         SectionHeader("Display coverage")
 

@@ -133,10 +133,7 @@
             android:screenOrientation="sensorLandscape"
             android:launchMode="singleTask"
             android:windowSoftInputMode="stateAlwaysHidden">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+            <!-- The launcher entry is one of the activity-alias elements below, not this activity. -->
             <!-- Voice button investigation: see if GM routes voice as an Intent -->
             <intent-filter>
                 <action android:name="android.intent.action.VOICE_COMMAND" />
@@ -156,6 +153,42 @@
                 android:name="distractionOptimized"
                 android:value="true" />
         </activity>
+
+        <!--
+          Launcher entries. Settings → Display → App icon keeps exactly one enabled; both open
+          MainActivity. Each repeats distractionOptimized because car launchers read the entry's own
+          metadata. The GM line icon is a plain drawable: an adaptive icon always gets an opaque tile.
+        -->
+        <activity-alias
+            android:name=".LauncherStandardIcon"
+            android:targetActivity=".MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="distractionOptimized"
+                android:value="true" />
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherGmLineIcon"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_gm_line"
+            android:roundIcon="@drawable/ic_launcher_gm_line">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="distractionOptimized"
+                android:value="true" />
+        </activity-alias>
 
         <!-- Owner-started transparent grid; normal bounded app window, no navigation host. -->
         <activity android:name=".ui.settings.LiveGridWindowActivity" android:exported="false"
