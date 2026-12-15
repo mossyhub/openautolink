@@ -1731,6 +1731,11 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
     private val _settingsSaveNoticeExpanded = MutableStateFlow(true)
     val settingsSaveNoticeExpanded = _settingsSaveNoticeExpanded.asStateFlow()
     fun expandSettingsSaveNotice(expanded: Boolean) { _settingsSaveNoticeExpanded.value = expanded }
+    // Hide must outlive the notice leaving the screen (Settings, video drops, census flips),
+    // or it re-expands over CarPlay each time. The collapsed chip stays visible.
+    private val _carBluetoothMediaNoticeExpanded = MutableStateFlow(true)
+    val carBluetoothMediaNoticeExpanded = _carBluetoothMediaNoticeExpanded.asStateFlow()
+    fun expandCarBluetoothMediaNotice(expanded: Boolean) { _carBluetoothMediaNoticeExpanded.value = expanded }
     private val settingsSaveNoticeLock = Any()
     private var settingsSaveNoticeRevision = 0L
     private var settingsSaveNoticeJob: Job? = null

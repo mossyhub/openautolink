@@ -133,6 +133,20 @@ class AndroidMediaSink(
         if (current() && mediaOutputState.compareAndSet(expected,state))
             mediaOutputObserver?.invoke(false) { !closed.get() && mediaOutputState.get()===state && current() }
     }
+    // Lock-free mirror of MEDIA's focus, written by applyFocus after every MEDIA focus change, so
+    // command ingress can read it without waiting on a focus Binder call that holds the monitor.
+    @Volatile private var mediaFocusHeld=false
+    /** MEDIA holds a granted request that no denial or permanent loss has blocked (ducking included). */
+    fun holdsMediaFocus():Boolean = !closed.get() && mediaFocusHeld
+    // Another source holds the speakers: MEDIA's latest focus outcome was a permanent loss or a
+    // denied request, and no grant has followed. Never set merely because nothing has been
+    // requested yet (session start, between streams) or by cancelling a request.
+    @Volatile private var mediaFocusLost=false
+    /** Another source took (permanent loss) or kept (denial) the speakers from MEDIA. */
+    fun lostMediaFocus():Boolean = !closed.get() && mediaFocusLost
+    @Volatile private var mediaFocusLossObserver:(()->Unit)?=null
+    /** Permanent loss of granted MEDIA focus, or a denied MEDIA request, after local revocation. Must only queue work. */
+    fun setMediaFocusLossObserver(observer:()->Unit) { mediaFocusLossObserver=observer }
     @Volatile private var communicationMode:Int?=runCatching { manager?.mode }.getOrNull()
     @Volatile private var phoneInteractionBusy=false
     private val communicationListener=AudioManager.OnModeChangedListener { mode ->
@@ -207,6 +221,8 @@ class AndroidMediaSink(
         return if (retiredInterruption) 1f to "unmuted" else owner.volume to owner.mute
     }
     private fun applyFocus(owner: FocusOwner) {
+        if (owner.purpose == CarPlayFocusPurpose.MEDIA)
+            mediaFocusHeld = owner.request != null && owner.granted && !owner.blocked
         tracks.forEach { (id, track) ->
             val purpose = trackPurposes[id]
             if ((purpose ?: CarPlayFocusPurpose.MEDIA) == owner.purpose) {
@@ -263,6 +279,7 @@ class AndroidMediaSink(
                 // A retired listener cannot revoke a replacement owner's fresh edge.
                 if (change == AudioManager.AUDIOFOCUS_LOSS && owner.purpose == CarPlayFocusPurpose.MEDIA)
                     cancelPhoneResumeForLoss(revision)
+                var mediaLost = false
                 synchronized(this) {
                     if (!closed.get() && owner.request != null && owner.revision == revision &&
                         owner.granted && !owner.blocked) {
@@ -273,12 +290,17 @@ class AndroidMediaSink(
                             AudioManager.AUDIOFOCUS_GAIN -> { owner.volume = 1f; owner.mute = "unmuted" }
                         }
                         applyFocus(owner)
-                        if (owner.purpose == CarPlayFocusPurpose.MEDIA && change == AudioManager.AUDIOFOCUS_LOSS)
+                        if (owner.purpose == CarPlayFocusPurpose.MEDIA && change == AudioManager.AUDIOFOCUS_LOSS) {
                             publishBlockedMediaOutput()
+                            mediaFocusLost = true
+                            mediaLost = true
+                        }
                         report("media stage=audio-focus-change change=$change volumePercent=${(owner.volume * 100).toInt()}")
                         reportMute(owner,"focus-change")
                     }
                 }
+                // Outside the monitor: the observer may queue phone control work.
+                if (mediaLost) mediaFocusLossObserver?.let { runCatching { it() } }
             }, Handler(Looper.getMainLooper())).build()
         owner.request = request
         focus = request
@@ -306,7 +328,12 @@ class AndroidMediaSink(
         report(if (granted) "media stage=audio-focus-granted" else "media stage=audio-focus-denied")
         reportFocus(owner,reason,if (granted) "granted" else "denied")
         if (owner.purpose == CarPlayFocusPurpose.MEDIA) {
-            if (owner.blocked) publishBlockedMediaOutput()
+            // A denial, or a permanent loss during Binder, means another source holds the speakers.
+            mediaFocusLost = owner.blocked
+            if (owner.blocked) {
+                publishBlockedMediaOutput()
+                mediaFocusLossObserver?.let { runCatching { it() } }
+            }
             else if (granted && restricted >= 0) publishGrantedMediaOutput(outputBefore) {
                 current() && mediaPlayGeneration.get()==playGeneration
             }

@@ -12,6 +12,14 @@ object GmMediaControlPolicy {
         PREVIOUS,
     }
 
+    /**
+     * CarMediaService STOPs the previously selected source whenever it switches the vehicle's media
+     * source. That STOP is source arbitration, not a user pause. [controller] is the finite class
+     * reported by OalMediaSessionManager.controllerClass.
+     */
+    fun isVehicleSourceSwitch(command: Command, controller: String): Boolean =
+        command == Command.STOP && controller == "car-service"
+
     fun keyCodeFor(command: Command): Int = when (command) {
         Command.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
         Command.PAUSE,
