@@ -176,7 +176,8 @@ class SessionManager(
         directEndpoint: ((String, () -> Boolean) -> com.openautolink.app.transport.bluetooth.DirectWppOffer?)? = null,
     ): com.openautolink.app.transport.bluetooth.WppSessionAdmission.Token? =
         synchronized(transportStartInterruptLock) {
-            if (transportStartInterruptGeneration != expectedGeneration || !transportPermitted(transportMode)) null
+            if (transportStartInterruptGeneration != expectedGeneration || !transportPermitted(transportMode) ||
+                com.openautolink.app.carplay.CarPlayOwnership.process.blocksAndroidAuto) null
             else installWirelessSessionAdmission(transportMode, wppInterfaceName, directEndpoint)
         }
 
@@ -628,15 +629,31 @@ class SessionManager(
      * before that ships the user's MANUAL dpi to the phone instead, and the whole
      * projected UI comes up at the wrong scale until something forces a rebuild.
      */
-    suspend fun awaitRenderRect(timeoutMs: Long = 3_000, expectedMode: String? = null): Boolean {
+    suspend fun awaitRenderRect(timeoutMs: Long = 3_000, expectedMode: String? = null,
+        canContinue: () -> Boolean = { true }): Boolean {
         fun ready() = hasRenderRect && (expectedMode == null || lastDisplayMode == expectedMode)
+        if (!canContinue()) return false
         if (ready()) return true
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            kotlinx.coroutines.delay(50)
-            if (ready()) return true
+        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            while (canContinue()) {
+                kotlinx.coroutines.delay(50)
+                if (!canContinue()) return@withTimeoutOrNull false
+                if (ready()) return@withTimeoutOrNull true
+            }
+            false
+        } ?: false
+    }
+
+    private suspend fun awaitSavedRenderRect(stillCurrent: () -> Boolean = { true }): Boolean {
+        val ctx = context ?: return stillCurrent()
+        val savedDisplayMode = AppPreferences.getInstance(ctx).displayMode.first()
+        fun canContinue() = stillCurrent() && !com.openautolink.app.carplay.CarPlayOwnership.process.blocksAndroidAuto
+        if (!canContinue()) return false
+        if (!awaitRenderRect(expectedMode = savedDisplayMode, canContinue = ::canContinue)) {
+            if (!canContinue()) return false
+            OalLog.w(TAG, "Renderer did not report geometry for saved display mode $savedDisplayMode — not reusing another mode")
         }
-        return false
+        return true
     }
 
     fun setRenderRect(widthPx: Int, heightPx: Int, panelDpi: Int, displayMode: String? = null) {
@@ -1442,9 +1459,11 @@ class SessionManager(
         seedIdrThresholds: SeedIdrThresholds = SeedIdrThresholds(),
         admissionCheck: () -> Boolean = { true },
     ) {
-        val pendingCaptureClaim = com.shilapi.xcertplay.media.MicrophoneCaptureFence.tryProjectionClaim() ?: return
         val requestGeneration = lifecycleGeneration
         val transportStartGeneration = currentTransportStartGeneration()
+        if (!awaitSavedRenderRect(stillCurrent = { requestGeneration == lifecycleGeneration && transportStartGeneration == currentTransportStartGeneration() })) return
+        if (com.openautolink.app.carplay.CarPlayOwnership.process.blocksAndroidAuto || !admissionCheck()) return
+        val pendingCaptureClaim = com.shilapi.xcertplay.media.MicrophoneCaptureFence.tryProjectionClaim() ?: return
         try { startMutex.lock() } catch (failure: Throwable) { pendingCaptureClaim.release(); throw failure }
         try {
         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
@@ -1735,7 +1754,8 @@ class SessionManager(
         wppRearmSource: String? = null,
         transportStartGeneration: Long,
     ) {
-        if (com.shilapi.xcertplay.media.MicrophoneCaptureFence.projectionPaused() || !transportPermitted(directTransport)) return
+        if (com.shilapi.xcertplay.media.MicrophoneCaptureFence.projectionPaused() || !transportPermitted(directTransport) ||
+            com.openautolink.app.carplay.CarPlayOwnership.process.blocksAndroidAuto) return
         if (projectionCaptureClaim == null) projectionCaptureClaim = com.shilapi.xcertplay.media.MicrophoneCaptureFence.tryProjectionClaim() ?: return
         aasdkSession?.stop()
         _transportMode.value = directTransport
@@ -1865,9 +1885,6 @@ class SessionManager(
         // Per-tier DPI: in manual mode (single tier), compute DPI from target dp width
         // so the user doesn't have to do the math. In auto-negotiate, C++ handles it.
         val savedDisplayMode = AppPreferences.getInstance(ctx).displayMode.first()
-        if (!awaitRenderRect(expectedMode = savedDisplayMode)) {
-            OalLog.w(TAG, "Renderer did not report geometry for saved display mode $savedDisplayMode — not reusing another mode")
-        }
         val computedTargetLayoutWidthDp: Int
         val effectiveDpi: Int
         if (aaTargetLayoutWidthDp > 0 && !videoAutoNegotiate) {
@@ -1987,6 +2004,8 @@ class SessionManager(
                 "autoNeg=$videoAutoNegotiate selected=${resW}x${resH}",
         )
 
+        if (com.openautolink.app.carplay.CarPlayOwnership.process.blocksAndroidAuto ||
+            currentTransportStartGeneration() != transportStartGeneration) return
         val session = AasdkSession(scope, ctx)
         val streamMuted = runCatching {
             audioManager?.isStreamMute(AudioManager.STREAM_MUSIC) ?: false
@@ -2018,6 +2037,8 @@ class SessionManager(
                 "userPref=$safeAreaTop/$safeAreaBottom/$safeAreaLeft/$safeAreaRight)")
 
         val secondaryOutputs = prepareAndroidAutoSecondaryOutputs(ctx)
+        if (com.openautolink.app.carplay.CarPlayOwnership.process.blocksAndroidAuto ||
+            currentTransportStartGeneration() != transportStartGeneration) return
         session.manualIpAddress = manualIpAddress
         session.sdrConfig = AasdkSdrConfig(
             videoWidth = resW,
@@ -2559,6 +2580,10 @@ class SessionManager(
                     "restarting now would destroy the socket the phone is about to use")
             return
         }
+        val geometryRequestGeneration = lifecycleGeneration
+        val geometryTransportGeneration = currentTransportStartGeneration()
+        if (!awaitSavedRenderRect(stillCurrent = { geometryRequestGeneration == lifecycleGeneration && geometryTransportGeneration == currentTransportStartGeneration() })) return
+        if (com.openautolink.app.carplay.CarPlayOwnership.process.blocksAndroidAuto) return
         interruptPendingTransportStart("reconnect")
         val transportStartGeneration = currentTransportStartGeneration()
         reconnectInProgress = true
