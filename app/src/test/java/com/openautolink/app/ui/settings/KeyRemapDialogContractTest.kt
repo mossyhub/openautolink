@@ -69,6 +69,7 @@ class KeyRemapDialogContractTest {
             .substringBefore("private fun AudioTab")
 
         assertTrue(inputTab.contains("Key assignments apply immediately"))
+        assertTrue(inputTab.contains("Next Track and Previous Track also work in CarPlay"))
         assertFalse(inputTab.contains("Save changes, then reconnect your phone"))
     }
 

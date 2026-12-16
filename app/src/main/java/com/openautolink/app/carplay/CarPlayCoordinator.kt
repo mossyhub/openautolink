@@ -17,6 +17,8 @@ interface CarPlayRuntime : Closeable {
     /** Constant-space observed receiver counters, never inferred from status strings. */
     fun telemetrySnapshot(): com.openautolink.carplaylab.media.ReceiverTelemetrySnapshot? = null
     fun clusterTelemetrySnapshot(): CarPlayClusterStatus? = null
+    /** Raw track controls use the authenticated AirPlay event channel, independently of iAP2 metadata. */
+    fun steeringMedia(index: Int): Boolean = false
     /** Route AAOS's assistant gesture to the exact live CarPlay session, if it exists. */
     fun requestVoiceAssistant(): Boolean = false
 }
@@ -342,6 +344,12 @@ class CarPlayCoordinator(
         current?.takeUnless { it.canceled.get() }?.runtime?.detachSurface(surface)
         if (current?.canceled?.get() == false)
             publish(state.copy(evidence = state.evidence.copy(telemetry = null)))
+    }
+
+    fun steeringMedia(index: Int): Boolean = synchronized(lock) {
+        val attempt = current ?: return@synchronized false
+        if (closed || attempt.canceled.get()) return@synchronized false
+        attempt.runtime?.steeringMedia(index) == true
     }
 
     /** Called at UI sampling cadence, not from media callbacks. Exact attempt gates retirement. */
