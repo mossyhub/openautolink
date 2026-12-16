@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.635 — Settings credits and support, plus CarPlay track controls
+
+- Credits & legal notices and Support OpenAutoLink are now available directly below the reconnect guidance on every Settings page. The two icon-led controls keep their existing dialogs and do not save or reconnect anything.
+- Includes the 0.1.634 fix for CarPlay steering-wheel Next/Previous track controls; no remapping is needed. Android Auto is unchanged. The separately reported CarPlay disconnect after route planning is not addressed here.
+
 ## 0.1.634 — Restore CarPlay steering-wheel track controls
 
 - Fixed Next and Previous on steering-wheel controls in CarPlay. The fix sends track commands directly through the authenticated CarPlay session without waiting for the accessory metadata tunnel. Existing input mappings are preserved; no remapping is needed.

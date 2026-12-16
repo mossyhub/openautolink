@@ -285,6 +285,7 @@ private fun SettingsScreenContent(
                     ready = carPlayLoaded && (clusterBindings == null || clusterLoaded),
                     useConnectionColors = onConnectionTab,
                 )
+                SettingsUtilityLinks()
                 if (selectedTab == SettingsTab.AUDIO && audioError.isNotEmpty()) {
                     Text(audioError, color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium,
@@ -571,8 +572,7 @@ private fun ConnectionTab(
                             advancedEntry()
                         }
                         HorizontalDivider()
-                        SettingsVersionInfo()
-                        SupportOpenAutoLink()
+                        SettingsVersionInfo(showLegalNoticesButton = false)
                     }
                 }
             }
