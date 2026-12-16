@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased — App icon and floating button options
+## 0.1.633 — Correct Android Auto sizing after launch
+
+- Fixed a startup race that could show black bars at the top and bottom of Android Auto after updating or relaunching, even when Fullscreen was already selected. The projection now waits for the saved display mode and uses matching geometry before connecting; reconnecting or editing the control area is no longer needed to recover from this startup condition.
+- Preserves saved display and control-area settings. No settings reset or re-pairing is required.
+
+## 0.1.632 — App icon and floating button options
 
 - **Settings → Display → App icon** switches between the standard icon and the same logo drawn as a white outline with no background, matching GM’s taskbar icons. It applies right away; if OpenAutoLink is pinned to the taskbar, pin it again after switching. Because the app’s launcher entry moved, a home-screen or taskbar pin from an earlier version may need re-adding once after updating.
 - **Settings → Display → Floating OAL button** now uses the full-color OpenAutoLink logo and lets you choose a Round Android Auto style or Rounded square CarPlay style. It applies immediately without reconnecting.
