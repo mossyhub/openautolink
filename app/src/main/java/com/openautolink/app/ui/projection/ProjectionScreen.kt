@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -337,6 +338,11 @@ fun ProjectionScreen(
         }
     }
 
+    if (uiState.displayMode.isEmpty()) {
+        // Keep startup scheduling above, but do not publish a viewport from a guessed mode.
+        return
+    }
+
     // Keep the AA density calculations unchanged; ProjectionViewport owns mode padding once.
     val density = LocalDensity.current
 
@@ -473,7 +479,7 @@ fun ProjectionScreen(
         ) {
             val rrW = constraints.maxWidth
             val rrH = constraints.maxHeight
-            LaunchedEffect(rrW, rrH, panelDpi, uiState.displayMode) {
+            SideEffect {
                 viewModel.setRenderRect(rrW, rrH, panelDpi, uiState.displayMode)
             }
         }

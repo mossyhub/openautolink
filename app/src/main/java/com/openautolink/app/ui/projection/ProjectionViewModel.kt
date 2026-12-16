@@ -72,7 +72,8 @@ data class ProjectionUiState(
     val voiceSessionActive: Boolean = false,
     val phoneSignalStrength: Int? = null,
     val wifiFrequencyMhz: Int = 0,
-    val displayMode: String = AppPreferences.DEFAULT_DISPLAY_MODE,
+    // Empty means preferences have not hydrated; never lay out a guessed mode.
+    val displayMode: String = "",
     val safeAreaTop: Int = AppPreferences.DEFAULT_SAFE_AREA_TOP,
     val safeAreaBottom: Int = AppPreferences.DEFAULT_SAFE_AREA_BOTTOM,
     val safeAreaLeft: Int = AppPreferences.DEFAULT_SAFE_AREA_LEFT,

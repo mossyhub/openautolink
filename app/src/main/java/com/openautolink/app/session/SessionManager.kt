@@ -628,12 +628,13 @@ class SessionManager(
      * before that ships the user's MANUAL dpi to the phone instead, and the whole
      * projected UI comes up at the wrong scale until something forces a rebuild.
      */
-    suspend fun awaitRenderRect(timeoutMs: Long = 3_000): Boolean {
-        if (hasRenderRect) return true
+    suspend fun awaitRenderRect(timeoutMs: Long = 3_000, expectedMode: String? = null): Boolean {
+        fun ready() = hasRenderRect && (expectedMode == null || lastDisplayMode == expectedMode)
+        if (ready()) return true
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             kotlinx.coroutines.delay(50)
-            if (hasRenderRect) return true
+            if (ready()) return true
         }
         return false
     }
@@ -1863,6 +1864,10 @@ class SessionManager(
 
         // Per-tier DPI: in manual mode (single tier), compute DPI from target dp width
         // so the user doesn't have to do the math. In auto-negotiate, C++ handles it.
+        val savedDisplayMode = AppPreferences.getInstance(ctx).displayMode.first()
+        if (!awaitRenderRect(expectedMode = savedDisplayMode)) {
+            OalLog.w(TAG, "Renderer did not report geometry for saved display mode $savedDisplayMode — not reusing another mode")
+        }
         val computedTargetLayoutWidthDp: Int
         val effectiveDpi: Int
         if (aaTargetLayoutWidthDp > 0 && !videoAutoNegotiate) {
@@ -1881,8 +1886,9 @@ class SessionManager(
             //   - chosen codec resolution (math uses the live codec dims).
             // Falls back to user's [aaDpi] when the renderer hasn't yet
             // reported a render rect (first connect before composition).
-            val rrW = renderRectWPx
-            val rrH = renderRectHPx
+            val matchingGeometry = hasRenderRect && lastDisplayMode == savedDisplayMode
+            val rrW = if (matchingGeometry) renderRectWPx else 0
+            val rrH = if (matchingGeometry) renderRectHPx else 0
             val pDpi = if (panelDensityDpi > 0) panelDensityDpi else
                 ctx.resources.displayMetrics.densityDpi
             // Auto negotiation advertises several codec widths. A single DPI
@@ -1957,7 +1963,7 @@ class SessionManager(
         // yet (first connect before composition); mostly harmless because
         // a reconnect happens on first user action and the render rect is
         // populated by then.
-        val (panelW, panelH) = if (renderRectWPx > 0 && renderRectHPx > 0) {
+        val (panelW, panelH) = if (hasRenderRect && lastDisplayMode == savedDisplayMode) {
             renderRectWPx to renderRectHPx
         } else try {
             val wm = ctx.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
@@ -1966,7 +1972,7 @@ class SessionManager(
         } catch (_: Exception) {
             0 to 0
         }
-        OalLog.i(TAG, "Panel dims: ${panelW}x${panelH} (mode=$lastDisplayMode)")
+        OalLog.i(TAG, "Panel dims: ${panelW}x${panelH} (mode=$savedDisplayMode)")
         val (protocolTouchW, protocolTouchH) = AutoVideoTouchPolicy.resolve(
             autoNegotiate = videoAutoNegotiate,
             codec = codec,
@@ -2001,14 +2007,14 @@ class SessionManager(
         // vertical chrome in Compose; Android Auto uses this control area to
         // keep interactive UI clear of curved or hidden edges.
         val controlArea = AndroidAutoControlAreaPolicy.effectiveInsets(
-            lastDisplayMode, safeAreaTop, safeAreaBottom, safeAreaLeft, safeAreaRight,
+            savedDisplayMode, safeAreaTop, safeAreaBottom, safeAreaLeft, safeAreaRight,
         )
         val effSafeTop = controlArea.top
         val effSafeBottom = controlArea.bottom
         val effSafeLeft = controlArea.left
         val effSafeRight = controlArea.right
         OalLog.i(TAG, "Effective AA content_insets: top=$effSafeTop bottom=$effSafeBottom " +
-                "left=$effSafeLeft right=$effSafeRight (mode=$lastDisplayMode, " +
+                "left=$effSafeLeft right=$effSafeRight (mode=$savedDisplayMode, " +
                 "userPref=$safeAreaTop/$safeAreaBottom/$safeAreaLeft/$safeAreaRight)")
 
         val secondaryOutputs = prepareAndroidAutoSecondaryOutputs(ctx)
