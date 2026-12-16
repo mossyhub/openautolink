@@ -67,6 +67,27 @@ class SteeringWheelController(
      *  Takes priority over built-in GM mappings. Set from preferences. */
     @Volatile var customKeyMap: Map<Int, Int> = emptyMap()
 
+    /** CarPlay track commands are momentary HID presses, not AA down/up key messages. */
+    fun onCarPlayTrackKey(event: KeyEvent, send: (Int) -> Boolean): Boolean {
+        val keycode = event.keyCode
+        val mapped = customKeyMap[keycode] ?: when (keycode) {
+            KeyEvent.KEYCODE_F7 -> KeyEvent.KEYCODE_MEDIA_NEXT
+            KeyEvent.KEYCODE_F8 -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> keycode
+        }
+        val index = when (mapped) {
+            KeyEvent.KEYCODE_MEDIA_NEXT -> 4
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> 5
+            else -> return false
+        }
+        // Consume UP/repeats too so the same physical press cannot fall through to Android.
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val queued = send(index)
+            DiagnosticLog.i("input", "CarPlay track key: keycode=$keycode index=$index queued=$queued")
+        }
+        return true
+    }
+
     /**
      * Handle a KeyEvent from the activity's dispatchKeyEvent.
      * Returns true if the event was consumed (caller should not propagate further).

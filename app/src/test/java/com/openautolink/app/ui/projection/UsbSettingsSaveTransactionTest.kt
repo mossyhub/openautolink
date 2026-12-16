@@ -196,6 +196,26 @@ class UsbSettingsSaveTransactionTest {
         method.invoke(projection, continuation)
     }
 
+    @Test fun carPlaySelectedTrackKeysReachTheInputControllerInsteadOfFallingThrough() = runBlocking {
+        setup(cp = CarPlaySettings(enabled = true, connectionMode = "wireless"))
+        @Suppress("UNCHECKED_CAST")
+        val state = field("_carPlayState") as MutableStateFlow<CarPlayUiState>
+        state.value = CarPlayUiState(selected = true)
+        fun key(action: Int, code: Int, repeat: Int = 0): android.view.KeyEvent {
+            val event = mockk<android.view.KeyEvent>()
+            every { event.action } returns action
+            every { event.keyCode } returns code
+            every { event.repeatCount } returns repeat
+            return event
+        }
+        assertTrue("F7 was observed in issue 269 but bypassed when CarPlay was selected",
+            projection.onKeyEvent(key(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_F7)))
+        assertTrue(projection.onKeyEvent(key(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_F8)))
+        assertTrue(projection.onKeyEvent(key(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_F7)))
+        assertTrue(projection.onKeyEvent(key(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_F7, 1)))
+        assertFalse(projection.onKeyEvent(key(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_A)))
+    }
+
     @Test fun wiredOnlyFailedExactWirelessRetirementSurvivesIdleAndOffUntilRetryAcknowledges() = runBlocking {
         setup(configuredAa = "wpp", actualAa = "wpp", activeAa = SessionState.IDLE)
         val policy = preferences.projectionConnectionPolicy

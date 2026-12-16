@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.635 — Settings credits and support, plus CarPlay track controls
+
+- Credits & legal notices and Support OpenAutoLink are now available directly below the reconnect guidance on every Settings page. The two icon-led controls keep their existing dialogs and do not save or reconnect anything.
+- Includes the 0.1.634 fix for CarPlay steering-wheel Next/Previous track controls; no remapping is needed. Android Auto is unchanged. The separately reported CarPlay disconnect after route planning is not addressed here.
+
+## 0.1.634 — Restore CarPlay steering-wheel track controls
+
+- Fixed Next and Previous on steering-wheel controls in CarPlay. The fix sends track commands directly through the authenticated CarPlay session without waiting for the accessory metadata tunnel. Existing input mappings are preserved; no remapping is needed.
+- Applies to wired and wireless CarPlay. This does not change Android Auto or address the separately reported CarPlay disconnect after route planning.
+
 ## 0.1.633 — Correct Android Auto sizing after launch
 
 - Fixed a startup race that could show black bars at the top and bottom of Android Auto after updating or relaunching, even when Fullscreen was already selected. The projection now waits for the saved display mode and uses matching geometry before connecting; reconnecting or editing the control area is no longer needed to recover from this startup condition.

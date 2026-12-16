@@ -36,6 +36,26 @@ class SteeringWheelControllerTest {
         return event
     }
 
+    @Test fun carPlayTrackKeysUseSavedMappingsAndSuppressUpAndRepeat() {
+        val method=controller.javaClass.methods.find { it.name=="onCarPlayTrackKey" }
+        assertTrue("CarPlay track routing must exist",method!=null)
+        val sent=mutableListOf<Int>()
+        val send: (Int)->Boolean={ sent.add(it);true }
+        fun key(action:Int,code:Int,repeat:Int=0)=method!!.invoke(controller,mockKeyEvent(action,code,repeat),send) as Boolean
+        controller.customKeyMap=mapOf(KeyEvent.KEYCODE_F7 to KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_F8 to KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        assertTrue(key(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_F7))
+        assertTrue(key(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_F7))
+        assertTrue(key(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_F7,1))
+        assertTrue(key(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_F8))
+        assertTrue(key(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MEDIA_NEXT))
+        assertEquals(listOf(4,5,4),sent)
+        assertFalse(key(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_A))
+        controller.customKeyMap=mapOf(KeyEvent.KEYCODE_F7 to KeyEvent.KEYCODE_MEDIA_PLAY)
+        assertFalse(key(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_F7))
+        assertEquals(listOf(4,5,4),sent)
+    }
+
     @Test
     fun `media next key sends button with correct keycode`() {
         val downEvent = mockKeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT)

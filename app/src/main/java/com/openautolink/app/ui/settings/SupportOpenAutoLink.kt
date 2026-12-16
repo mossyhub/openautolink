@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,30 +46,39 @@ import com.openautolink.app.ui.theme.OalUiScale
 
 /** Passive, local-only support UI. Opening/closing never applies settings or retires projection. */
 @Composable
-fun SupportOpenAutoLink(modifier: Modifier = Modifier) {
+fun SupportOpenAutoLink(modifier: Modifier = Modifier, compact: Boolean = false) {
     // Deliberately not saved: leaving this page/settings does not reopen a support prompt.
     var showQr by remember { mutableStateOf(false) }
-    Surface(
-        modifier = modifier.fillMaxWidth().testTag("supportOpenAutoLink"),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-    ) {
-        BoxWithConstraints(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            if (maxWidth >= 480.dp) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SupportTitle(Modifier.weight(1f))
-                    FilledTonalButton(onClick = { showQr = true }, modifier = Modifier.testTag("supportScan")) {
-                        Text("Scan with your phone")
+    if (compact) {
+        FilledTonalButton(onClick = { showQr = true },
+            modifier = modifier.heightIn(min = 48.dp).testTag("supportOpenAutoLink")) {
+            Icon(Icons.Default.LocalCafe, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Support OpenAutoLink")
+        }
+    } else {
+        Surface(
+            modifier = modifier.fillMaxWidth().testTag("supportOpenAutoLink"),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+        ) {
+            BoxWithConstraints(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                if (maxWidth >= 480.dp) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SupportTitle(Modifier.weight(1f))
+                        FilledTonalButton(onClick = { showQr = true }, modifier = Modifier.testTag("supportScan")) {
+                            Text("Scan with your phone")
+                        }
                     }
-                }
-            } else {
-                Column {
-                    SupportTitle()
-                    TextButton(onClick = { showQr = true }, modifier = Modifier.testTag("supportScan")) {
-                        Text("Scan with your phone")
+                } else {
+                    Column {
+                        SupportTitle()
+                        TextButton(onClick = { showQr = true }, modifier = Modifier.testTag("supportScan")) {
+                            Text("Scan with your phone")
+                        }
                     }
                 }
             }

@@ -894,6 +894,23 @@ class ProjectionReceiver(
         status("media stage=voice-assistant outcome=${if (sent) "sent" else "failed"}")
         return sent
     }
+    /** Raw track controls do not depend on the optional iAP2 metadata/host tunnel. */
+    fun steeringMedia(index: Int): Boolean {
+        if (index !in 4..5) return false
+        val session = synchronized(lock) { active?.takeIf(::currentSteeringOwner) } ?: return false
+        return try {
+            input.execute {
+                if (!currentSteeringOwner(session)) { commandQueue(index,"declined","stale-owner"); return@execute }
+                val sent = session.sendMedia(index) { currentSteeringOwner(session) }
+                status("media stage=media-control index=$index outcome=${if (sent) "sent" else "failed"}")
+            }
+            commandQueue(index,"accepted","admitted")
+            true
+        } catch (_: RejectedExecutionException) { commandQueue(index,"deferred","queue-full"); false }
+    }
+    private fun currentSteeringOwner(session: AirPlaySession) = !closed.get() && !admissionRevoked.get() &&
+        active === session && session in sessions && !session.isClosed && session.controlAuthenticated && session.encryptedEventReady
+
     /** Queue only for the exact authenticated metadata owner; queue admission is not phone receipt. */
     fun mediaCommand(session: AirPlaySession, index: Int): Boolean {
         if (index !in 1..5) { commandQueue(0, "declined", "invalid-index"); return false }

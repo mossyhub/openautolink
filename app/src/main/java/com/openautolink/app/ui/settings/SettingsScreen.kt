@@ -285,6 +285,7 @@ private fun SettingsScreenContent(
                     ready = carPlayLoaded && (clusterBindings == null || clusterLoaded),
                     useConnectionColors = onConnectionTab,
                 )
+                SettingsUtilityLinks()
                 if (selectedTab == SettingsTab.AUDIO && audioError.isNotEmpty()) {
                     Text(audioError, color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium,
@@ -571,8 +572,7 @@ private fun ConnectionTab(
                             advancedEntry()
                         }
                         HorizontalDivider()
-                        SettingsVersionInfo()
-                        SupportOpenAutoLink()
+                        SettingsVersionInfo(showLegalNoticesButton = false)
                     }
                 }
             }
@@ -2218,6 +2218,7 @@ private fun InputTab(viewModel: SettingsViewModel, uiState: SettingsUiState) {
 
         Text(
             text = "Map physical buttons (steering wheel, remote) to Android Auto actions. " +
+                    "Next Track and Previous Track also work in CarPlay. " +
                     "Tap an action, then press the physical button you want to assign. " +
                     "Key assignments apply immediately and persist across reconnects.",
             style = MaterialTheme.typography.bodyMedium,

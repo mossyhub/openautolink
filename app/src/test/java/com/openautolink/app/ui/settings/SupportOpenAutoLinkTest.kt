@@ -9,17 +9,21 @@ import org.junit.Test
 /** Source wiring contracts; rendered Compose/device proof is a separate gate. */
 class SupportOpenAutoLinkTest {
     @Test
-    fun `support card follows setup on the Connection page only`() {
+    fun `support and credits follow global guidance on every settings page`() {
         val settings = projectFile("app/src/main/java/com/openautolink/app/ui/settings/SettingsScreen.kt").readText()
         assertTrue(settings.contains("initialSecondaryDisplays: Boolean = false"))
         assertTrue(settings.contains("if (initialSecondaryDisplays) SettingsTab.INSTRUMENT_CLUSTER else SettingsTab.CONNECTION"))
         assertTrue(settings.contains("SettingsTab.CONNECTION -> ConnectionTab("))
+        val content = settings.substringAfter("private fun SettingsScreenContent(").substringBefore("internal fun SettingsTabRail(")
+        val guidance = settings.substringAfter("private fun ConnectionStatusBar(").substringBefore("private fun ConnectionTab(")
+        val utilities = content.indexOf("SettingsUtilityLinks(")
+        assertTrue("Global utility links must follow the status bar", content.indexOf("ConnectionStatusBar(") in 0 until utilities)
+        assertTrue("Utility links must be outside tab-specific content", utilities in 0 until content.indexOf("// Tab content"))
+        assertTrue(guidance.contains("Wireless: reconnects automatically. USB: unplug and reconnect."))
         val connection = settings.substringAfter("private fun ConnectionTab(").substringBefore("private fun ConnectionChoices(")
-        val support = connection.indexOf("SupportOpenAutoLink(")
-        assertTrue("Support card must follow both choices and connection essentials", connection.indexOf("ConnectionEssentials(") in 0 until support)
-        assertTrue("Support card must follow the Advanced entry", connection.indexOf("onClick = onOpenAdvanced") in 0 until support)
-        assertFalse(settings.substringAfter("private fun AdvancedConnectionSettings(").contains("SupportOpenAutoLink("))
-        assertEquals(1, Regex("SupportOpenAutoLink\\(").findAll(settings).count())
+        assertFalse("Connection must not duplicate global support", connection.contains("SupportOpenAutoLink("))
+        assertFalse("Connection must not duplicate global credits", connection.contains("SettingsLegalNotices("))
+        assertEquals(1, Regex("SettingsUtilityLinks\\(").findAll(settings).count())
     }
 
     @Test

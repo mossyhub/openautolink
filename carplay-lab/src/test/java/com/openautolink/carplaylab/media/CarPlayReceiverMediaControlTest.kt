@@ -101,6 +101,39 @@ class CarPlayReceiverMediaControlTest {
             assertNull("primary TEARDOWN revokes the deadline exemption", receiver.renderedWirelessProjectionOwner())
         } finally { session.close(); receiver.close(); assertTrue(receiver.awaitClosed(3000)) }
     }
+    @Test fun rawSteeringTrackWorksOnAuthenticatedAirPlayBeforeAccessoryTunnel() {
+        val receiver=receiver(wired=false);val session=mock(AirPlaySession::class.java);admit(receiver,session)
+        field(receiver,"runtimeReady").set(receiver,false);field(receiver,"runtimeOwner").set(receiver,null)
+        val method=receiver.javaClass.methods.find { it.name=="steeringMedia" }
+        assertNotNull("raw track route must not require the iAP2 metadata tunnel",method)
+        val input=field(receiver,"input").get(receiver) as ExecutorService
+        try {
+            assertTrue(method!!.invoke(receiver,4) as Boolean);input.submit {}.get(3,TimeUnit.SECONDS)
+            assertTrue(method.invoke(receiver,5) as Boolean);input.submit {}.get(3,TimeUnit.SECONDS)
+            verify(session).sendMedia(org.mockito.ArgumentMatchers.eq(4),(org.mockito.ArgumentMatchers.any<() -> Boolean>() ?: { true }))
+            verify(session).sendMedia(org.mockito.ArgumentMatchers.eq(5),(org.mockito.ArgumentMatchers.any<() -> Boolean>() ?: { true }))
+            assertFalse(method.invoke(receiver,1) as Boolean)
+        } finally { receiver.close();assertTrue(receiver.awaitClosed(3000)) }
+    }
+    @Test fun rawSteeringTrackRechecksAirPlayOwnerAfterQueueingAndOnRevocation() {
+        val receiver=receiver(wired=false);val session=mock(AirPlaySession::class.java);admit(receiver,session)
+        field(receiver,"runtimeReady").set(receiver,false);field(receiver,"runtimeOwner").set(receiver,null)
+        val method=receiver.javaClass.methods.find { it.name=="steeringMedia" }
+        assertNotNull(method)
+        val input=field(receiver,"input").get(receiver) as ExecutorService
+        val held=CountDownLatch(1);val release=CountDownLatch(1)
+        try {
+            input.execute { held.countDown();check(release.await(3,TimeUnit.SECONDS)) };assertTrue(held.await(3,TimeUnit.SECONDS))
+            assertTrue(method!!.invoke(receiver,4) as Boolean)
+            field(receiver,"active").set(receiver,mock(AirPlaySession::class.java))
+            release.countDown();input.submit {}.get(3,TimeUnit.SECONDS)
+            verify(session,never()).sendMedia(org.mockito.ArgumentMatchers.eq(4),(org.mockito.ArgumentMatchers.any<() -> Boolean>() ?: { true }))
+            field(receiver,"active").set(receiver,session);`when`(session.encryptedEventReady).thenReturn(false)
+            assertFalse(method.invoke(receiver,5) as Boolean)
+            `when`(session.encryptedEventReady).thenReturn(true);receiver.revokePendingAdmission()
+            assertFalse(method.invoke(receiver,5) as Boolean)
+        } finally { release.countDown();receiver.close();assertTrue(receiver.awaitClosed(3000)) }
+    }
     @Test fun commandUsesBoundedInputWorkerAndExactAuthenticatedSession() {
         val receiver=receiver();val session=mock(AirPlaySession::class.java);val sent=CountDownLatch(1)
         admit(receiver,session)

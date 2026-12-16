@@ -29,7 +29,7 @@ class CarPlaySafeEditorHostTest {
         assertTrue(carPlayBranch.indexOf("CarPlayProjectionLayer(") < carPlayBranch.indexOf("if (showSettings)"))
         assertTrue(carPlayBranch.indexOf("if (showSettings)") < carPlayBranch.indexOf("if (showCarPlaySafeEditor)"))
         assertFalse(carPlayBranch.contains("navController.navigate"))
-        assertTrue(projection.contains("ProjectionViewport(uiState.displayMode, Modifier.testTag(\"projectionScreen\"))"))
+        assertTrue(Regex("ProjectionViewport\\(\\s*uiState\\.displayMode,\\s*Modifier\\.testTag\\(\"projectionScreen\"\\),\\s*androidAutoFullWidth = true").containsMatchIn(projection))
         assertEquals(2, Regex("if \\(showCarPlaySafeEditor\\) carPlaySafeEditorOverlay").findAll(projection).count())
         val standalone = nav.substringAfter("composable(AppDestinations.SETTINGS)").substringBefore("composable(AppDestinations.DIAGNOSTICS)")
         assertTrue(standalone.contains("ProjectionViewport(uiState.displayMode)"))

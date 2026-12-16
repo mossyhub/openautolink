@@ -4555,7 +4555,7 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
 
     /** Handle a steering wheel key event. Returns true if consumed. */
     fun onKeyEvent(event: KeyEvent): Boolean {
-        if (_carPlayState.value.selected) return false // No invented CarPlay steering/HFP mapping.
+        if (_carPlayState.value.selected) return steeringWheelController.onCarPlayTrackKey(event, carPlayCoordinator::steeringMedia)
         return steeringWheelController.onKeyEvent(event)
     }
 

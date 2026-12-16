@@ -750,6 +750,7 @@ class OalCarPlayRuntime internal constructor(
         receiver?.revokePendingAdmission()
     }
     override fun requestVoiceAssistant(): Boolean = !canceled.get() && receiver?.requestVoiceAssistant() == true
+    override fun steeringMedia(index: Int): Boolean = !canceled.get() && receiver?.steeringMedia(index) == true
     override fun close() = synchronized(closeLock) {
         cancel()
         var failure: Exception? = null

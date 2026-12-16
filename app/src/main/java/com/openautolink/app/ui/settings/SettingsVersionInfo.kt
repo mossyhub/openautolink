@@ -2,10 +2,19 @@ package com.openautolink.app.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,9 +30,7 @@ import com.openautolink.app.ui.components.OalAlertDialog
 
 /** Passive build/update information; keep it in the connection pane's scroll content. */
 @Composable
-internal fun SettingsVersionInfo(modifier: Modifier = Modifier) {
-    // Local presentation only: reopening Settings must not restore a legal-notices popup.
-    var showLegalNotices by remember { mutableStateOf(false) }
+internal fun SettingsVersionInfo(modifier: Modifier = Modifier, showLegalNoticesButton: Boolean = true) {
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -40,16 +47,37 @@ internal fun SettingsVersionInfo(modifier: Modifier = Modifier) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth().testTag("settingsUpdateReminder"),
         )
-        TextButton(
-            onClick = { showLegalNotices = true },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("settingsLegalNotices"),
-        ) {
-            Text("Credits & legal notices")
-        }
+        if (showLegalNoticesButton) SettingsLegalNotices()
     }
-    if (showLegalNotices) {
-        CarPlayLegalNotices(onClose = { showLegalNotices = false })
+}
+
+/** Shared, compact utility actions directly below the global reconnect guidance. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SettingsUtilityLinks() {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("settingsUtilityLinks"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        SettingsLegalNotices()
+        SupportOpenAutoLink(compact = true)
     }
+}
+
+@Composable
+private fun SettingsLegalNotices() {
+    // Local presentation only: reopening Settings must not restore a legal-notices popup.
+    var showLegalNotices by remember { mutableStateOf(false) }
+    OutlinedButton(
+        onClick = { showLegalNotices = true },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("settingsLegalNotices"),
+    ) {
+        Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Credits & legal notices")
+    }
+    if (showLegalNotices) CarPlayLegalNotices(onClose = { showLegalNotices = false })
 }
 
 @Composable
