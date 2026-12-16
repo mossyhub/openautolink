@@ -29,6 +29,7 @@ class AudioSettingsProtocolScopeTest {
 
     @Test fun failedAudioWriteIsVisibleInsteadOfReportedSaved() {
         val real = com.openautolink.app.data.AppPreferences.getInstance(RuntimeEnvironment.getApplication())
+        kotlinx.coroutines.runBlocking { real.setMicSource("car") }
         val failing = io.mockk.spyk(real)
         io.mockk.coEvery { failing.setMicSource(any()) } throws java.io.IOException("private storage path")
         io.mockk.mockkObject(com.openautolink.app.data.AppPreferences.Companion)
@@ -36,6 +37,7 @@ class AudioSettingsProtocolScopeTest {
         try {
             val vm = SettingsViewModel(RuntimeEnvironment.getApplication())
             compose.setContent { MaterialTheme { SettingsScreen(clusterBindings = clusterSettingsFixture(), viewModel = vm) } }
+            compose.waitUntil(5000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); vm.settingsState.value.micSource == "car" }
             compose.onNodeWithTag("settingsTab_AUDIO").performScrollTo().performClick()
             compose.onNodeWithTag("micSource_phone").performScrollTo().performClick()
             compose.onNodeWithText("Audio settings could not be saved. Try again.").assertExists()
@@ -46,9 +48,10 @@ class AudioSettingsProtocolScopeTest {
 
     @Test fun audioSaveNeverCommitsOrDiscardsAnInvalidVideoDraft() {
         val prefs = com.openautolink.app.data.AppPreferences.getInstance(RuntimeEnvironment.getApplication())
+        kotlinx.coroutines.runBlocking { prefs.setMicSource("car") }
         val vm = SettingsViewModel(RuntimeEnvironment.getApplication())
         compose.setContent { MaterialTheme { SettingsScreen(clusterBindings = clusterSettingsFixture(), viewModel = vm) } }
-        compose.waitUntil(5000) { vm.carPlaySettingsLoaded.value }
+        compose.waitUntil(5000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); vm.carPlaySettingsLoaded.value && vm.settingsState.value.micSource == "car" }
         val stored = kotlinx.coroutines.runBlocking { prefs.carPlaySettings.first() }
         compose.runOnIdle { vm.updateCarPlayDraft { it.copy(widthDraft = "invalid") } }
         compose.onNodeWithTag("settingsTab_AUDIO").performScrollTo().performClick()
@@ -57,8 +60,9 @@ class AudioSettingsProtocolScopeTest {
         // Drain that actual paused Robolectric looper on each observation, not just before IO.
         compose.waitUntil(5000) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            kotlinx.coroutines.runBlocking { prefs.micSource.first() } == "phone"
+            kotlinx.coroutines.runBlocking { prefs.micSource.first() } == "phone" && vm.settingsState.value.micSource == "phone"
         }
+        compose.waitForIdle()
         compose.onNodeWithTag("micSource_phone").assertIsSelected()
         org.junit.Assert.assertEquals("invalid", vm.carPlaySettings.value.widthDraft)
         org.junit.Assert.assertEquals(stored, kotlinx.coroutines.runBlocking { prefs.carPlaySettings.first() })
