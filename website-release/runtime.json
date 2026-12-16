@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
-  "url": "https://github.com/mossyhub/openautolink/releases/download/web-builder-runtime/website-runtime-template575-driver-display.zip",
-  "size": 246713,
-  "sha256": "e1513f3a548475201315db7613d222caa5d6b6628a16b63f96dadb2600fad87e",
+  "url": "https://github.com/mossyhub/openautolink/releases/download/web-builder-runtime/website-runtime-template635-launcher-alias.zip",
+  "size": 246739,
+  "sha256": "41a607311befd6db8da413567a40488297f345829e8b1516b7dd2e13d917918c",
   "files": {
-    "assets/build.worker-B53mqKGO.js": {
-      "size": 332841,
-      "sha256": "b7cd034322c1d238e9515ae4dd6ed79d53c57bd35241ebb1fe782d8dda862e01"
+    "assets/build.worker-BLVeqBbg.js": {
+      "size": 332956,
+      "sha256": "c91142a5757416c6b41318909c10122cfc72e75f8e90c625a3a59e8436268d0c"
     },
     "assets/index-BLgC4A59.css": {
       "size": 5530,
       "sha256": "1eb9ff33499cf420a9d7c30704f5b5ef0e20d5139a4eafcca84e62f1ba3819f2"
     },
-    "assets/index-sSFouIPs.js": {
-      "size": 332555,
-      "sha256": "0272f53106b5c18ba361fb29878ffe36c751c85a2cfe074d4ef7145a64858eaf"
+    "assets/index-CPrVbq7u.js": {
+      "size": 332579,
+      "sha256": "bca2ae209d15d06161dca5a61699f5617d3e37a3d2392b2a087d0c44f0ce0a10"
     },
     "brand/oal-logo.png": {
       "size": 55524,
@@ -22,7 +22,7 @@
     },
     "index.html": {
       "size": 3317,
-      "sha256": "d194a67eaa21cabc903c7311d07958c353405afbef2c16a48ae1feb789058744"
+      "sha256": "d7e4b11127120136fe4b3c7f5afd76c76d29e046fbdadfc92125632f4d06f06d"
     },
     "staticwebapp.config.json": {
       "size": 767,
