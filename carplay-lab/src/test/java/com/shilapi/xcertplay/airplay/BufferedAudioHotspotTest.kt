@@ -152,9 +152,9 @@ class BufferedAudioHotspotTest {
         }
     }
 
-    @Test fun hotspotTcpExhaustionForBufferedAudioReportsExplicitRole() {
-        val tcp = freeTcpPorts(1) // only enough for eventPort; buffered audio TCP bind must fail explicitly
-        val udp = freeUdpPorts(2)
+    @Test fun hotspotTcpExhaustionDeclinesOnlyBufferedAudio() {
+        val tcp = freeTcpPorts(1) // event consumes the only configured TCP media port
+        val udp = freeUdpPorts(4)
         val engine = CarPlayMediaEngine(object : MediaSink {
             override fun supportsAudio(format: AudioFormat) = true
         })
@@ -170,9 +170,13 @@ class BufferedAudioHotspotTest {
                 "shk" to ByteArray(32) { 5 },
                 "streamConnectionID" to 103L,
             ))))
-            val failure = checkNotNull(failures.poll(2, TimeUnit.SECONDS))
-            assertEquals("buffered-audio", failure.role.label)
-            assertEquals("tcp", failure.role.transport)
+            assertTrue((command.readPlist()["streams"] as List<*>).isEmpty())
+            command.send("SETUP", mapOf("streams" to listOf(
+                mapOf("type" to 102, "audioType" to "media", "audioFormat" to 0x800000L, "streamConnectionID" to 102L),
+            )))
+            val row = (command.readPlist()["streams"] as List<*>).single() as Map<*, *>
+            assertEquals(102, (row["type"] as Number).toInt())
+            assertNull(failures.poll())
         }
     }
 

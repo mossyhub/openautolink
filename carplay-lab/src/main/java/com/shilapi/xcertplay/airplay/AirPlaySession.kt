@@ -94,9 +94,10 @@ class AirPlaySession @JvmOverloads constructor(
 ) : Closeable {
     private val outputAudioFormats = availableAudioFormats?.toSet()
     private val bufferedAudioAvailable: Boolean by lazy {
-        config.bufferedAudioOutputEnabled && !config.lpcmOnly &&
+        socketBinding?.receiverPorts != null && config.bufferedAudioOutputEnabled && !config.lpcmOnly &&
             0x800000L in (outputAudioFormats ?: com.shilapi.xcertplay.media.AndroidAudioDecoderSupport.availableBits)
     }
+    private var bufferedBindDeclinedLogged = false
     // Freeze the exact source/rate qualification used by this session's /info and SETUP.
     internal val offeredMicrophone = if (config.microphone && !config.lpcmOnly && !config.disableAudioOutput)
         microphoneCapability else com.shilapi.xcertplay.media.MicrophoneCapability.NONE
@@ -683,7 +684,7 @@ class AirPlaySession @JvmOverloads constructor(
                             if ((response.status ?: 200) == 200 &&
                                 (replyMap["type"] as? Number)?.toInt() == STREAM_TYPE_ALT_SCREEN)
                                 repliedClusterEpoch = clusterStream.takeIf { it > 0 }
-                            listener.onDebugLog("BENCH_DIAG streamReply type=${(replyMap["type"] as? Number)?.toLong()} port=${(replyMap["dataPort"] as? Number)?.toLong()} controlPort=${(replyMap["controlPort"] as? Number)?.toLong()} streamId=${(replyMap["streamID"] as? Number)?.toLong()}")
+                            listener.onDebugLog("BENCH_DIAG streamReply type=${(replyMap["type"] as? Number)?.toLong()} port=${(replyMap["dataPort"] as? Number)?.toLong()} streamId=${(replyMap["streamID"] as? Number)?.toLong()}")
                         }
                     }
                     val wire = RtspMessage.buildResponse(request, response)
@@ -738,14 +739,12 @@ class AirPlaySession @JvmOverloads constructor(
         }
 
         if (bufferedAudioAvailable && request.method in BUFFERED_AUDIO_METHODS) {
+            if (!controlAuthenticated) return RtspMessage.Response(status = 403)
             val body = if (request.body.isEmpty() && request.method == "GETANCHOR") emptyMap() else {
                 runCatching { asMap(BplistCodec.decode(request.body)) }.getOrNull()
                     ?: return RtspMessage.Response(status = 400)
             }
             val response = media.onBufferedAudioControl(this, request.method, body)
-            if (request.method != "GETANCHOR") {
-                listener.onDebugLog("BENCH_DIAG bufferedControl method=${request.method} rate=${body["rate"]}")
-            }
             return if (response == null) RtspMessage.Response(status = 200) else RtspMessage.Response(
                 headers = mapOf("Content-Type" to PLIST_CONTENT_TYPE),
                 body = BplistCodec.encode(response),
@@ -770,7 +769,7 @@ class AirPlaySession @JvmOverloads constructor(
                 else RtspMessage.Response(headers = mapOf("Content-Type" to OCTET_CONTENT_TYPE), body = body)
             }
             path.endsWith("/info") -> {
-                val info = AirPlayInfoPlist.build(config,
+                val info = AirPlayInfoPlist.build(config.copy(mainBufferedAudio = bufferedAudioAvailable),
                     availableAudioFormats = outputAudioFormats ?: if (config.lpcmOnly || config.disableAudioOutput) emptySet()
                         else com.shilapi.xcertplay.media.AndroidAudioDecoderSupport.availableBits,
                     microphoneCapability = offeredMicrophone, videoSelection = videoSelection)
@@ -934,7 +933,16 @@ class AirPlaySession @JvmOverloads constructor(
                     }
                 }
                 STREAM_TYPE_MAIN_BUFFERED_AUDIO -> {
-                    val streamResponse = if (bufferedAudioAvailable) media.onBufferedAudio(this, stream) else null
+                    val streamResponse = if (!bufferedAudioAvailable) null else try {
+                        media.onBufferedAudio(this, stream)
+                    } catch (failure: ReceiverPortBindException) {
+                        if (failure.role != ReceiverPortRole.BUFFERED_AUDIO) throw failure
+                        if (!bufferedBindDeclinedLogged) {
+                            bufferedBindDeclinedLogged = true
+                            listener.onDebugLog("BENCH_DIAG bufferedAudioDeclined reason=port-unavailable")
+                        }
+                        null
+                    }
                     if (streamResponse != null) {
                         activeStreams.add(type)
                         result.add(streamResponse)

@@ -70,14 +70,14 @@ data class CarPlaySettings(
     val evConnectorChoice: String = "auto",
     val evConnectorDcKw: String = "",
     val evConnectorAcKw: String = "",
-    /** Ring0 comparison. Only the next wireless car-hotspot connection may use it. */
+    /** Route audio through Bluetooth instead of CarPlay on the next car-hotspot connection. */
     val hotspotBluetoothAudio: Boolean = false,
-    /** Ring0 opt-in: offer CarPlay Main Buffered Audio (type 103 over TCP) on the next connection. */
-    val bufferedAudio: Boolean = false,
+    /** Offer buffered music on the next native wireless hotspot connection. */
+    val bufferedAudio: Boolean = true,
 ) {
-    val useCarBluetoothAudio: Boolean get() =
-        enabled && connectionMode == "wireless" && !sharedWifiOverride && hotspotBluetoothAudio
-    val useBufferedAudio: Boolean get() = enabled && !useCarBluetoothAudio && bufferedAudio
+    val usesCarHotspot: Boolean get() = enabled && connectionMode == "wireless" && !sharedWifiOverride
+    val useCarBluetoothAudio: Boolean get() = usesCarHotspot && hotspotBluetoothAudio
+    val useBufferedAudio: Boolean get() = usesCarHotspot && !hotspotBluetoothAudio && bufferedAudio
     /** Strict path shared by UI qualification, Save and runtime; no corrupt-storage fallback. */
     fun displayRequest(): com.openautolink.carplaylab.media.CarPlayDisplayPreferences {
         val resolution = com.openautolink.carplaylab.media.CarPlayResolution.entries.first { it.id == resolution }
@@ -185,12 +185,13 @@ data class CarPlaySettings(
                 val average = (fields["evAverageDcChargeKw"] as? JsonPrimitive)
                     ?.takeIf { field -> field.isString }?.content
                     ?.takeIf { raw -> CarPlayEvPilotConfiguration.averageDcWatts(raw) != null }.orEmpty()
+                val bufferedAudio = "bufferedAudio" !in fields || (fields["bufferedAudio"] as? JsonPrimitive)
+                    ?.takeUnless { it.isString }?.booleanOrNull == true
                 json.decodeFromJsonElement<CarPlaySettings>(JsonObject(fields.toMutableMap().apply {
                     put("evDataEnabled", JsonPrimitive(evDataEnabled))
                     put("hotspotBluetoothAudio", JsonPrimitive((fields["hotspotBluetoothAudio"] as? JsonPrimitive)
                         ?.takeUnless { it.isString }?.booleanOrNull == true))
-                    put("bufferedAudio", JsonPrimitive((fields["bufferedAudio"] as? JsonPrimitive)
-                        ?.takeUnless { it.isString }?.booleanOrNull == true))
+                    put("bufferedAudio", JsonPrimitive(bufferedAudio))
                     put("evAverageDcChargeKw", JsonPrimitive(average))
                     fun optionalText(name: String) = (fields[name] as? JsonPrimitive)
                         ?.takeIf { field -> field.isString }?.content.orEmpty()

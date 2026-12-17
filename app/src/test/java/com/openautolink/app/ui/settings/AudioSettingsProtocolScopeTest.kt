@@ -146,20 +146,24 @@ class AudioSettingsProtocolScopeTest {
         waitFor { vm.carPlaySettingsLoaded.value && vm.carPlaySettings.value.connectionMode == "wireless" }
         compose.runOnIdle { vm.updateCarPlayDraft { it.copy(widthDraft = "invalid") } }
         compose.onNodeWithTag("settingsTab_AUDIO").performScrollTo().performClick()
-        compose.onNodeWithTag("carPlayBufferedAudioOff").performScrollTo().assertIsDisplayed().assertIsSelected()
-        compose.onNodeWithTag("carPlayBufferedAudioOn").performScrollTo().performClick()
-        waitFor {
-            val encoded = com.openautolink.app.data.CarPlaySettings.encode(
-                kotlinx.coroutines.runBlocking { prefs.carPlaySettings.first() })
-            encoded.contains("\"bufferedAudio\":true")
-        }
-        compose.onNodeWithTag("carPlayBufferedAudioOn").assertIsSelected()
+        compose.onNodeWithTag("carPlayBufferedAudioOn").assertDoesNotExist()
+        compose.onNodeWithTag("advancedCarPlayAudio").performScrollTo().performClick()
+        compose.onNodeWithTag("carPlayBufferedAudioOn").performScrollTo().assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithTag("carPlayBufferedAudioOff").performScrollTo().performClick()
+        waitFor { !kotlinx.coroutines.runBlocking { prefs.carPlaySettings.first().bufferedAudio } }
+        compose.onNodeWithTag("carPlayBufferedAudioOff").assertIsSelected()
         org.junit.Assert.assertEquals("invalid", vm.carPlaySettings.value.widthDraft)
         compose.runOnIdle { org.junit.Assert.assertEquals(0, reconnects) }
-        // Switching to Bluetooth media fallback hides the CarPlay buffered music toggle.
+        // Bluetooth fallback, shared Wi-Fi, and wired-only sessions do not expose this control.
         compose.onNodeWithTag("hotspotBluetoothAudio").performScrollTo().performClick()
         waitFor { vm.carPlaySettings.value.hotspotBluetoothAudio }
-        compose.onNodeWithTag("carPlayBufferedAudioOn").assertDoesNotExist()
+        compose.onNodeWithTag("advancedCarPlayAudio").assertDoesNotExist()
+        kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(stored.copy(sharedWifiOverride = true)) }
+        waitFor { vm.carPlaySettings.value.sharedWifiOverride }
+        compose.onNodeWithTag("advancedCarPlayAudio").assertDoesNotExist()
+        kotlinx.coroutines.runBlocking { prefs.setCarPlaySettings(stored.copy(connectionMode = "usb")) }
+        waitFor { vm.carPlaySettings.value.connectionMode == "usb" }
+        compose.onNodeWithTag("advancedCarPlayAudio").assertDoesNotExist()
     }
 
     @Test fun audioOffersTheSameExplicitSaveActionAsOtherTabs() {

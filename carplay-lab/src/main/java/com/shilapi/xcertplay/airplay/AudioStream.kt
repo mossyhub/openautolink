@@ -105,11 +105,8 @@ class AudioStream(
         controlSocket?.close()
         dataThread?.interrupt()
         controlThread?.interrupt()
-        listOfNotNull(dataThread, controlThread).forEach { thread ->
-            if (Thread.currentThread() !== thread) {
-                try { thread.join(200) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
-            }
-        }
+        // The engine fences the retired receiver before closing it. Its callbacks
+        // may be waiting on the engine monitor, so do not join them from here.
     }
 
     private fun runData(socket: DatagramSocket, listener: Listener) {

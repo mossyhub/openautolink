@@ -2525,7 +2525,7 @@ private fun formatInsetLabel(top: Int, bottom: Int, left: Int, right: Int): Stri
 
 /** Rare tuning only; prerequisites and ordinary setup stay outside this section. */
 @Composable
-private fun AdvancedSettingsSection(
+internal fun AdvancedSettingsSection(
     title: String,
     tag: String,
     buttonModifier: Modifier = Modifier,

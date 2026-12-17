@@ -135,7 +135,7 @@ internal class BufferedAudioStream(
             if (!closed.get()) log("BENCH_DIAG bufferedAudioEnded type=${error.javaClass.simpleName}")
         } finally {
             runCatching { accepted?.close() }
-            synchronized(lock) { if (client === accepted) client = null }
+            close()
             key.fill(0)
         }
     }
@@ -176,6 +176,9 @@ internal class BufferedAudioStream(
                     } else {
                         queue.pollFirst()?.also { frame ->
                             fed.addLast(frame)
+                            if (fed.size == 1 && feedStartTimestamp != null && leadMillisLocked() <= -START_LATENCY_MILLIS) {
+                                restartOutputLocked()
+                            }
                             val generation = outputGeneration
                             if (feedStartTimestamp == null) {
                                 feedStartTimestamp = frame.timestamp
@@ -215,6 +218,7 @@ internal class BufferedAudioStream(
         if (closed.get()) return@synchronized null
         if (newRate > 0) {
             val start = rtpTime ?: positionLocked() ?: queue.peekFirst()?.timestamp
+            retireFedLocked()
             restoreFedLocked()
             if (start != null) dropBeforeLocked(start)
             restartOutputLocked()
@@ -222,6 +226,7 @@ internal class BufferedAudioStream(
             anchorNtp = nowNtp.add(millisToNtp(START_LATENCY_MILLIS))
         } else {
             val position = positionLocked()
+            retireFedLocked()
             restoreFedLocked()
             position?.let { anchorRtp = it; dropBeforeLocked(it) }
             anchorNtp = nowNtp
@@ -262,7 +267,8 @@ internal class BufferedAudioStream(
         val start = feedStartTimestamp
         if (start != null && rate > 0) {
             val playedMillis = maxOf(0L, (nanoTime() - feedStartNs) / 1_000_000L - START_LATENCY_MILLIS)
-            return (start + playedMillis * format.sampleRate / 1000L) and U32
+            val playedSamples = minOf(fedSamples, playedMillis * format.sampleRate / 1000L)
+            return (start + playedSamples) and U32
         }
         return anchorRtp
     }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.637 — Keep wireless CarPlay connected when guidance starts
+
+- On car hotspots, real-time music and navigation guidance now share a control port, avoiding a port limit that could disconnect CarPlay when a voice prompt starts.
+- Compatible music apps can use buffered playback by default on the car hotspot. Other apps continue using real-time audio. To turn buffering off before the next connection, use **Settings → Audio → Advanced CarPlay audio → Buffered music**.
+- If no TCP port is available for buffered music, CarPlay stays connected and can still use real-time audio.
+- USB, shared Wi-Fi, Bluetooth media fallback, and Android Auto behavior are unchanged.
+
 ## 0.1.635 — Settings credits and support, plus CarPlay track controls
 
 - Credits & legal notices and Support OpenAutoLink are now available directly below the reconnect guidance on every Settings page. The two icon-led controls keep their existing dialogs and do not save or reconnect anything.

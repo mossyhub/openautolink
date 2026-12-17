@@ -44,7 +44,6 @@ class OalUsbCarPlayRuntime(
     private val displayOfferStore: CarPlayDisplayOfferStore = CarPlayDisplayOfferStore.PROCESS,
     private val clusterOutput: OalCarPlayClusterOutput? = null,
     private val clusterSelection: com.openautolink.app.cluster.ClusterOutputSelection? = null,
-    private val mainBufferedAudio: Boolean = false,
 ) : CarPlayRuntime {
     private val displayOfferLease = displayOfferStore.begin()
     // Snapshot before USB side effects. Empty preserves the existing descriptor/fallback offer.
@@ -404,7 +403,6 @@ class OalUsbCarPlayRuntime(
             } },wired=true,drivingRestrictions = restrictionPolicy.enabled,
             clusterVideoConfiguration = clusterConfiguration,
             clusterVideoListener = clusterListener,
-            mainBufferedAudio = mainBufferedAudio,
             captureAdmission = { !canceled.get() && attemptContext?.captureAdmission?.invoke() == true },
             advertisedBluetoothAddress = manualBluetoothAddress,
             onCaptureTerminal=captureTerminalSink(context,::receiverStatus),onStatus=::receiverStatus) }
