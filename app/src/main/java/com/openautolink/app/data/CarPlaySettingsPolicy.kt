@@ -62,6 +62,7 @@ object CarPlaySettingsPolicy {
             localAddress = settings.localAddress,
             restrictionPolicy = com.openautolink.app.carplay.CarPlayRestrictionPolicy.from(settings),
             useCarBluetoothAudio = settings.useCarBluetoothAudio,
+            useBufferedAudio = settings.useBufferedAudio,
             phoneCandidates = phoneCandidates,
         )
     }

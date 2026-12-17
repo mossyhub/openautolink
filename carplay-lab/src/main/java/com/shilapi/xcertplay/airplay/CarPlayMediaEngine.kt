@@ -41,11 +41,13 @@ class CarPlayMediaEngine(
     private data class AudioMeta(val format: AudioFormat, val connectionId: Any?,
         val latencyMs: Int, val microphoneId: MicrophoneStreamId,
         @Volatile var firstSample: Int? = null, @Volatile var originNs: Long? = null)
+    private data class BufferedStream(val stream: BufferedAudioStream, val connectionId: Any?)
     private val microphoneGeneration = java.util.concurrent.atomic.AtomicLong()
     private val owner = java.util.concurrent.atomic.AtomicReference<AirPlaySession?>()
     fun owns(session: AirPlaySession): Boolean = owner.get() === session
     private fun claim(session: AirPlaySession): Boolean = owns(session) || owner.compareAndSet(null, session)
     private val streams = ConcurrentHashMap<Key, Closeable>()
+    private val bufferedStreams = ConcurrentHashMap<AirPlaySession, BufferedStream>()
     internal fun hasRenderedPrimary(session: AirPlaySession): Boolean {
         val id = Key(session, 110)
         val screen = streams[id] as? ScreenStream ?: return false
@@ -152,6 +154,7 @@ class CarPlayMediaEngine(
             ((stream["audioLatencyMs"] as? Number)?.toInt() ?: 0).coerceIn(0, 2000), microphoneId)
         val receiver = AudioStream(key, type, onDiagnostic = { reportDiagnostic(session, it) },
             expectedPeer = session.remoteAddress, socketBinding = session.socketBinding, format = format)
+        val sharedControl = if (session.socketBinding?.receiverPorts != null) session::sharedAudioControlPort else null
         val (dataPort, controlPort) = try { receiver.listen(object : AudioStream.Listener {
             override fun onStarted(firstSample: Int) {
                 synchronized(this@CarPlayMediaEngine) {
@@ -166,7 +169,7 @@ class CarPlayMediaEngine(
                     if (streams[id] === receiver && !session.isClosed) sink.onAudioRtp(streamId,format,rtp,sample)
                 }
             }
-        }) } catch (failure: Exception) {
+        }, acquireSharedControlPort = sharedControl) } catch (failure: Exception) {
             // Failed replacement is a real retirement, not retained MEDIA continuity.
             receiver.close()
             sink.onAudioStopped(streamId)
@@ -175,6 +178,64 @@ class CarPlayMediaEngine(
         streams[id] = receiver; audio[id] = meta
         return linkedMapOf("type" to type, "dataPort" to dataPort, "controlPort" to controlPort,
             "streamConnectionID" to unsignedPlistInteger(meta.connectionId))
+    }
+
+    @Synchronized override fun onBufferedAudio(session: AirPlaySession, stream: Map<String, Any?>): Map<String, Any?>? {
+        if (session.isClosed) return null
+        val type = BufferedAudioStream.STREAM_TYPE
+        val key = stream["shk"] as? ByteArray ?: return null
+        if (key.size != 32) return null
+        val number = stream["audioFormat"] as? Number ?: return null
+        val bits = number.toLong()
+        if (number.toDouble() != bits.toDouble()) return null
+        val negotiated = com.shilapi.xcertplay.media.AudioOutputSupport.negotiate(
+            bits, type, "media", includeMainBuffered = true) ?: return null
+        val format = com.shilapi.xcertplay.media.AudioOutputSupport.withSamplesPerFrame(negotiated, stream["spf"]) ?: return null
+        if (format.codec != AudioCodecKind.AAC_LC || !sink.supportsAudio(format)) return null
+        if (stream["ct"]?.let { it !is Number || it.toInt() != 4 } == true) return null
+        val peer = session.remoteAddress ?: return null
+        if (!claim(session)) return null
+        val id = Key(session, type, "media")
+        bufferedStreams.remove(session)?.stream?.close()
+        streams.remove(id)?.close()
+        val buffered = BufferedAudioStream(
+            key = key,
+            format = format,
+            sink = sink,
+            log = { reportDiagnostic(session, it) },
+            expectedPeer = peer,
+            localAddress = session.localAddress,
+            socketBinding = session.socketBinding,
+        )
+        bufferedStreams[session] = BufferedStream(buffered, stream["streamConnectionID"])
+        streams[id] = buffered
+        buffered.start()
+        return linkedMapOf(
+            "type" to type,
+            "dataPort" to buffered.port,
+            "audioBufferSize" to BufferedAudioStream.AUDIO_BUFFER_BYTES,
+        )
+    }
+
+    override fun onBufferedAudioControl(session: AirPlaySession, method: String, body: Map<String, Any?>): Map<String, Any?>? {
+        val buffered = bufferedStreams[session]?.stream ?: return null
+        val rtpTime = (body["rtpTime"] as? Number)?.toLong()
+        val rate = when ((body["rate"] as? Number)?.toDouble()) {
+            0.0 -> 0
+            1.0 -> 1
+            else -> null
+        }
+        return when (method) {
+            "SETRATE", "SETRATEANCHORTIME" -> {
+                if (rate == null) null else buffered.setRate(rtpTime, rate, session.syncedNtp())
+            }
+            "GETANCHOR" -> buffered.anchor()
+            "FLUSHBUFFERED" -> {
+                (body["flushUntilTS"] as? Number)?.toLong()?.let { buffered.flush(it) }
+                null
+            }
+            else -> null
+        }
     }
 
     @Synchronized override fun onDataStream(session: AirPlaySession, stream: Map<String, Any?>): Map<String, Any?>? {
@@ -223,11 +284,16 @@ class CarPlayMediaEngine(
                     this["sampleTime"] = ((first.toLong() and 0xffffffffL) + Math.round(elapsed * meta.format.rtpClockRate)) and 0xffffffffL
                 }
             }
-        }
+        } + listOfNotNull(bufferedStreams[session]?.let { it.stream.feedback(session.syncedNtp(), it.connectionId) })
         return if (entries.isEmpty()) null else mapOf("streams" to entries)
     }
     @Synchronized override fun onTeardown(session: AirPlaySession, type: Int) {
         if (type == 130) pending.remove(session)
+        if (type == BufferedAudioStream.STREAM_TYPE) {
+            bufferedStreams.remove(session)?.stream?.close()
+            streams.remove(Key(session, type, "media"))?.close()
+            return
+        }
         streams.keys.filter { it.session === session && it.type == type }.forEach { key ->
             val retiring = if (type == 110 || type == 111)
                 synchronized(screenRecoveryLock) { streams.remove(key) } else streams.remove(key)
@@ -241,6 +307,8 @@ class CarPlayMediaEngine(
     }
     @Synchronized override fun onSessionClosed(session: AirPlaySession) {
         pending.remove(session)
+        bufferedStreams.remove(session)?.stream?.close()
+        streams.remove(Key(session, BufferedAudioStream.STREAM_TYPE, "media"))?.close()
         streams.keys.filter { it.session === session }.map { it.type }.distinct().forEach { onTeardown(session, it) }
         owner.compareAndSet(session, null)
     }

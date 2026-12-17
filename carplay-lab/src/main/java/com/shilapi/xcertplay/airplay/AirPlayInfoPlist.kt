@@ -39,8 +39,9 @@ object AirPlayInfoPlist {
                 com.shilapi.xcertplay.media.AndroidMicrophoneSupport.capability
             else com.shilapi.xcertplay.media.MicrophoneCapability.NONE,
         videoSelection: com.shilapi.xcertplay.media.CarPlayVideoSelection? = null): Map<String, Any?> {
-        // Pairing-only closure: no buffered media or video-in-car engine.
-        require(!config.mainBufferedAudio && !config.videoInCar)
+        // Video-in-car remains disabled; mainBufferedAudio is gated on AAC-LC decoder availability.
+        require(!config.videoInCar)
+        val offersBufferedAudio = config.bufferedAudioOutputEnabled && !config.lpcmOnly && 0x800000L in availableAudioFormats
         val displays = arrayListOf<Any?>(
             displayEntry(config.main, STREAM_TYPE_MAIN_SCREEN, MAIN_UUID, config.drivingRestrictions),
         )
@@ -62,7 +63,8 @@ object AirPlayInfoPlist {
         )
         if (!config.disableAudioOutput) {
             val outputs = if (config.lpcmOnly) lpcmFormats(config.entertainmentSampleRate)
-                else com.shilapi.xcertplay.media.AudioOutputSupport.wirelessRows(availableAudioFormats)
+                else com.shilapi.xcertplay.media.AudioOutputSupport.wirelessRows(
+                    availableAudioFormats, includeMainBuffered = offersBufferedAudio)
             val rows = com.shilapi.xcertplay.media.MicrophoneSupport.addInputOffers(outputs,
                 if (config.microphone && !config.lpcmOnly) microphoneCapability
                 else com.shilapi.xcertplay.media.MicrophoneCapability.NONE)
@@ -105,7 +107,7 @@ object AirPlayInfoPlist {
         }
         if (config.hevc && videoSelection?.matches(config) == true && videoSelection.hevcOffered) info["hevcInfo"] = emptyMap<String, Any?>()
         // With the mainBuffered session feature the iPhone requires this key; an empty dictionary is accepted.
-        if (config.bufferedAudioOutputEnabled) info["mainBufferedInfo"] = emptyMap<String, Any?>()
+        if (offersBufferedAudio) info["mainBufferedInfo"] = emptyMap<String, Any?>()
         return info
     }
 

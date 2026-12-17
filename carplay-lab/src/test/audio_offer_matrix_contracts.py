@@ -18,14 +18,16 @@ def literal_mask(expression, constants):
     return result
 
 
-def catalog(available):
+def catalog(available, include_main_buffered=False):
     source = (ROOT / "AudioOutputSupport.kt").read_text()
     implemented = {int(value, 16) for value in re.findall(r"(0x[0-9a-f]+)L to Spec", source)}
     body = source.split("fun wirelessRows(", 1)[1]
     constants = {name: int(value, 16) for name, value in
                  re.findall(r"val (\w+) = (0x[0-9a-f]+)L", body)}
     rows = []
-    for stream, kind, expression in re.findall(r'row\((\d+),"([^"]+)",([^\n]+)\),', body):
+    for stream, kind, expression in re.findall(r'row\((\d+),"([^"]+)",([^,()\n]+)\)', body):
+        if int(stream) == 103 and not include_main_buffered:
+            continue
         candidates = literal_mask(expression, constants)
         mask = 0
         for bit in available & implemented:
@@ -50,8 +52,13 @@ class AudioOfferMatrixContracts(unittest.TestCase):
     def test_admission_uses_catalog_for_pcm_too(self):
         source = (ROOT / "AudioOutputSupport.kt").read_text()
         admission = source.split("fun negotiate(", 1)[1].split("fun withSamplesPerFrame(", 1)[0]
-        self.assertIn("wirelessRows(implementedBits).none", admission)
+        self.assertIn("wirelessRows(implementedBits, includeMainBuffered = includeMainBuffered).none", admission)
         self.assertNotIn("format.codec != AudioCodecKind.LPCM && wirelessRows", admission)
+
+    def test_optional_buffered_row_is_aac_only(self):
+        self.assertNotIn((103, "media", 0x800000), catalog({0x8000, 0x800000}))
+        self.assertIn((103, "media", 0x800000), catalog({0x8000, 0x800000}, True))
+        self.assertFalse(any(row[0] == 103 for row in catalog({0x8000}, True)))
 
     def test_inventory_includes_implemented_pcm_without_codec_enumeration(self):
         source = (ROOT / "AndroidAudioDecoderSupport.kt").read_text()

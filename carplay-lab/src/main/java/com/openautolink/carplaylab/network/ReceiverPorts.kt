@@ -11,6 +11,7 @@ import java.util.Collections
 
 internal enum class ReceiverPortRole(val label: String, val transport: String) {
     CONTROL("control", "tcp"), EVENT("event", "tcp"), SCREEN("screen", "tcp"), TUNNEL("tunnel", "tcp"),
+    BUFFERED_AUDIO("buffered-audio", "tcp"),
     TIMING("timing", "udp"), KEEPALIVE("keepalive", "udp"), AUDIO_DATA("audio-data", "udp"), AUDIO_CONTROL("audio-control", "udp"),
 }
 

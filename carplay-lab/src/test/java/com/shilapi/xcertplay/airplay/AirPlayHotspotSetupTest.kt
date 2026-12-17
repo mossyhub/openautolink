@@ -197,9 +197,16 @@ class AirPlayHotspotSetupTest {
             if (config.disableAudioOutput) {
                 udp.drop(2).forEach { port -> DatagramSocket(InetSocketAddress(local, port)).use { assertEquals(port, it.localPort) } }
             } else {
-                assertEquals(udp.drop(2), rows.take(3).flatMap { listOf(number(it, "dataPort"), number(it, "controlPort")) })
-                udp.drop(2).forEach { port ->
+                // Hotspot shares one session AUDIO_CONTROL drain socket across audio streams:
+                // 3 data ports + 1 shared control port = 4 audio UDP ports (leaving 2 of 8 unused).
+                val audioRows = rows.take(3)
+                assertEquals(listOf(udp[2], udp[4], udp[5]), audioRows.map { number(it, "dataPort") })
+                assertEquals(listOf(udp[3], udp[3], udp[3]), audioRows.map { number(it, "controlPort") })
+                udp.subList(2, 6).forEach { port ->
                     assertThrows(BindException::class.java) { DatagramSocket(InetSocketAddress(local, port)).close() }
+                }
+                udp.drop(6).forEach { port ->
+                    DatagramSocket(InetSocketAddress(local, port)).use { assertEquals(port, it.localPort) }
                 }
             }
             command.send("RECORD")

@@ -22,7 +22,7 @@ internal fun CarPlayHotspotAudioSettings(viewModel: SettingsViewModel) {
     val saving by viewModel.carPlaySettingsSaving.collectAsStateWithLifecycle()
     if (!loaded || !settings.enabled) return
 
-    if (!wiredOnly && settings.connectionMode == "wireless" && !settings.sharedWifiOverride) {
+    if (!wiredOnly && settings.usesCarHotspot) {
         AudioSectionTitle("Car hotspot audio")
         SettingsGroup {
             Text("CarPlay · Applies on the next connection", style = MaterialTheme.typography.bodyMedium,
@@ -38,6 +38,24 @@ internal fun CarPlayHotspotAudioSettings(viewModel: SettingsViewModel) {
             SettingsHelp(if (settings.hotspotBluetoothAudio)
                 "CarPlay audio and microphone are off. Enable Media audio for the iPhone and select Bluetooth in the car’s Audio app."
             else "Keeps music, navigation and Siri on CarPlay. To use Bluetooth for phone calls only, change Call handling below.")
+        }
+    }
+    if (!wiredOnly && settings.usesCarHotspot && !settings.useCarBluetoothAudio) {
+        AdvancedSettingsSection("Advanced CarPlay audio", "advancedCarPlayAudio") {
+            AudioSectionTitle("Buffered music")
+            SettingsGroup {
+                Text("Applies on the next connection", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AudioChoice("Off", !settings.bufferedAudio, "carPlayBufferedAudioOff", !saving) {
+                        viewModel.updateCarPlayBufferedAudio(enabled = false)
+                    }
+                    AudioChoice("On", settings.bufferedAudio, "carPlayBufferedAudioOn", !saving) {
+                        viewModel.updateCarPlayBufferedAudio(enabled = true)
+                    }
+                }
+                SettingsHelp("Lets compatible music apps buffer over Wi-Fi. Other apps use real-time audio.")
+            }
         }
     }
 

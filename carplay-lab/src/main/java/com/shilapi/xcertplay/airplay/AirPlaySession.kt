@@ -93,6 +93,11 @@ class AirPlaySession @JvmOverloads constructor(
     availableAudioFormats: Set<Long>? = null,
 ) : Closeable {
     private val outputAudioFormats = availableAudioFormats?.toSet()
+    private val bufferedAudioAvailable: Boolean by lazy {
+        socketBinding?.receiverPorts != null && config.bufferedAudioOutputEnabled && !config.lpcmOnly &&
+            0x800000L in (outputAudioFormats ?: com.shilapi.xcertplay.media.AndroidAudioDecoderSupport.availableBits)
+    }
+    private var bufferedBindDeclinedLogged = false
     // Freeze the exact source/rate qualification used by this session's /info and SETUP.
     internal val offeredMicrophone = if (config.microphone && !config.lpcmOnly && !config.disableAudioOutput)
         microphoneCapability else com.shilapi.xcertplay.media.MicrophoneCapability.NONE
@@ -135,6 +140,8 @@ class AirPlaySession @JvmOverloads constructor(
     private val ntp = NtpClock(expectedPeer = socket.inetAddress, socketBinding = socketBinding)
     private var keepAliveSocket: DatagramSocket? = null
     private var keepAliveThread: Thread? = null
+    private var sharedAudioControlSocket: DatagramSocket? = null
+    private var sharedAudioControlThread: Thread? = null
     private val eventWriteLock = Any()
     private val startup = CarPlayStartup(eventWriteLock, requestUiOnStartup = requestUiOnStartup) { command ->
         val sent = !closed.get() && sendCommand(command)
@@ -731,13 +738,13 @@ class AirPlaySession @JvmOverloads constructor(
             "TEARDOWN" -> return handleTeardown(request)
         }
 
-        if (config.bufferedAudioOutputEnabled && request.method in BUFFERED_AUDIO_METHODS) {
+        if (bufferedAudioAvailable && request.method in BUFFERED_AUDIO_METHODS) {
+            if (!controlAuthenticated) return RtspMessage.Response(status = 403)
             val body = if (request.body.isEmpty() && request.method == "GETANCHOR") emptyMap() else {
                 runCatching { asMap(BplistCodec.decode(request.body)) }.getOrNull()
                     ?: return RtspMessage.Response(status = 400)
             }
             val response = media.onBufferedAudioControl(this, request.method, body)
-            if (request.method != "GETANCHOR") Unit
             return if (response == null) RtspMessage.Response(status = 200) else RtspMessage.Response(
                 headers = mapOf("Content-Type" to PLIST_CONTENT_TYPE),
                 body = BplistCodec.encode(response),
@@ -762,7 +769,7 @@ class AirPlaySession @JvmOverloads constructor(
                 else RtspMessage.Response(headers = mapOf("Content-Type" to OCTET_CONTENT_TYPE), body = body)
             }
             path.endsWith("/info") -> {
-                val info = AirPlayInfoPlist.build(config,
+                val info = AirPlayInfoPlist.build(config.copy(mainBufferedAudio = bufferedAudioAvailable),
                     availableAudioFormats = outputAudioFormats ?: if (config.lpcmOnly || config.disableAudioOutput) emptySet()
                         else com.shilapi.xcertplay.media.AndroidAudioDecoderSupport.availableBits,
                     microphoneCapability = offeredMicrophone, videoSelection = videoSelection)
@@ -857,14 +864,17 @@ class AirPlaySession @JvmOverloads constructor(
         }
 
         val peerTimingPort = long(dict["timingPort"])?.toInt() ?: 0
+        val timingPort = openTiming(peerTimingPort)
+        val eventPort = openEvent()
         val response = linkedMapOf<String, Any?>(
-            "timingPort" to openTiming(peerTimingPort),
-            "eventPort" to openEvent(),
+            "timingPort" to timingPort,
+            "eventPort" to eventPort,
         )
-        if (dict["keepAliveLowPower"] == true || dict["keepAliveLowPower"] == 1L) {
-            response["keepAlivePort"] = openKeepAlive()
-        }
-        val features = setupEnabledFeatures(config, dict["features"] as? List<*>, videoSelection)
+        val keepAlivePort = if (dict["keepAliveLowPower"] == true || dict["keepAliveLowPower"] == 1L) {
+            openKeepAlive().also { response["keepAlivePort"] = it }
+        } else null
+        listener.onDebugLog("BENCH_DIAG setupPorts event=$eventPort timing=$timingPort keepAlive=${keepAlivePort ?: "absent"}")
+        val features = setupEnabledFeatures(config, dict["features"] as? List<*>, videoSelection, bufferedAudioAvailable)
         hevcNegotiated = "hevc" in features
         val videoPlaybackEnabled = VideoInCar.FEATURE in features
         val videoDelivery = videoPlaybackAvailability.setFeatureEnabled(videoPlaybackEnabled)
@@ -923,8 +933,16 @@ class AirPlaySession @JvmOverloads constructor(
                     }
                 }
                 STREAM_TYPE_MAIN_BUFFERED_AUDIO -> {
-                    val streamResponse = if (config.bufferedAudioOutputEnabled) media.onBufferedAudio(this, stream) else null
-                    Unit
+                    val streamResponse = if (!bufferedAudioAvailable) null else try {
+                        media.onBufferedAudio(this, stream)
+                    } catch (failure: ReceiverPortBindException) {
+                        if (failure.role != ReceiverPortRole.BUFFERED_AUDIO) throw failure
+                        if (!bufferedBindDeclinedLogged) {
+                            bufferedBindDeclinedLogged = true
+                            listener.onDebugLog("BENCH_DIAG bufferedAudioDeclined reason=port-unavailable")
+                        }
+                        null
+                    }
                     if (streamResponse != null) {
                         activeStreams.add(type)
                         result.add(streamResponse)
@@ -1036,6 +1054,35 @@ class AirPlaySession @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Shares one session-scoped AUDIO_CONTROL UDP drain socket across concurrent audio streams on
+     * bounded car hotspots so music + navigation fit inside the verified 5-UDP-port ceiling.
+     */
+    internal fun sharedAudioControlPort(): Int {
+        synchronized(eventTransportLock) {
+            sharedAudioControlSocket?.takeIf { !it.isClosed }?.let { return it.localPort }
+            if (closed.get()) error("Session closed")
+        }
+        val ports = checkNotNull(socketBinding?.receiverPorts) { "Shared hotspot control port requires a ReceiverPorts plan" }
+        val socket = ports.openUdp(ReceiverPortRole.AUDIO_CONTROL)
+        synchronized(eventTransportLock) {
+            sharedAudioControlSocket?.takeIf { !it.isClosed }?.let { existing ->
+                safeClose(socket)
+                return existing.localPort
+            }
+            if (closed.get()) {
+                safeClose(socket)
+                error("Session closed")
+            }
+            sharedAudioControlSocket = socket
+            sharedAudioControlThread = Thread({ runKeepAlive(socket) }, "airplay-audio-control-rx").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        return socket.localPort
+    }
+
     private fun openEvent(): Int {
         val server = socketBinding?.receiverPorts?.openTcp(ReceiverPortRole.EVENT, 50)
             ?: ServerSocket(0, 50, socketBinding?.local ?: InetAddress.getByName("::"))
@@ -1051,11 +1098,23 @@ class AirPlaySession @JvmOverloads constructor(
         videoPlaybackAvailability.setEventReady(false)
         videoPlaybackAvailability.setFeatureEnabled(false)
         ntp.close()
-        synchronized(eventTransportLock) {
+        val udpWorkers = synchronized(eventTransportLock) {
             safeClose(keepAliveSocket)
             keepAliveSocket = null
-            keepAliveThread?.interrupt()
+            val ka = keepAliveThread
+            ka?.interrupt()
             keepAliveThread = null
+            safeClose(sharedAudioControlSocket)
+            sharedAudioControlSocket = null
+            val ac = sharedAudioControlThread
+            ac?.interrupt()
+            sharedAudioControlThread = null
+            listOfNotNull(ka, ac)
+        }
+        udpWorkers.forEach { thread ->
+            if (Thread.currentThread() !== thread) {
+                try { thread.join(200) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            }
         }
         cancelPendingIo()
         eventCipher = null
@@ -1203,7 +1262,8 @@ class AirPlaySession @JvmOverloads constructor(
 internal const val MAIN_BUFFERED_FEATURE = "mainBuffered"
 
 internal fun setupEnabledFeatures(config: AirPlayConfig, proposed: List<*>?,
-    videoSelection: com.shilapi.xcertplay.media.CarPlayVideoSelection? = null): List<String> {
+    videoSelection: com.shilapi.xcertplay.media.CarPlayVideoSelection? = null,
+    bufferedAudioAvailable: Boolean = config.bufferedAudioOutputEnabled && !config.lpcmOnly): List<String> {
     val features = mutableListOf<String>()
     // HEVC is an accessory capability, enabled before the phone reads /info.
     // Unlike opt-in video-in-car features, pinned receivers do not require
@@ -1214,7 +1274,7 @@ internal fun setupEnabledFeatures(config: AirPlayConfig, proposed: List<*>?,
     features.add("viewAreas")
     if (config.cluster != null) features.add("altScreen")
     if (config.videoInCar && proposed.orEmpty().contains(VideoInCar.FEATURE)) features.add(VideoInCar.FEATURE)
-    if (config.bufferedAudioOutputEnabled && proposed.orEmpty().contains(MAIN_BUFFERED_FEATURE)) features.add(MAIN_BUFFERED_FEATURE)
+    if (bufferedAudioAvailable && proposed.orEmpty().contains(MAIN_BUFFERED_FEATURE)) features.add(MAIN_BUFFERED_FEATURE)
     return features
 }
 

@@ -49,6 +49,8 @@ class ProjectionReceiver(
         com.shilapi.xcertplay.media.CarPlayVideoQualification.androidBudgetProbe(),
     /** Suppresses CarPlay audio for the caller's hotspot audio choice; does not route Bluetooth. */
     private val disableCarPlayAudio: Boolean = false,
+    /** Enables CarPlay Main Buffered Audio (type 103 over TCP) when AAC-LC decoding is available. */
+    private val mainBufferedAudio: Boolean = false,
     private val onStatus: (String) -> Unit,
 ) : Closeable {
     init {
@@ -395,7 +397,8 @@ class ProjectionReceiver(
             btMac = advertisedBluetoothAddress ?: btMac,
             cluster = clusterVideoConfiguration?.display,
             hevc = videoSelection.hevcOffered, oemLabel = "OpenAutoLink", icons = oemIcons,
-            drivingRestrictions = drivingRestrictions, disableAudioOutput = disableCarPlayAudio).also { frozen ->
+            drivingRestrictions = drivingRestrictions, disableAudioOutput = disableCarPlayAudio,
+            mainBufferedAudio = mainBufferedAudio).also { frozen ->
                 val url = frozen.cluster?.initialUrl
                 val content = CarPlayClusterContent.fromUrl(url)?.name ?: if (url == null) "absent" else "other"
                 status("BENCH_DIAG clusterPrepared content=$content offered=${frozen.cluster != null}")

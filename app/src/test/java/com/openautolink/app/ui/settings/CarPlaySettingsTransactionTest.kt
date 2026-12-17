@@ -29,6 +29,30 @@ class CarPlaySettingsTransactionTest {
         assertFalse(CarPlaySettings.decode("""{"connectionMode":"wireless","hotspotBluetoothAudio":"true"}""").useCarBluetoothAudio)
     }
 
+    @Test fun bufferedAudioDefaultsOnForNativeWirelessHotspot() {
+        val fresh = CarPlaySettings(connectionMode = "wireless")
+        val upgraded = CarPlaySettings.decode("""{"connectionMode":"wireless"}""")
+        for (settings in listOf(fresh, upgraded, CarPlaySettings.decode(CarPlaySettings.encode(fresh)))) {
+            assertTrue(settings.useBufferedAudio)
+            assertTrue(com.openautolink.app.data.CarPlaySettingsPolicy.runtimeConfig(settings, settings.displayRequest()).useBufferedAudio)
+        }
+    }
+
+    @Test fun bufferedAudioPreservesExplicitOffAndRejectsMalformedPreference() {
+        val off = CarPlaySettings(connectionMode = "wireless", bufferedAudio = false)
+        assertFalse(CarPlaySettings.decode(CarPlaySettings.encode(off)).useBufferedAudio)
+        assertFalse(CarPlaySettings.decode("""{"connectionMode":"wireless","bufferedAudio":"true"}""").useBufferedAudio)
+    }
+
+    @Test fun bufferedAudioDoesNotLeakIntoUsbSharedWifiOrBluetoothMediaFallback() {
+        val on = CarPlaySettings(connectionMode = "wireless", bufferedAudio = true)
+        assertTrue(CarPlaySettings.decode(CarPlaySettings.encode(on)).useBufferedAudio)
+        assertFalse(on.copy(connectionMode = "usb").useBufferedAudio)
+        assertFalse(on.copy(sharedWifiOverride = true).useBufferedAudio)
+        assertFalse(on.copy(hotspotBluetoothAudio = true).useBufferedAudio)
+        assertFalse(on.copy(enabled = false).useBufferedAudio)
+    }
+
     @Test fun everyCanonicalResolutionAndFrameRateCanBeSavedFromVideoOrDisplay() = runTest {
         for (resolution in com.openautolink.carplaylab.media.CarPlayResolution.entries) {
             for (fps in com.openautolink.carplaylab.media.CarPlayDisplayPreferences.FRAME_RATES) {

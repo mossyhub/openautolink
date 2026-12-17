@@ -5,7 +5,7 @@ import com.openautolink.carplaylab.network.ReceiverPorts
 import java.net.Inet4Address
 import java.net.InetAddress
 
-/** Private pilot policy for the existing explicitly configured car AP, not a claim about other cars. */
+/** Bounded ports for an explicitly configured car hotspot, not a universal vehicle firewall profile. */
 internal object CarHotspotPorts {
     /** Do not reinterpret saved typed endpoints. Network selection still validates both literally. */
     fun family(saved: String, sharedWifi: Boolean, local: String, peer: String): String = when {

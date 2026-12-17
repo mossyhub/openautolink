@@ -93,8 +93,12 @@ class NtpClock(private val expectedPeer: InetAddress? = null,
             socket?.close()
             socket = null
         }
+        val rx = receiver
         sender?.interrupt()
-        receiver?.interrupt()
+        rx?.interrupt()
+        if (rx != null && Thread.currentThread() !== rx) {
+            try { rx.join(200) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        }
     }
 
     private fun runSender() {

@@ -30,15 +30,16 @@ object AudioOutputSupport {
     val implementedPcmBits: Set<Long> get() = specs.filterValues { it.codec == AudioCodecKind.LPCM }.keys.toSet()
     fun format(bits: Long, type: Int, audioType: String = "media"): AudioFormat? {
         val spec = specs[bits] ?: return null // one exact bit; never a fallback
-        if (type !in setOf(100,101,102)) return null
-        if ((type == 102) != (spec.codec == AudioCodecKind.AAC_LC)) return null
+        if (type !in setOf(100,101,102,103)) return null
+        if ((type == 102 || type == 103) != (spec.codec == AudioCodecKind.AAC_LC)) return null
         return AudioFormat(spec.codec,spec.rate,spec.channels,type,audioType,spec.clock)
     }
-    fun negotiate(bits: Long, type: Int, audioType: String = if (type == 102) "media" else "default"): AudioFormat? {
+    fun negotiate(bits: Long, type: Int, audioType: String = if (type == 102 || type == 103) "media" else "default",
+        includeMainBuffered: Boolean = false): AudioFormat? {
         val kind = audioType.lowercase(Locale.ROOT)
         val format = format(bits,type,kind) ?: return null
         // PCM uses the same exact type/kind masks as compressed output; no admission-only fallback.
-        if (wirelessRows(implementedBits).none { row ->
+        if (wirelessRows(implementedBits, includeMainBuffered = includeMainBuffered).none { row ->
             row["type"] == type && (row["audioType"] as String).lowercase(Locale.ROOT) == kind &&
                 ((row["audioOutputFormats"] as Long) and bits) != 0L
         }) return null
@@ -96,14 +97,14 @@ object AudioOutputSupport {
      * implementation support is not an offer. No reference microphone claims are copied.
      * negotiate() shares these masks, so suppressed candidates are also inadmissible.
      */
-    fun wirelessRows(available: Set<Long>): List<Map<String,Any?>> {
+    fun wirelessRows(available: Set<Long>, includeMainBuffered: Boolean = false): List<Map<String,Any?>> {
         fun mask(candidates: Long) = available.intersect(implementedBits).fold(0L) { result,bit -> result or (bit and candidates) }
         fun row(type: Int,kind: String,bits: Long): Map<String,Any?> = linkedMapOf(
             "type" to type,"audioType" to kind,"audioOutputFormats" to mask(bits))
         val pcm = 0xc3fcL
         val pcmMono = 0x4154L
         val opus = 0x70000000L
-        return listOf(
+        return (listOf(
             row(100,"compatibility",pcm),
             row(101,"compatibility",pcm),
             row(100,"default",pcm or opus),
@@ -113,6 +114,7 @@ object AudioOutputSupport {
             row(100,"speechRecognition",pcmMono or opus),
             row(101,"default",pcm or opus),
             row(102,"media",0x800000L),
-        ).filter { (it["audioOutputFormats"] as Long) != 0L }
+        ) + if (includeMainBuffered) listOf(row(103,"media",0x800000L)) else emptyList())
+            .filter { (it["audioOutputFormats"] as Long) != 0L }
     }
 }

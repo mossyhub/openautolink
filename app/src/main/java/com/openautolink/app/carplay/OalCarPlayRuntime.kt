@@ -61,6 +61,7 @@ class CarPlayRuntimeConfig(
     val localAddress: String = "",
     val restrictionPolicy: CarPlayRestrictionPolicy = CarPlayRestrictionPolicy.from(com.openautolink.app.data.CarPlaySettings()),
     val useCarBluetoothAudio: Boolean = false,
+    val useBufferedAudio: Boolean = false,
     val phoneCandidates: List<String> = listOf(phoneAddress),
 )
 
@@ -561,6 +562,7 @@ class OalCarPlayRuntime internal constructor(
             clusterVideoConfiguration = clusterConfiguration,
             clusterVideoListener = clusterListener,
             disableCarPlayAudio = useCarBluetoothAudio,
+            mainBufferedAudio = config.useBufferedAudio && !useCarBluetoothAudio,
             captureAdmission = { !useCarBluetoothAudio && !canceled.get() && attemptContext?.captureAdmission?.invoke() == true },
             trustedOnly = true, runtimeCarDataFactory = { session, send, receipt ->
                 admitSelectedPeer()
