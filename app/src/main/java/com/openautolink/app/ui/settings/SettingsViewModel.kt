@@ -1136,6 +1136,12 @@ class SettingsViewModel @JvmOverloads constructor(
         }
     }
 
+    fun updateCarPlayBufferedAudio(enabled: Boolean) {
+        saveAudio {
+            preferences.updateCarPlaySettings(transform = { it.copy(bufferedAudio = enabled) })
+        }
+    }
+
     fun updateBtMacOverride(mac: String) {
         viewModelScope.launch { preferences.setBtMacOverride(mac) }
     }

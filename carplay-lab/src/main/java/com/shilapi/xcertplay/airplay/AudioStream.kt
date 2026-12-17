@@ -65,7 +65,7 @@ class AudioStream(
     private var controlThread: Thread? = null
     private var started = false
 
-    fun listen(listener: Listener): Pair<Int, Int> {
+    fun listen(listener: Listener, acquireSharedControlPort: (() -> Int)? = null): Pair<Int, Int> {
         val data = bindPort(ReceiverPortRole.AUDIO_DATA)
         // Keep short Wi-Fi bursts in the kernel while decrypting or scheduling pauses
         // the receive thread. The platform may cap this request; log the actual size.
@@ -73,20 +73,30 @@ class AudioStream(
         if (originalBufferBytes < AUDIO_RECEIVE_BUFFER_BYTES) {
             runCatching { data.receiveBufferSize = AUDIO_RECEIVE_BUFFER_BYTES }
         }
-        Unit
-        val control = try { bindPort(ReceiverPortRole.AUDIO_CONTROL) }
-        catch (failure: Exception) { data.close(); throw failure }
+        val control: DatagramSocket?
+        val controlPort: Int
+        if (acquireSharedControlPort != null) {
+            control = null
+            controlPort = try { acquireSharedControlPort() }
+            catch (failure: Exception) { data.close(); throw failure }
+        } else {
+            control = try { bindPort(ReceiverPortRole.AUDIO_CONTROL) }
+            catch (failure: Exception) { data.close(); throw failure }
+            controlPort = control.localPort
+        }
         dataSocket = data
         controlSocket = control
         dataThread = Thread({ runData(data, listener) }, "airplay-audio-rx").apply {
             isDaemon = true
             start()
         }
-        controlThread = Thread({ runControl(control) }, "airplay-rtcp-rx").apply {
-            isDaemon = true
-            start()
+        if (control != null) {
+            controlThread = Thread({ runControl(control) }, "airplay-rtcp-rx").apply {
+                isDaemon = true
+                start()
+            }
         }
-        return data.localPort to control.localPort
+        return data.localPort to controlPort
     }
 
     override fun close() {
@@ -95,6 +105,11 @@ class AudioStream(
         controlSocket?.close()
         dataThread?.interrupt()
         controlThread?.interrupt()
+        listOfNotNull(dataThread, controlThread).forEach { thread ->
+            if (Thread.currentThread() !== thread) {
+                try { thread.join(200) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            }
+        }
     }
 
     private fun runData(socket: DatagramSocket, listener: Listener) {

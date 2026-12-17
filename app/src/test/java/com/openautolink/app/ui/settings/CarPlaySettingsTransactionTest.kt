@@ -29,6 +29,17 @@ class CarPlaySettingsTransactionTest {
         assertFalse(CarPlaySettings.decode("""{"connectionMode":"wireless","hotspotBluetoothAudio":"true"}""").useCarBluetoothAudio)
     }
 
+    @Test fun bufferedAudioDefaultsOffDecodesStrictlyAndRespectsBluetoothFallback() {
+        assertFalse(CarPlaySettings().useBufferedAudio)
+        assertFalse(CarPlaySettings.decode("""{"connectionMode":"wireless"}""").useBufferedAudio)
+        assertFalse(CarPlaySettings.decode("""{"connectionMode":"wireless","bufferedAudio":"true"}""").useBufferedAudio)
+        val on = CarPlaySettings(connectionMode = "wireless", bufferedAudio = true)
+        assertTrue(CarPlaySettings.decode(CarPlaySettings.encode(on)).useBufferedAudio)
+        assertTrue(on.copy(connectionMode = "usb").useBufferedAudio)
+        assertFalse(on.copy(hotspotBluetoothAudio = true).useBufferedAudio)
+        assertFalse(on.copy(enabled = false).useBufferedAudio)
+    }
+
     @Test fun everyCanonicalResolutionAndFrameRateCanBeSavedFromVideoOrDisplay() = runTest {
         for (resolution in com.openautolink.carplaylab.media.CarPlayResolution.entries) {
             for (fps in com.openautolink.carplaylab.media.CarPlayDisplayPreferences.FRAME_RATES) {
