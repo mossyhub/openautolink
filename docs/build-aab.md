@@ -21,9 +21,9 @@ The website creates your bundle; it does not register a Google account, upload t
 
 ## Update the same app
 
-1. Open the website, choose **Update my existing app**, and restore your latest **web identity backup**. Enter the highest version code ever uploaded to this Play app across all tracks (`0` only if you have never uploaded a bundle).
-2. Keep the **same application ID and upload key**. Add your authorized CarPlay pair again if needed, then build from the latest supported template.
-3. Confirm the new version code is higher than every code already uploaded to this Play app. An older backup cannot know about later uploads.
+1. Open the website, choose **Update my existing app**, and restore your latest **web identity backup**. After restoring, the builder suggests a **Next AAB version code** one higher than the backup or this browser’s last reservation, whichever is higher.
+2. Keep the **same application ID and upload key**. Check all Play tracks and uploaded bundles, then edit **Next AAB version code** if needed. The exact code you enter is used, so choose one higher than every code already uploaded to this Play app. An older backup cannot know about later uploads; the builder does not query Play. Add your authorized CarPlay pair again if needed, then build from the latest supported template.
+3. If a build is cancelled or fails, the builder shows the reserved code and what a retry will use. An unedited suggestion advances; to reuse a failed or cancelled reservation, enter that code explicitly. If another tab reserves the suggestion, the builder shows that code and refreshes the retry. The updated backup and browser record use the code from the successful build.
 4. Download the updated encrypted backup and AAB. Upload the AAB to the **same Play app's dedicated Android Automotive OS Internal Test**, then roll it out as described in [Updating later](install-gm.md#updating-later).
 
 <details>
