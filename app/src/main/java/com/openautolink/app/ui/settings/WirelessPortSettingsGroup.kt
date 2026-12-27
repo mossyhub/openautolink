@@ -51,6 +51,8 @@ internal fun WirelessPortSettingsGroup(
         when (draft.profile) {
             WirelessPortProfile.GM_EV_AAOS ->
                 SettingsHelp("CarPlay requires TCP 7000 for control. Other connections use the original GM EV hotspot defaults.")
+            WirelessPortProfile.GM_AAOS_3_7_IPV4 ->
+                SettingsHelp("Uses TCP 5000 for CarPlay control. Select IPv4 and the vehicle hotspot interface in Connection settings. For Bluetooth media fallback, use Audio settings.")
             WirelessPortProfile.CUSTOM -> {
                 SettingsHelp("Enter one port for a fixed assignment, a list such as 7011, 8000-8010, 9000 to try in order, or 0 alone for automatic assignment. Ports can overlap across fields.")
                 for (transport in listOf("tcp", "udp")) {

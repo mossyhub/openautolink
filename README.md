@@ -181,7 +181,7 @@ Install the car APK only if the platform permits it. Bluetooth, networking, audi
 
 Under **Settings → Connection → Advanced connection settings**, choose **Wireless port profile** and tap **Save changes**. This affects wireless CarPlay on the car hotspot and direct wireless Android Auto (WPP). USB and CarPlay shared Wi-Fi/LAN are unchanged.
 
-**GM EV AAOS** is the default. It preserves the original port assignments. If TCP 7000 is occupied, CarPlay cannot start with this profile. Select **Custom** to choose a different control port.
+**GM EV AAOS** is the default. It preserves the original port assignments. It requires TCP 7000 for CarPlay control. If that port is occupied, choose a matching preset or use **Custom**.
 
 | Function | Transport | GM EV AAOS ports in priority order |
 |---|---|---|
@@ -190,7 +190,16 @@ Under **Settings → Connection → Advanced connection settings**, choose **Wir
 | Timing, keepalive, audio data, audio control | UDP | Each uses `5020, 6000, 6003, 6004, 6011` |
 | Android Auto WPP | TCP | `7000, 5000, 5001, 6030, 6031, 1935, 30514, 30515` on `ap_br_swlan0`. Android selects the port elsewhere. |
 
-**Custom** lets you edit each function independently. The WPP field applies on the selected interface. **Restore GM EV AAOS defaults** fills all ten fields with the values above. Save to keep the changes.
+**GM AAOS 3.7** uses fixed CarPlay ports on the vehicle hotspot. Select **IPv4** and the interface that serves your hotspot. For the tested audio setup, choose **Settings → Audio → CarPlay → Car hotspot audio → Bluetooth media fallback** and select the iPhone in GM’s Bluetooth audio source. The preset changes ports only.
+
+| Function | Transport | GM AAOS 3.7 ports |
+|---|---|---|
+| Control, events, video, iAP2 tunnel | TCP | `5000`, `5001`, `6030`, `30515` respectively |
+| Buffered audio | TCP | `0` (unused with Bluetooth media fallback) |
+| Timing, keepalive, audio data, audio control | UDP | `5020`, `6000`, `6003`, `6011` respectively |
+| Android Auto WPP | TCP | `5000, 5001, 6030, 30515` in order (vehicle testing pending) |
+
+**Custom** lets you edit each function independently. The WPP field applies on the selected interface. **Restore GM EV AAOS defaults** fills all ten fields with the GM EV AAOS values. Save to keep the changes.
 
 - `0` alone asks Android to choose an available port for each socket.
 - `7011` requires that exact port. There is no fallback.

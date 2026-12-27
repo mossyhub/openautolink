@@ -4,7 +4,9 @@ package com.openautolink.app.data
 import com.openautolink.carplaylab.network.ReceiverPortRole
 
 internal enum class WirelessPortProfile(val label: String) {
-    GM_EV_AAOS("GM EV AAOS"), CUSTOM("Custom"),
+    GM_EV_AAOS("GM EV AAOS"),
+    GM_AAOS_3_7_IPV4("GM AAOS 3.7"),
+    CUSTOM("Custom"),
 }
 
 internal val ReceiverPortRole.title: String get() = when (this) {
@@ -34,13 +36,22 @@ internal data class WirelessPortSettings(
     }
 
     fun carPlayPorts(): Map<ReceiverPortRole, List<Int>> {
-        val selected = if (profile == WirelessPortProfile.CUSTOM) carPlay else defaults
+        val selected = when (profile) {
+            WirelessPortProfile.GM_EV_AAOS -> defaults
+            WirelessPortProfile.GM_AAOS_3_7_IPV4 -> gmAaos37
+            WirelessPortProfile.CUSTOM -> carPlay
+        }
         return ReceiverPortRole.entries.associateWith { requireNotNull(parse(selected.getValue(it))) }
     }
 
     fun wppTcp(interfaceName: String): List<Int>? {
-        if (profile == WirelessPortProfile.GM_EV_AAOS && interfaceName != AppPreferences.DEFAULT_WPP_AP_INTERFACE) return null
-        val ports = requireNotNull(parse(if (profile == WirelessPortProfile.CUSTOM) wpp else DEFAULT_WPP))
+        val config = when (profile) {
+            WirelessPortProfile.GM_EV_AAOS ->
+                if (interfaceName == AppPreferences.DEFAULT_WPP_AP_INTERFACE) DEFAULT_WPP else return null
+            WirelessPortProfile.GM_AAOS_3_7_IPV4 -> "5000, 5001, 6030, 30515"
+            WirelessPortProfile.CUSTOM -> wpp
+        }
+        val ports = requireNotNull(parse(config))
         return ports.takeUnless { it.singleOrNull() == 0 }
     }
 
@@ -48,6 +59,20 @@ internal data class WirelessPortSettings(
         const val DEFAULT_TCP = "5000, 5001, 6030, 6031, 30514, 30515, 1935"
         const val DEFAULT_UDP = "5020, 6000, 6003, 6004, 6011"
         const val DEFAULT_WPP = "7000, 5000, 5001, 6030, 6031, 1935, 30514, 30515"
+        // All four reachable TCP ports are used during projection with Bluetooth media.
+        private val gmAaos37 = ReceiverPortRole.entries.associateWith { role ->
+            when (role) {
+                ReceiverPortRole.CONTROL -> "5000"
+                ReceiverPortRole.EVENT -> "5001"
+                ReceiverPortRole.SCREEN -> "6030"
+                ReceiverPortRole.TUNNEL -> "30515"
+                ReceiverPortRole.BUFFERED_AUDIO -> "0"
+                ReceiverPortRole.TIMING -> "5020"
+                ReceiverPortRole.KEEPALIVE -> "6000"
+                ReceiverPortRole.AUDIO_DATA -> "6003"
+                ReceiverPortRole.AUDIO_CONTROL -> "6011"
+            }
+        }
         val defaults = ReceiverPortRole.entries.associateWith {
             when {
                 it == ReceiverPortRole.CONTROL -> "7000"

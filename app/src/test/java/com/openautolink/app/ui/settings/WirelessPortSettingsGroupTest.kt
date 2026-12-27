@@ -44,6 +44,11 @@ class WirelessPortSettingsGroupTest {
         control.assertDoesNotExist()
         menu.performClick()
         compose.onNodeWithText("Dynamic").assertDoesNotExist()
+        compose.onNodeWithText("GM AAOS 3.7").performClick()
+        compose.runOnIdle { assertEquals(WirelessPortProfile.GM_AAOS_3_7_IPV4, draft.value.profile) }
+        control.assertDoesNotExist()
+        wpp.assertDoesNotExist()
+        menu.performClick()
         compose.onNodeWithText("Custom").performClick()
         ReceiverPortRole.entries.forEach { compose.onNodeWithTag("wirelessPorts${it.name}").assertExists() }
         control.performScrollTo().performTextReplacement("7011")

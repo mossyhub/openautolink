@@ -16,6 +16,23 @@ class WirelessPortSettingsTest {
         }
     }
 
+    @Test fun gmAaos37UsesFixedIpv4AssignmentsIndependentlyOfCustomDraft() {
+        val profile = WirelessPortSettings(WirelessPortProfile.GM_AAOS_3_7_IPV4, emptyMap(), "bad")
+        assertNull(profile.validationError())
+        assertEquals(mapOf(
+            ReceiverPortRole.CONTROL to listOf(5000),
+            ReceiverPortRole.EVENT to listOf(5001),
+            ReceiverPortRole.SCREEN to listOf(6030),
+            ReceiverPortRole.TUNNEL to listOf(30515),
+            ReceiverPortRole.BUFFERED_AUDIO to listOf(0),
+            ReceiverPortRole.TIMING to listOf(5020),
+            ReceiverPortRole.KEEPALIVE to listOf(6000),
+            ReceiverPortRole.AUDIO_DATA to listOf(6003),
+            ReceiverPortRole.AUDIO_CONTROL to listOf(6011),
+        ), profile.carPlayPorts())
+        assertEquals(listOf(5000, 5001, 6030, 30515), profile.wppTcp("br0"))
+    }
+
     @Test fun onlyCustomUsesEditedFieldsAndValidatesEveryRole() {
         val gm = WirelessPortSettings(wpp = "bad")
         assertNull(gm.validationError())
