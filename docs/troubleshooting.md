@@ -91,6 +91,8 @@ For car hotspot connections, check the [wireless port profile](../README.md#wire
 - If the listener opens but you see `outcome=no-tcp`, check hotspot association and whether the phone can reach the control endpoint. Fallback only happens on a local bind failure.
 - If control authenticates but `eventConnected` never appears after `setupPorts`, check the event TCP and timing and keepalive UDP assignments. The tunnel and video ports are allocated later, when the phone requests those streams.
 
+For a worked example, see the [GM AAOS 3.7 connection attempts and network measurements](gm-aaos-3.7-wireless-carplay.md).
+
 ## CarPlay is silent after returning from FM or another source
 
 1. Select **OpenAutoLink** in the vehicle’s **Audio** app.

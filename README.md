@@ -190,7 +190,7 @@ Under **Settings → Connection → Advanced connection settings**, choose **Wir
 | Timing, keepalive, audio data, audio control | UDP | Each uses `5020, 6000, 6003, 6004, 6011` |
 | Android Auto WPP | TCP | `7000, 5000, 5001, 6030, 6031, 1935, 30514, 30515` on `ap_br_swlan0`. Android selects the port elsewhere. |
 
-**GM AAOS 3.7** uses fixed CarPlay ports on the vehicle hotspot. Select **IPv4** and the interface that serves your hotspot. For the tested audio setup, choose **Settings → Audio → CarPlay → Car hotspot audio → Bluetooth media fallback** and select the iPhone in GM’s Bluetooth audio source. The preset changes ports only.
+**GM AAOS 3.7** uses fixed CarPlay ports on the vehicle hotspot. On the tested 2025 Silverado, wireless CarPlay required setting **Network interface** to `br0` under **Manual network** and selecting **IPv4**. Other vehicles may use a different hotspot interface. For the tested audio setup, choose **Settings → Audio → CarPlay → Car hotspot audio → Bluetooth media fallback** and select the iPhone in GM’s Bluetooth audio source. The preset changes ports only. See the [GM AAOS 3.7 setup and network measurements](docs/gm-aaos-3.7-wireless-carplay.md).
 
 | Function | Transport | GM AAOS 3.7 ports |
 |---|---|---|
