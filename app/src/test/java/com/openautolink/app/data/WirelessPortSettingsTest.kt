@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package com.openautolink.app.data
+
+import com.openautolink.carplaylab.network.ReceiverPortRole
+import org.junit.Assert.*
+import org.junit.Test
+
+class WirelessPortSettingsTest {
+    @Test fun orderedRangesAndSingleAutoAssignment() {
+        assertEquals(listOf(65535, 6000, 6001, 6002, 1024, 1025), WirelessPortSettings.parse("65535, 6000 - 6002, 1024-1025"))
+        assertEquals(101, WirelessPortSettings.parse("8000-8100")?.size)
+        assertEquals(listOf(0), WirelessPortSettings.parse(" 0 "))
+        for (text in listOf("", "1023", "0,7000", "0-0", "0,0", "7000-7003,0", "65536", "5000,",
+            "5000,,5001", "a", "-1", "5001-5000", "5000,5000", "5000-5002,5002", "7000-")) {
+            assertNull(text, WirelessPortSettings.parse(text))
+        }
+    }
+
+    @Test fun onlyCustomUsesEditedFieldsAndValidatesEveryRole() {
+        val gm = WirelessPortSettings(wpp = "bad")
+        assertNull(gm.validationError())
+        assertNull(gm.wppTcp("wlan0"))
+        assertEquals(listOf(7000, 5000, 5001, 6030, 6031, 1935, 30514, 30515), gm.wppTcp("ap_br_swlan0"))
+        assertNotNull(gm.copy(profile = WirelessPortProfile.CUSTOM).validationError())
+        val custom = WirelessPortSettings(WirelessPortProfile.CUSTOM, wpp = "0")
+        assertNull(custom.wppTcp("ap_br_swlan0"))
+        assertEquals(listOf(5001, 5000), custom.copy(wpp = "5001,5000").wppTcp("wlan0"))
+        for (role in ReceiverPortRole.entries) {
+            val bad = custom.copy(carPlay = custom.carPlay + (role to "0,5000"))
+            assertTrue(bad.validationError()!!.contains(role.title))
+        }
+    }
+}

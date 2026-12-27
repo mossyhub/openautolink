@@ -12,31 +12,79 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 
+internal fun sharedTestPorts(local: InetAddress, tcp: List<Int>, udp: List<Int>) =
+    ReceiverPorts(local, ReceiverPortRole.entries.associateWith { if (it.transport == "tcp") tcp else udp })
+
 class ReceiverPortsTest {
     private val local = InetAddress.getByName("127.0.0.1")
     private val peer = InetAddress.getByName("127.0.0.2")
 
-    @Test fun controlExhaustionDoesNotUseEvenAnAvailableAuxiliaryPort() {
-        ServerSocket(0, 2, local).use { unrelated ->
-            val auxiliary = ServerSocket(0, 2, local).use { it.localPort }
-            val plan = ReceiverPorts(local, unrelated.localPort, listOf(auxiliary), listOf(5020))
+    @Test fun fixedControlDoesNotBorrowFromVideoAndAutomaticTimingStaysIndependent() {
+        ServerSocket(0, 2, local).use { busy ->
+            val free = ServerSocket(0, 2, local).use { it.localPort }
+            val roles = ReceiverPortRole.entries.associateWith { listOf(0) }.toMutableMap()
+            roles[ReceiverPortRole.CONTROL] = listOf(busy.localPort)
+            roles[ReceiverPortRole.SCREEN] = listOf(busy.localPort, free)
+            val receipts = mutableListOf<String>()
+            val plan = ReceiverPorts(local, roles, receipts::add)
+            roles.clear()
             val failure = assertThrows(ReceiverPortBindException::class.java) {
                 plan.openTcp(ReceiverPortRole.CONTROL, 2).close()
             }
-            assertEquals("CarPlay network stage=hotspot-port-unavailable role=control transport=tcp candidates=${unrelated.localPort}", failure.diagnostic)
-            plan.openTcp(ReceiverPortRole.EVENT, 2).use { assertEquals(auxiliary, it.localPort) }
-            connectAndRead(unrelated)
-            unrelated.localPort
-        }.let { released ->
-            val plan = ReceiverPorts(local, released, listOf(if (released == 5000) 5001 else 5000), listOf(5020))
-            plan.openTcp(ReceiverPortRole.CONTROL, 2).use(::connectAndRead)
+            assertEquals(ReceiverPortRole.CONTROL, failure.role)
+            plan.openTcp(ReceiverPortRole.SCREEN, 2).use { screen ->
+                assertEquals(free, screen.localPort)
+                assertTrue(receipts.single().contains("role=screen transport=tcp port=$free skipped=1"))
+                connectAndRead(screen)
+            }
+            plan.openUdp(ReceiverPortRole.TIMING).use { assertTrue(it.localPort > 0) }
         }
+    }
+
+    @Test fun busyControlFallsBackAndSessionSkipsTheActualListener() {
+        ServerSocket(0, 2, local).use { busy ->
+            val (second, third) = ServerSocket(0, 2, local).use { a ->
+                ServerSocket(0, 2, local).use { b -> a.localPort to b.localPort }
+            }
+            val tcp = listOf(busy.localPort, second, third)
+            val plan = sharedTestPorts(local, tcp, listOf(5020))
+            plan.openTcp(ReceiverPortRole.CONTROL, 2).use { control ->
+                assertEquals(second, control.localPort)
+                plan.openTcp(ReceiverPortRole.EVENT, 2).use { event ->
+                    assertEquals(third, event.localPort)
+                    val failure = assertThrows(ReceiverPortBindException::class.java) {
+                        plan.openTcp(ReceiverPortRole.CONTROL, 2).close()
+                    }
+                    assertTrue(failure.diagnostic.endsWith("role=control transport=tcp candidates=${tcp.joinToString(",")}"))
+                    listOf(busy, control, event).forEach(::connectAndRead)
+                }
+            }
+            busy.close()
+            plan.openTcp(ReceiverPortRole.CONTROL, 2).use { assertEquals(tcp.first(), it.localPort) }
+        }
+    }
+
+    @Test fun dynamicBindsRealScopedPortsForAllRoles() {
+        val plan = sharedTestPorts(local, listOf(0), listOf(0))
+        plan.openTcp(ReceiverPortRole.CONTROL, 2).use { control ->
+            assertEquals(local, control.inetAddress)
+            assertTrue(control.localPort > 0)
+            plan.openTcp(ReceiverPortRole.SCREEN, 2).use { screen ->
+                assertNotEquals(control.localPort, screen.localPort)
+                connectAndRead(screen)
+            }
+        }
+        plan.openUdp(ReceiverPortRole.TIMING).use {
+            assertTrue(it.localPort > 0)
+            assertEquals(local, it.localAddress)
+        }
+        assertThrows(IllegalArgumentException::class.java) { sharedTestPorts(local, listOf(0, 5000), listOf(0)) }
     }
 
     @Test fun udpBindsAreExclusiveAndRetryUsesARealSocket() {
         udp().use { unrelated ->
             val ports = udpPorts(2)
-            val plan = ReceiverPorts(local, 7000, listOf(5000), listOf(unrelated.localPort) + ports)
+            val plan = sharedTestPorts(local, listOf(5000), listOf(unrelated.localPort) + ports)
             plan.openUdp(ReceiverPortRole.TIMING).use { timing ->
                 plan.openUdp(ReceiverPortRole.KEEPALIVE).use { keepalive ->
                     assertEquals(ports, listOf(timing.localPort, keepalive.localPort))
@@ -65,7 +113,7 @@ class ReceiverPortsTest {
 
     @Test fun failureToBindAudioControlReleasesThePartiallyOpenedDataPort() {
         val available = udpPorts(1).single()
-        val plan = ReceiverPorts(local, 7000, listOf(5000), listOf(available))
+        val plan = sharedTestPorts(local, listOf(5000), listOf(available))
         val binding = CarPlaySocketBinding(local, peer, plan)
         AudioStream(ByteArray(32), socketBinding = binding).use { audio ->
             val failure = assertThrows(ReceiverPortBindException::class.java) { audio.listen(object : AudioStream.Listener {}) }
@@ -76,12 +124,12 @@ class ReceiverPortsTest {
     }
 
     @Test fun wrongAddressOrIpv6ScopeCannotUseAnotherAttemptPlan() {
-        val plan = ReceiverPorts(local, 7000, listOf(5000), listOf(5020))
+        val plan = sharedTestPorts(local, listOf(5000), listOf(5020))
         assertThrows(IllegalArgumentException::class.java) { CarPlaySocketBinding(peer, local, plan) }
         val bytes = InetAddress.getByName("fe80::10").address
         val scope1 = Inet6Address.getByAddress(null, bytes, 1)
         val scope2 = Inet6Address.getByAddress(null, bytes, 2)
-        val scoped = ReceiverPorts(scope1, 7000, listOf(5000), listOf(5020))
+        val scoped = sharedTestPorts(scope1, listOf(5000), listOf(5020))
         assertThrows(IllegalArgumentException::class.java) { CarPlaySocketBinding(scope2, scope2, scoped) }
     }
 

@@ -22,6 +22,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
+import com.openautolink.app.data.WirelessPortProfile
+import com.openautolink.app.data.WirelessPortSettings
 import org.junit.Test
 
 class DirectWppTransportTest {
@@ -272,6 +274,33 @@ class DirectWppTransportTest {
         } finally { f.close() }
     }
 
+    @Test fun customUsesTheNextFreePortAndNeverReoffersAHeldPort() = runBlocking {
+        val f = Fixture("other-ap")
+        try {
+            bindExact(InetSocketAddress("127.0.0.1", 0), reuse = false).use { busy ->
+                val next = ServerSocket(0, 1, busy.inetAddress).use { it.localPort }
+                val custom = WirelessPortSettings(WirelessPortProfile.CUSTOM, wpp = "${busy.localPort},$next")
+                f.ready(custom)
+                val offer = requireNotNull(f.transport.prepare { true })
+                assertEquals(next, offer.endpoint.port)
+                assertTrue(offer.openWindow())
+                f.ready(custom)
+                assertNull(f.transport.prepare { true })
+            }
+        } finally { f.close() }
+    }
+
+    @Test fun dynamicSkipsTheGmPoolOnTheGmBridge() = runBlocking {
+        val f = Fixture("ap_br_swlan0")
+        try {
+            f.ready(WirelessPortSettings(WirelessPortProfile.CUSTOM, wpp = "0"))
+            val offer = requireNotNull(f.transport.prepare { true })
+            assertTrue(offer.endpoint.port > 0)
+            assertFalse(offer.endpoint.port in WirelessPortSettings().wppTcp("ap_br_swlan0")!!)
+            assertTrue(offer.openWindow())
+        } finally { f.close() }
+    }
+
     private class Fixture(
         interfaceName: String = "test0",
         localAddress: String = "127.0.0.1",
@@ -290,8 +319,8 @@ class DirectWppTransportTest {
                 true
             }
         }
-        suspend fun ready() {
-            transport.start()
+        suspend fun ready(ports: WirelessPortSettings = WirelessPortSettings()) {
+            transport.start(ports)
             assertTrue(withTimeout(2_000) { transport.awaitReady() })
         }
         fun send(to: InetSocketAddress, from: String, value: Int) {

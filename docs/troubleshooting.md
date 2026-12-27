@@ -83,6 +83,14 @@ For the reported setup, call USB confirmed only after a current build produces a
 - Confirm media metadata and audible audio refer to the same current track.
 - If audio continues after Stop or falls seconds behind the UI, capture logs showing the native audio event and the Kotlin `Audio stop applied`/pending-audio evidence.
 
+## Wireless CarPlay connects briefly or shows a blank screen
+
+For car hotspot connections, check the [wireless port profile](../README.md#wireless-port-profiles) in Advanced connection settings. Save the changes and capture a complete connection attempt in the diagnostic log.
+
+- `stage=listener-ready` shows the profile and actual control port. `stage=port-bound` gives the role, transport, assigned port and number of earlier candidates skipped. `hotspot-port-unavailable` means the local bind failed for every candidate.
+- If the listener opens but you see `outcome=no-tcp`, check hotspot association and whether the phone can reach the control endpoint. Fallback only happens on a local bind failure.
+- If control authenticates but `eventConnected` never appears after `setupPorts`, check the event TCP and timing and keepalive UDP assignments. The tunnel and video ports are allocated later, when the phone requests those streams.
+
 ## CarPlay is silent after returning from FM or another source
 
 1. Select **OpenAutoLink** in the vehicle’s **Audio** app.

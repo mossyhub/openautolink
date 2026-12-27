@@ -47,6 +47,7 @@ While parked, tap the **floating OAL button → Switch phone**. This ends the cu
 ### Phone joins Wi-Fi but projection does not start
 
 - In **Connection → Advanced connection settings → Android Auto**, confirm **Android Auto network interface** serves the hotspot. On GM EVs this is commonly `ap_br_swlan0`; use the interface that actually serves your hotspot. OAL does not try other interfaces automatically.
+- Check [Wireless port profile](../README.md#wireless-port-profiles) under **Advanced connection settings**. The Custom **Wireless (WPP)** field accepts a single port, an ordered list with inclusive ranges, or `0` alone for OS allocation. Android Auto skips busy fixed ports and temporarily holds recently offered ports to prevent a late connection from reaching a different attempt. With a short Custom WPP list, wait for the previous offer to expire before retrying or add more allowed ports.
 - Leave **Hotspot frequency in MHz (optional)** blank unless troubleshooting shows a channel mismatch.
 - If the phone still cannot connect, select **USB only**, tap **Save changes**, and follow [USB Android Auto setup](../README.md#usb). This leaves your saved hotspot settings in place.
 

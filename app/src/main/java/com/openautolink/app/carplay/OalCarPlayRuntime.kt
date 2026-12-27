@@ -487,7 +487,12 @@ class OalCarPlayRuntime internal constructor(
             status("CarPlay network stage=address-selection-failed type=${failure.javaClass.simpleName}")
             throw CarPlayConnectionFailure(CarPlayFailureKind.NETWORK_SELECTION, config.peerAddress.isNotEmpty(), failure)
         }
-        val hotspotPorts = try { CarHotspotPorts.plan(network.local, config.sharedWifiOverride) }
+        val portSettings = com.openautolink.app.data.AppPreferences.getInstance(context).currentWirelessPorts
+        val hotspotPorts = try {
+            CarHotspotPorts.plan(network.local, config.sharedWifiOverride, portSettings) {
+                DiagnosticLog.i("carplay", it)
+            }
+        }
         catch (failure: IllegalArgumentException) {
             hotspotPortStatus("CarPlay network stage=hotspot-port-policy reason=ipv6-udp-unqualified action=select-ipv4")
             throw CarPlayConnectionFailure(CarPlayFailureKind.NETWORK_SELECTION, network.manualPeer != null, failure)
@@ -630,7 +635,10 @@ class OalCarPlayRuntime internal constructor(
         } catch (failure: IllegalArgumentException) {
             throw CarPlayConnectionFailure(CarPlayFailureKind.ADMISSION_POLICY, network.manualPeer != null, failure)
         }
-        if (!config.sharedWifiOverride) apStartupReceiver = projection
+        if (hotspotPorts != null) {
+            apStartupReceiver = projection
+            DiagnosticLog.i("carplay", "CarPlay network stage=listener-ready profile=${portSettings.profile} control=${projection.port}")
+        }
         connectionStage("endpoint")
         val offer = EndpointOffer(config.ssid, password, channelNumber, security,
             network.advertisedAddresses,
