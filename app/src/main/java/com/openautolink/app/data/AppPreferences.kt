@@ -304,6 +304,7 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         val AA_WIDTH_MARGIN = intPreferencesKey("aa_width_margin")
         val AA_HEIGHT_MARGIN = intPreferencesKey("aa_height_margin")
         val AA_AUTO_MARGINS = booleanPreferencesKey("aa_auto_margins")
+        val AA_BORDER_TRIM_PX = intPreferencesKey("aa_border_trim_px")
         val AA_PIXEL_ASPECT = intPreferencesKey("aa_pixel_aspect")
         val AA_TARGET_LAYOUT_WIDTH_DP = intPreferencesKey("aa_target_layout_width_dp")
         val AA_VIEWING_DISTANCE_MM = intPreferencesKey("aa_viewing_distance_mm")
@@ -560,6 +561,9 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         // exactly the user-set width/height margin values (or 0 for no
         // margins, letting the panel stretch the full codec frame).
         const val DEFAULT_AA_AUTO_MARGINS = true
+        // Panel pixels of Android Auto's own card border to push off-screen. 0 = off.
+        const val DEFAULT_AA_BORDER_TRIM_PX = 0
+        const val MAX_AA_BORDER_TRIM_PX = 40
         const val DEFAULT_AA_PIXEL_ASPECT = -1  // -1 = auto-compute from display/video AR in crop mode
         const val DEFAULT_AA_TARGET_LAYOUT_WIDTH_DP = 0  // 0 = disabled (use DPI slider directly)
         // Viewing distance from driver eye to display, in millimetres. GM
@@ -885,6 +889,10 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         prefs[AA_AUTO_MARGINS] ?: DEFAULT_AA_AUTO_MARGINS
     }
 
+    val aaBorderTrimPx: Flow<Int> = dataStore.data.map { prefs ->
+        (prefs[AA_BORDER_TRIM_PX] ?: DEFAULT_AA_BORDER_TRIM_PX).coerceIn(0, MAX_AA_BORDER_TRIM_PX)
+    }
+
     val aaPixelAspect: Flow<Int> = dataStore.data.map { prefs ->
         prefs[AA_PIXEL_ASPECT] ?: DEFAULT_AA_PIXEL_ASPECT
     }
@@ -1096,6 +1104,10 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
 
     suspend fun setAaAutoMargins(value: Boolean) {
         dataStore.edit { it[AA_AUTO_MARGINS] = value }
+    }
+
+    suspend fun setAaBorderTrimPx(value: Int) {
+        dataStore.edit { it[AA_BORDER_TRIM_PX] = value.coerceIn(0, MAX_AA_BORDER_TRIM_PX) }
     }
 
     suspend fun setAaPixelAspect(value: Int) {

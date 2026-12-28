@@ -474,8 +474,12 @@ fun ProjectionScreen(
         // modes; only the renderRect changes between them, which makes
         // auto-DPI track displayMode automatically.
         val panelDpi = androidx.compose.ui.platform.LocalConfiguration.current.densityDpi
+        // The measurement and the Fill-mode surface below must share this
+        // overhang, or the phone's margins stop matching what we clip.
+        val borderTrim = AndroidAutoBorderTrim.resolve(
+            uiState.aaBorderTrimPx, uiState.videoScalingMode, uiState.driveSide)
         androidx.compose.foundation.layout.BoxWithConstraints(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().overhang(borderTrim)
         ) {
             val rrW = constraints.maxWidth
             val rrH = constraints.maxHeight
@@ -572,7 +576,10 @@ fun ProjectionScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
+                        .overhang(borderTrim)
                 ) {
+                    // Includes any border-trim overhang, so slightly larger
+                    // than the visible area when that setting is on.
                     val parentWPx = constraints.maxWidth
                     val parentHPx = constraints.maxHeight
 

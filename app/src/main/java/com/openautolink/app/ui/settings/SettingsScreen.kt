@@ -99,6 +99,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 
 import com.openautolink.app.session.SessionState
 import com.openautolink.app.cluster.ClusterProjectionProtocol
+import kotlin.math.roundToInt
 import com.openautolink.app.data.AppPreferences
 import com.openautolink.app.data.CarPlaySettings
 import com.openautolink.app.data.PhoneProjectionMode
@@ -1075,6 +1076,45 @@ private fun DisplayTab(
                 )
             }
         }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        HorizontalDivider(modifier = Modifier.fillMaxWidth())
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        SectionHeader("Trim Android Auto border")
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        SettingsHelp(
+            text = "Android Auto · Android Auto leaves a thin dark gap around its cards. This moves the gap at the top, " +
+                    "bottom and outer side off the screen. Too much cuts into content. Tap Save changes to reconnect " +
+                    "with the matching layout.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 12.dp)
+        )
+
+        val trimEnabled = uiState.videoScalingMode == "crop"
+        var sliderTrim by remember(uiState.aaBorderTrimPx) { mutableIntStateOf(uiState.aaBorderTrimPx) }
+        Text(
+            text = when {
+                !trimEnabled -> "Available with Video fit set to Fill"
+                sliderTrim == 0 -> "Off"
+                else -> "$sliderTrim px"
+            },
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Slider(
+            value = sliderTrim.toFloat(),
+            onValueChange = { sliderTrim = it.roundToInt() },
+            onValueChangeFinished = { viewModel.updateAaBorderTrimPx(sliderTrim) },
+            valueRange = 0f..AppPreferences.MAX_AA_BORDER_TRIM_PX.toFloat(),
+            enabled = trimEnabled,
+            modifier = Modifier.fillMaxWidth().testTag("aaBorderTrim")
+        )
 
         Spacer(modifier = Modifier.height(24.dp))
 

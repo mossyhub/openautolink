@@ -88,6 +88,8 @@ data class ProjectionUiState(
     val aaWidthMargin: Int = 0,
     val aaHeightMargin: Int = 0,
     val aaAutoMargins: Boolean = AppPreferences.DEFAULT_AA_AUTO_MARGINS,
+    val aaBorderTrimPx: Int = AppPreferences.DEFAULT_AA_BORDER_TRIM_PX,
+    val driveSide: String = AppPreferences.DEFAULT_DRIVE_SIDE,
     val fileLoggingActive: Boolean = false,
     val fileLoggingPath: String? = null,
     val fileLoggingEnabled: Boolean = false,
@@ -2381,6 +2383,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
         preferences.projectionConnectionPolicy.state,
         startupChoice.map { it != null }, preparingWirelessCarPlay, alwaysInPark,
         preferences.overlayButtonShape,
+        preferences.aaBorderTrimPx,
+        preferences.driveSide,
     ) { values ->
         ProjectionUiState(
             sessionState = values[0] as SessionState,
@@ -2423,6 +2427,8 @@ class ProjectionViewModel(application: Application) : AndroidViewModel(applicati
             preparingWirelessCarPlay = values[36] as Boolean,
             alwaysInPark = values[37] as Boolean,
             overlayButtonShape = values[38] as String,
+            aaBorderTrimPx = values[39] as Int,
+            driveSide = values[40] as String,
         )
     }.stateIn(
         viewModelScope,

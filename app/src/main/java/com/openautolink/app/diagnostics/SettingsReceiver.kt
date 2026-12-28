@@ -33,6 +33,7 @@ import kotlinx.coroutines.runBlocking
  *   aa_width_margin     --ei value <int>       0+
  *   aa_height_margin    --ei value <int>       0+
  *   aa_auto_margins     --ez bvalue <bool>     true/false
+ *   aa_border_trim_px   --ei value <int>       0=off, up to 40
  *   aa_target_layout_dp --ei value <int>       0=off, 960/1280/1920
  *   video_scaling_mode  --es svalue <str>      crop, letterbox
  *   video_auto_negotiate --ez bvalue <bool>    true/false
@@ -91,6 +92,10 @@ class SettingsReceiver : BroadcastReceiver() {
                         val v = intent.getBooleanExtra("bvalue", true)
                         prefs.setAaAutoMargins(v); log("aa_auto_margins=$v")
                     }
+                }
+                "aa_border_trim_px" -> {
+                    val v = intent.getIntExtra("value", -1)
+                    if (v >= 0) { prefs.setAaBorderTrimPx(v); log("aa_border_trim_px=$v") }
                 }
                 "aa_target_layout_dp" -> {
                     val v = intent.getIntExtra("value", -1)

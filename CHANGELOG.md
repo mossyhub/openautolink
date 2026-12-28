@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Settings → Display → Trim Android Auto border** moves the thin dark gap Android Auto draws around its cards off the top, bottom and outer edge of the screen. Off by default; requires **Video fit: Fill**. CarPlay is unchanged.
+
 ## 0.1.637 — Keep wireless CarPlay connected when guidance starts
 
 - On car hotspots, real-time music and navigation guidance now share a control port, avoiding a port limit that could disconnect CarPlay when a voice prompt starts.

@@ -64,6 +64,7 @@ data class SettingsUiState(
     val aaWidthMargin: Int = AppPreferences.DEFAULT_AA_WIDTH_MARGIN,
     val aaHeightMargin: Int = AppPreferences.DEFAULT_AA_HEIGHT_MARGIN,
     val aaAutoMargins: Boolean = AppPreferences.DEFAULT_AA_AUTO_MARGINS,
+    val aaBorderTrimPx: Int = AppPreferences.DEFAULT_AA_BORDER_TRIM_PX,
     val aaPixelAspect: Int = AppPreferences.DEFAULT_AA_PIXEL_ASPECT,
     val aaTargetLayoutWidthDp: Int = AppPreferences.DEFAULT_AA_TARGET_LAYOUT_WIDTH_DP,
     val aaViewingDistanceMm: Int = AppPreferences.DEFAULT_AA_VIEWING_DISTANCE_MM,
@@ -807,6 +808,7 @@ class SettingsViewModel @JvmOverloads constructor(
         preferences.evContributionConsent,
         preferences.oalUiScalePercent,
         preferences.overlayButtonShape,
+        preferences.aaBorderTrimPx,
     ) { values: Array<Any> ->
         SettingsUiState(
             videoAutoNegotiate = values[0] as Boolean,
@@ -862,6 +864,7 @@ class SettingsViewModel @JvmOverloads constructor(
             evContributionConsent = values[50] as Boolean,
             oalUiScalePercent = values[51] as Int,
             overlayButtonShape = values[52] as String,
+            aaBorderTrimPx = values[53] as Int,
         )
     }.stateIn(
         viewModelScope,
@@ -1172,6 +1175,10 @@ class SettingsViewModel @JvmOverloads constructor(
 
     fun updateAaAutoMargins(value: Boolean) {
         viewModelScope.launch { preferences.setAaAutoMargins(value) }
+    }
+
+    fun updateAaBorderTrimPx(value: Int) {
+        viewModelScope.launch { preferences.setAaBorderTrimPx(value) }
     }
 
     fun updateAaPixelAspect(value: Int) {
