@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,7 +26,7 @@ import org.robolectric.annotation.Config
 class ChargePrepControlsTest {
     @get:Rule val compose = createComposeRule()
 
-    @After fun reset() = ChargePrepMute.clear()
+    @After fun reset() = ChargePrepMute.endRoute()
 
     @Test
     fun sendRoute_launchesTheHandoffForTheShownAddress() {
@@ -69,6 +70,16 @@ class ChargePrepControlsTest {
         compose.waitForIdle()
         assertFalse(ChargePrepMute.covers("1 Main St"))
         compose.onNodeWithText("Charge prep").assertIsDisplayed()
+    }
+
+    @Test
+    fun sentRouteLeftAudible_canStillBeMuted() {
+        ChargePrepMute.markSent("1 Main St")
+        compose.setContent { ChargePrepControls("1 Main St", null) }
+        compose.onNodeWithText("Charge prep").performClick()
+        compose.onNodeWithTag("chargePrepMute").performClick()
+        compose.waitForIdle()
+        assertTrue(ChargePrepMute.covers("1 Main St"))
     }
 
     @Test

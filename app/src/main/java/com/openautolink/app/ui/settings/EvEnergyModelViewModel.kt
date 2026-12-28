@@ -43,6 +43,7 @@ class EvEnergyModelViewModel(app: Application) : AndroidViewModel(app) {
         val learnEvaluationEnabled: Boolean = false,
         val learnEvaluationLoaded: Boolean = false,
         val chargePrepButton: Boolean = false,
+        val chargePrepAuto: Boolean = false,
     )
 
     /** Result of the bundled-profile lookup for the currently connected car. */
@@ -113,6 +114,7 @@ class EvEnergyModelViewModel(app: Application) : AndroidViewModel(app) {
                 prefs.distanceUnits,
                 prefs.evLearnEvaluationEnabled,
                 prefs.chargePrepButton,
+                prefs.chargePrepAuto,
             ) { values: Array<Any> ->
                 UiState(
                     tuningEnabled = values[0] as Boolean,
@@ -132,6 +134,7 @@ class EvEnergyModelViewModel(app: Application) : AndroidViewModel(app) {
                     learnEvaluationEnabled = values[13] as Boolean,
                     learnEvaluationLoaded = true,
                     chargePrepButton = values[14] as Boolean,
+                    chargePrepAuto = values[15] as Boolean,
                 )
             }.collect { _state.value = it }
         }
@@ -205,6 +208,7 @@ class EvEnergyModelViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    fun setChargePrepAuto(v: Boolean) = viewModelScope.launch { prefs.setChargePrepAuto(v) }
     fun setChargePrepButton(v: Boolean) = viewModelScope.launch { prefs.setChargePrepButton(v) }
     fun setTuningEnabled(v: Boolean) = viewModelScope.launch { prefs.setEvTuningEnabled(v) }
     fun setDrivingMode(v: String) = viewModelScope.launch { prefs.setEvDrivingMode(v) }

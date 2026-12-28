@@ -81,6 +81,18 @@ fun EvEnergyModelTab(
                 Text("Both maps then navigate. You can mute Android Auto’s directions when you send. End the route in the car’s Maps when you’re done.",
                     style = MaterialTheme.typography.bodyMedium)
             }
+            if (state.chargePrepButton) SettingsToggleRow(
+                label = "Send automatically when parked",
+                checked = state.chargePrepAuto,
+                onCheckedChange = { viewModel.setChargePrepAuto(it) },
+                controlModifier = Modifier.testTag("chargePrepAutoSetting"),
+            ) {
+                Text("Send automatically when parked", style = MaterialTheme.typography.bodyLarge)
+                Text("When Android Auto’s next stop is a fast charger (40 kW or more) and the car is in Park, opens the " +
+                    "route in the car’s Maps, comes back, and mutes Android Auto’s directions. This replaces any route " +
+                    "already in the car’s Maps. While driving, use the button.",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
         }
         SettingsGroup(Modifier.testTag("evAppleMapsStatus")) {
             Text("Apple Maps", style = MaterialTheme.typography.titleMedium)

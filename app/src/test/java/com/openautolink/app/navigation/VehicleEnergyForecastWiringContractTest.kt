@@ -26,6 +26,8 @@ class VehicleEnergyForecastWiringContractTest {
         assertTrue(header.contains("jmethodID onVehicleEnergyForecast"))
         assertTrue(native.contains("GetMethodID(cbClass, \"onVehicleEnergyForecast\""))
         assertTrue(native.contains("CallVoidMethod(callbackRef_, cbMethods_.onVehicleEnergyForecast"))
+        assertTrue(native.contains("inner.next_charging_stop() : firstStop->charging_info()"))
+        assertTrue(native.contains("inner.energy_at_next_stop() : firstStop->expected_arrival_energy()"))
         assertTrue(session.contains("val vehicleEnergyForecast: StateFlow<VehicleEnergyForecast?>"))
         assertTrue(session.contains("override fun onVehicleEnergyForecast("))
         assertTrue(manager.contains("val vehicleEnergyForecast: StateFlow<VehicleEnergyForecast?>"))

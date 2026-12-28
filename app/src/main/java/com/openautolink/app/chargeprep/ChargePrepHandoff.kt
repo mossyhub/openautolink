@@ -20,6 +20,8 @@ internal object ChargePrepHandoff {
 
     /** Must stay under Android's 10 s background-launch grace after an activity start. */
     const val RETURN_DELAY_MS = 6_000L
+    /** Time for Maps to finish starting the route once the car says it is navigating. */
+    const val CONFIRMED_SETTLE_MS = 1_500L
     private const val LOCATE_TIMEOUT_MS = 8_000L
 
     fun directRouteUri(address: String): String {
@@ -52,6 +54,7 @@ internal object ChargePrepHandoff {
 
     fun sendDirectRoute(context: Context, address: String, mute: Boolean) =
         launch(context, directRouteUri(address), returnToOal = true, address.takeIf { mute })
+            .also { ChargePrepMute.markSent(address) }
 
     /** Returns false when the car cannot turn the address into a location. */
     suspend fun sendChargingStop(
@@ -70,6 +73,7 @@ internal object ChargePrepHandoff {
         }
         launch(context, chargingStopUri(address, location.latitude, location.longitude, powerKw),
             returnToOal = false, address.takeIf { mute })
+        ChargePrepMute.markSent(address)
         return true
     }
 
@@ -78,6 +82,7 @@ internal object ChargePrepHandoff {
         Geocoder(context).getFromLocationName(address, 1)?.firstOrNull()
 
     private fun launch(context: Context, uri: String, returnToOal: Boolean, muteDestination: String?) {
+        CarNavigationFocus.start(context)
         context.startActivity(ChargePrepLaunchActivity.intent(context, uri, returnToOal, muteDestination))
     }
 

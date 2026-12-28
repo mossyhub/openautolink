@@ -32,7 +32,10 @@ import org.robolectric.annotation.Config
 class ChargePrepHandoffTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
 
-    @After fun reset() = ChargePrepMute.clear()
+    @After fun reset() {
+        ChargePrepMute.endRoute()
+        CarNavigationFocus.setManagerForTest(null)
+    }
 
     @Test
     fun directRoute_escapesTheAddress() {
@@ -105,6 +108,55 @@ class ChargePrepHandoffTest {
         ClusterNavigationState.clearHost()
         assertFalse(ChargePrepMute.covers("1 Main St"))
     }
+
+    @Test
+    fun confirmedNavigation_mutesAndReturnsEarly() {
+        val focus = FakeFocus(emptyList())
+        CarNavigationFocus.setManagerForTest(focus)
+        launch(returnToOal = true)
+        shadowOf(app).nextStartedActivity
+        idle(500)
+        // OAL's own cluster guidance taking over is not the car's Maps.
+        CarNavigationFocus.onChanged(1, true)
+        idle(2_000)
+        assertNull(shadowOf(app).nextStartedActivity)
+        focus.owners = listOf(ChargePrepHandoff.MAPS_PACKAGE)
+        CarNavigationFocus.onChanged(1, true)
+        assertFalse(ChargePrepMute.covers("1 Main St"))
+        idle(ChargePrepHandoff.CONFIRMED_SETTLE_MS)
+        assertTrue(ChargePrepMute.covers("1 Main St"))
+        assertEquals(MainActivity::class.java.name, shadowOf(app).nextStartedActivity.component?.className)
+    }
+
+    @Test
+    fun unconfirmedNavigation_returnsButKeepsThePhoneAudible() {
+        CarNavigationFocus.setManagerForTest(FakeFocus(emptyList()))
+        launch(returnToOal = true)
+        shadowOf(app).nextStartedActivity
+        idle(ChargePrepHandoff.RETURN_DELAY_MS)
+        assertFalse(ChargePrepMute.covers("1 Main St"))
+        assertEquals(MainActivity::class.java.name, shadowOf(app).nextStartedActivity.component?.className)
+    }
+
+    @Test
+    fun carThatSharesNothing_stillMutesAndReturns() {
+        launch(returnToOal = true)
+        shadowOf(app).nextStartedActivity
+        idle(ChargePrepHandoff.RETURN_DELAY_MS)
+        assertTrue(ChargePrepMute.covers("1 Main St"))
+        assertEquals(MainActivity::class.java.name, shadowOf(app).nextStartedActivity.component?.className)
+    }
+
+    @Test
+    fun carNavigationEnding_restoresThePhone() {
+        ChargePrepMute.mute("1 Main St")
+        CarNavigationFocus.onChanged(2, false)
+        assertTrue(ChargePrepMute.covers("1 Main St"))
+        CarNavigationFocus.onChanged(1, false)
+        assertFalse(ChargePrepMute.covers("1 Main St"))
+    }
+
+    private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
     private fun launch(returnToOal: Boolean) {
         val intent = ChargePrepLaunchActivity.intent(app, "google.navigation:q=x", returnToOal, "1 Main St")

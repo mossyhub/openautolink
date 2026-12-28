@@ -1,5 +1,7 @@
 package com.openautolink.app.chargeprep
 
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilledTonalButton
@@ -7,19 +9,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.openautolink.app.diagnostics.DiagnosticLog
+import com.openautolink.app.navigation.VehicleEnergyForecast
 import com.openautolink.app.ui.components.OalAlertDialog
+import com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark
 import com.openautolink.app.ui.settings.SettingsToggleRow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** Button and confirmation for one phone route. Stays available for a resend until hidden for that destination. */
@@ -28,6 +40,7 @@ internal fun ChargePrepControls(
     destination: String?,
     powerKw: Int?,
     modifier: Modifier = Modifier,
+    autoSend: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -39,13 +52,18 @@ internal fun ChargePrepControls(
     val key = address.orEmpty()
     val mutedDestination by ChargePrepMute.destination.collectAsStateWithLifecycle()
     val muted = address != null && address == mutedDestination
+    val sentDestination by ChargePrepMute.sent.collectAsStateWithLifecycle()
+    val sent = address != null && address == sentDestination
     var muteOnSend by rememberSaveable { mutableStateOf(true) }
     if (handled == key && !muted) return
 
     FilledTonalButton(onClick = { open = true }, modifier = modifier.testTag("chargePrepButton")) {
         Text(if (muted) "Directions muted" else "Charge prep")
     }
-    if (!open) return
+    if (!open) {
+        autoSend()
+        return
+    }
 
     OalAlertDialog(
         modifier = Modifier.testTag("chargePrepDialog"),
@@ -62,8 +80,11 @@ internal fun ChargePrepControls(
                         "then reopen OpenAutoLink.", Modifier.padding(top = 12.dp))
                     SettingsToggleRow(
                         label = "Mute Android Auto directions",
-                        checked = if (muted) true else muteOnSend,
-                        onCheckedChange = { muteOnSend = it; if (!it) ChargePrepMute.clear() },
+                        checked = if (muted || sent) muted else muteOnSend,
+                        onCheckedChange = {
+                            muteOnSend = it
+                            if (!it) ChargePrepMute.clear() else if (sent) ChargePrepMute.mute(address)
+                        },
                         controlModifier = Modifier.testTag("chargePrepMute"),
                     ) { Text("Mute Android Auto directions") }
                     if (notFound) Text("The car couldn't find this address. Try Send route.",
@@ -103,4 +124,37 @@ internal fun ChargePrepControls(
             ) { Text("Hide for this route") }
         },
     )
+}
+
+/** Sends a fast-charger route once, while parked with projection in front. The button stays for everything else. */
+@Composable
+internal fun ChargePrepAutoSend(
+    destination: String?,
+    destinationDistanceMeters: Int?,
+    forecast: VehicleEnergyForecast?,
+    now: () -> Long = SystemClock::elapsedRealtime,
+    parked: () -> Boolean = { MicrophoneDiagnosticPark.isFreshPark() },
+) {
+    val address = destination?.takeIf { it.isNotBlank() } ?: return
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentForecast by rememberUpdatedState(forecast)
+    val currentDistance by rememberUpdatedState(destinationDistanceMeters)
+    val since = remember(address) { now() }
+    LaunchedEffect(address, lifecycleOwner) {
+        CarNavigationFocus.start(context)
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(ChargePrepAuto.SETTLE_MS)
+            while (isActive) {
+                if (ChargePrepMute.sent.value != address && parked() &&
+                    ChargePrepAuto.isFastCharger(currentForecast, currentDistance, since, now()) &&
+                    CarNavigationFocus.mapsNavigating() != true && ChargePrepAuto.claim(address, now())) {
+                    DiagnosticLog.i("chargeprep", "automatic handoff")
+                    Toast.makeText(context, "Sending route to the car's Maps for charge prep", Toast.LENGTH_LONG).show()
+                    ChargePrepHandoff.sendDirectRoute(context, address, mute = true)
+                }
+                delay(ChargePrepAuto.POLL_MS)
+            }
+        }
+    }
 }

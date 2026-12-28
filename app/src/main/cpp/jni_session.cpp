@@ -928,8 +928,11 @@ void JniSession::reportVehicleEnergyForecast(
                 int nextDistance = -1;
                 int nextArrivalWh = -1;
                 int nextTime = -1;
-                if (inner.has_energy_at_next_stop()) {
-                    const auto& next = inner.energy_at_next_stop();
+                // Newer Maps deprecates the two "next stop" fields for this ordered list.
+                const auto* firstStop = inner.stop_details_size() > 0 ? &inner.stop_details(0) : nullptr;
+                if (inner.has_energy_at_next_stop() || (firstStop && firstStop->has_expected_arrival_energy())) {
+                    const auto& next = inner.has_energy_at_next_stop()
+                        ? inner.energy_at_next_stop() : firstStop->expected_arrival_energy();
                     nextDistance = next.has_distance_meters() ? next.distance_meters() : -1;
                     nextArrivalWh = next.has_arrival_battery_energy_wh()
                         ? next.arrival_battery_energy_wh() : -1;
@@ -952,8 +955,9 @@ void JniSession::reportVehicleEnergyForecast(
                 int minimumDepartureWh = -1;
                 int maximumPowerW = -1;
                 int chargingTime = -1;
-                if (inner.has_next_charging_stop()) {
-                    const auto& charging = inner.next_charging_stop();
+                if (inner.has_next_charging_stop() || (firstStop && firstStop->has_charging_info())) {
+                    const auto& charging = inner.has_next_charging_stop()
+                        ? inner.next_charging_stop() : firstStop->charging_info();
                     minimumDepartureWh = charging.has_min_departure_energy_wh()
                         ? charging.min_departure_energy_wh() : -1;
                     maximumPowerW = charging.has_max_rated_power_watts()
