@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Settings → EV & routing → Charge prep button** (experimental, off by default) adds a button during Android Auto navigation that sends the destination to the car's own Google Maps, so cars that precondition from it can warm the battery for fast charging.
+
 ## 0.1.637 — Keep wireless CarPlay connected when guidance starts
 
 - On car hotspots, real-time music and navigation guidance now share a control port, avoiding a port limit that could disconnect CarPlay when a voice prompt starts.

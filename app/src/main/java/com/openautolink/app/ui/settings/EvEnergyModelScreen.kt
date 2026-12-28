@@ -66,6 +66,22 @@ fun EvEnergyModelTab(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        SettingsGroup {
+            Text("Fast charge prep (experimental)", style = MaterialTheme.typography.titleMedium)
+            SettingsToggleRow(
+                label = "Charge prep button",
+                checked = state.chargePrepButton,
+                onCheckedChange = { viewModel.setChargePrepButton(it) },
+                controlModifier = Modifier.testTag("chargePrepSetting"),
+            ) {
+                Text("Charge prep button", style = MaterialTheme.typography.bodyLarge)
+                Text("During Android Auto navigation, adds a button that sends your destination to the car’s own " +
+                    "Google Maps so the car can warm the battery for fast charging.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("Both maps then navigate. You can mute Android Auto’s directions when you send. End the route in the car’s Maps when you’re done.",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+        }
         SettingsGroup(Modifier.testTag("evAppleMapsStatus")) {
             Text("Apple Maps", style = MaterialTheme.typography.titleMedium)
             val settings = carPlaySettingsViewModel

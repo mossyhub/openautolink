@@ -1,5 +1,7 @@
 package com.openautolink.app.audio
 
+import com.openautolink.app.chargeprep.ChargePrepMute
+import com.openautolink.app.cluster.ClusterNavigationState
 import com.openautolink.app.transport.AudioPurpose
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +23,11 @@ import kotlinx.coroutines.flow.asStateFlow
  * Call state machine:
  *   IDLE → RINGING (alert starts) → IN_CALL (phone_call starts) → IDLE (phone_call stops)
  */
-class AudioPurposeCoordinator {
+class AudioPurposeCoordinator(
+    private val navigationMuted: () -> Boolean = {
+        ChargePrepMute.covers(ClusterNavigationState.state.value?.destination)
+    },
+) {
 
     companion object {
         /** Volume level for ducked media during nav prompts. */
@@ -104,11 +110,17 @@ class AudioPurposeCoordinator {
         val actions = mutableListOf<VolumeAction>()
 
         // Determine the highest-priority active purpose
+        val muteNavigation = navigationMuted()
         val highestPriority = activePurposes
+            .filterNot { muteNavigation && it == AudioPurpose.NAVIGATION }
             .minByOrNull { it.priority() }
 
         for (purpose in AudioPurpose.entries) {
             if (purpose !in activePurposes) continue
+            if (muteNavigation && purpose == AudioPurpose.NAVIGATION) {
+                actions.add(VolumeAction(purpose, 0f))
+                continue
+            }
 
             val duckVolume = computeTargetVolume(purpose, highestPriority)
             // Apply user volume offset on top of ducking

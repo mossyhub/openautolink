@@ -462,6 +462,7 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         // EV_DRIVING_MODE: "derived" | "manual" | "multiplier"
         val EV_TUNING_ENABLED = booleanPreferencesKey("ev_tuning_enabled")
         val EV_LEARN_EVALUATION_ENABLED = booleanPreferencesKey("ev_learn_evaluation_enabled")
+        val CHARGE_PREP_BUTTON = booleanPreferencesKey("charge_prep_button")
         val EV_DRIVING_MODE = stringPreferencesKey("ev_driving_mode")
         val EV_DRIVING_WH_PER_KM = intPreferencesKey("ev_driving_wh_per_km")
         val EV_DRIVING_MULTIPLIER_PCT = intPreferencesKey("ev_driving_multiplier_pct")
@@ -1589,6 +1590,12 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
     /** Local comparison only; never migrated from wire tuning or upload consent. */
     val evLearnEvaluationEnabled: Flow<Boolean> = dataStore.data.map { p ->
         p[EV_LEARN_EVALUATION_ENABLED] == true
+    }
+
+    val chargePrepButton: Flow<Boolean> = dataStore.data.map { it[CHARGE_PREP_BUTTON] == true }
+
+    suspend fun setChargePrepButton(enabled: Boolean) {
+        dataStore.edit { it[CHARGE_PREP_BUTTON] = enabled }
     }
 
     suspend fun setEvLearnEvaluationEnabled(enabled: Boolean) {

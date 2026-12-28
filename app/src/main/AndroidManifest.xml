@@ -216,6 +216,15 @@
             <meta-data android:name="distractionOptimized" android:value="true" />
         </activity>
 
+        <!-- Opens the phone's destination in the car's Google Maps, then finishes. -->
+        <activity
+            android:name=".chargeprep.ChargePrepLaunchActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <meta-data android:name="distractionOptimized" android:value="true" />
+        </activity>
+
         <!-- Public driver-display launch trampoline; never a launcher or center-app task. -->
         <activity
             android:name=".cluster.ClusterMapLaunchActivity"

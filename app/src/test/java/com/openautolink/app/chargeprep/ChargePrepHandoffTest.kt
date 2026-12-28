@@ -1,0 +1,114 @@
+package com.openautolink.app.chargeprep
+
+import android.app.Application
+import android.content.Intent
+import android.location.Address
+import android.net.Uri
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import com.openautolink.app.MainActivity
+import com.openautolink.app.cluster.ClusterNavigationState
+import com.openautolink.app.navigation.ChargingStationDetails
+import com.openautolink.app.navigation.VehicleEnergyForecast
+import java.time.Duration
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [32, 34], application = Application::class)
+class ChargePrepHandoffTest {
+    private val app = ApplicationProvider.getApplicationContext<Application>()
+
+    @After fun reset() = ChargePrepMute.clear()
+
+    @Test
+    fun directRoute_escapesTheAddress() {
+        assertEquals("google.navigation:q=1+A%26B+St%2C+Town",
+            ChargePrepHandoff.directRouteUri("1 A&B St, Town"))
+    }
+
+    @Test
+    fun chargingStop_carriesTypeNameCoordinatesAndKnownPower() {
+        val uri = ChargePrepHandoff.chargingStopUri("1 Main St", 36.5, -76.25, 150)
+        assertEquals("google.navigation:q=1+Main+St&waypoints=36.5%2C-76.25&waypoint_types=1" +
+            "&waypoint_names=1+Main+St&waypoint_power_outputs_kw=150", uri)
+        assertFalse(ChargePrepHandoff.chargingStopUri("1 Main St", 36.5, -76.25, null).contains("power"))
+    }
+
+    @Test
+    fun ratedPower_isAbsentUnlessThePhoneReportedIt() {
+        fun forecast(watts: Int) = VehicleEnergyForecast(
+            nextChargingStop = ChargingStationDetails(0, watts, 0), receivedAtElapsedMs = 0)
+        assertEquals(150, ChargePrepHandoff.ratedPowerKw(forecast(150_000)))
+        assertNull(ChargePrepHandoff.ratedPowerKw(forecast(-1)))
+        assertNull(ChargePrepHandoff.ratedPowerKw(null))
+    }
+
+    @Test
+    fun directRoute_opensMapsThenReturnsToOal() {
+        launch(returnToOal = true)
+        val maps = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, maps.action)
+        assertEquals(ChargePrepHandoff.MAPS_PACKAGE, maps.`package`)
+        assertEquals(Uri.parse("google.navigation:q=x"), maps.data)
+        assertNull(shadowOf(app).nextStartedActivity)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ChargePrepHandoff.RETURN_DELAY_MS))
+        assertEquals(MainActivity::class.java.name, shadowOf(app).nextStartedActivity.component?.className)
+    }
+
+    @Test
+    fun chargingStop_leavesMapsInFront() {
+        launch(returnToOal = false)
+        assertEquals(ChargePrepHandoff.MAPS_PACKAGE, shadowOf(app).nextStartedActivity.`package`)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ChargePrepHandoff.RETURN_DELAY_MS * 2))
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    fun locatedCharger_isSentWithItsCoordinates() = runBlocking {
+        val sent = ChargePrepHandoff.sendChargingStop(app, "1 Main St", 150, mute = false) {
+            Address(Locale.US).apply { latitude = 36.5; longitude = -76.25 }
+        }
+        assertTrue(sent)
+        val started = shadowOf(app).nextStartedActivity
+        assertEquals(ChargePrepHandoff.chargingStopUri("1 Main St", 36.5, -76.25, 150), started.getStringExtra("uri"))
+        assertFalse(started.getBooleanExtra("return", true))
+    }
+
+    @Test
+    fun stalledLookup_givesUpWithoutLaunching() = runTest {
+        val release = CountDownLatch(1)
+        assertFalse(ChargePrepHandoff.sendChargingStop(app, "1 Main St", null, mute = true) { release.await(); null })
+        release.countDown()
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    fun mute_coversOnlyTheSentDestinationAndEndsWithTheRoute() {
+        launch(returnToOal = false)
+        assertTrue(ChargePrepMute.covers("1 Main St"))
+        assertFalse(ChargePrepMute.covers("2 Main St"))
+        assertFalse(ChargePrepMute.covers(null))
+        ClusterNavigationState.clearHost()
+        assertFalse(ChargePrepMute.covers("1 Main St"))
+    }
+
+    private fun launch(returnToOal: Boolean) {
+        val intent = ChargePrepLaunchActivity.intent(app, "google.navigation:q=x", returnToOal, "1 Main St")
+        val activity = Robolectric.buildActivity(ChargePrepLaunchActivity::class.java, intent).create().get()
+        assertTrue(activity.isFinishing)
+    }
+}

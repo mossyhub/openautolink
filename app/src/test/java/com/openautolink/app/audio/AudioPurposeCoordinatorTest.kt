@@ -208,4 +208,19 @@ class AudioPurposeCoordinatorTest {
         val purposes = actions.map { it.purpose }.toSet()
         assertEquals(setOf(AudioPurpose.MEDIA, AudioPurpose.NAVIGATION), purposes)
     }
+
+    @Test
+    fun `muted navigation is silent and does not duck media`() {
+        var muted = true
+        val coordinator = AudioPurposeCoordinator { muted }
+        coordinator.onPurposeStarted(AudioPurpose.MEDIA)
+        val silent = coordinator.onPurposeStarted(AudioPurpose.NAVIGATION).associate { it.purpose to it.volume }
+        assertEquals(0f, silent[AudioPurpose.NAVIGATION])
+        assertEquals(1f, silent[AudioPurpose.MEDIA])
+        coordinator.onPurposeStopped(AudioPurpose.NAVIGATION)
+        muted = false
+        val audible = coordinator.onPurposeStarted(AudioPurpose.NAVIGATION).associate { it.purpose to it.volume }
+        assertEquals(1f, audible[AudioPurpose.NAVIGATION])
+        assertEquals(0.5f, audible[AudioPurpose.MEDIA])
+    }
 }

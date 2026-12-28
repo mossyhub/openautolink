@@ -65,6 +65,7 @@ import androidx.compose.ui.input.pointer.pointerInteropFilter
 
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -877,6 +878,22 @@ fun ProjectionScreen(
             onUpload = viewModel::uploadLogsNow,
             onSimulateIgnition = viewModel::simulateIgnitionCycle,
         )
+
+        val chargePrepContext = LocalContext.current
+        val chargePrepEnabled by remember(chargePrepContext) {
+            com.openautolink.app.data.AppPreferences.getInstance(chargePrepContext).chargePrepButton
+        }.collectAsStateWithLifecycle(false)
+        val energyForecast by com.openautolink.app.cluster.ClusterNavigationState.vehicleEnergyForecast
+            .collectAsStateWithLifecycle()
+        val maneuver = uiState.maneuver
+        if (chargePrepEnabled && maneuver != null && uiState.sessionState == SessionState.STREAMING &&
+            !showSettings && !showDiagnostics && !showCarPlaySafeEditor) {
+            com.openautolink.app.chargeprep.ChargePrepControls(
+                destination = maneuver.destination,
+                powerKw = com.openautolink.app.chargeprep.ChargePrepHandoff.ratedPowerKw(energyForecast),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+            )
+        }
 
         // Settings overlay — slides in from left, video keeps playing underneath
         AnimatedVisibility(
