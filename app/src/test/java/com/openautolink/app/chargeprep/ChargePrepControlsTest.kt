@@ -34,11 +34,12 @@ class ChargePrepControlsTest {
         compose.onNodeWithTag("chargePrepButton").performClick()
         compose.onNodeWithText("1 Main St").assertIsDisplayed()
         compose.onNodeWithText("Next charging stop: up to 150 kW").assertIsDisplayed()
+        compose.onNodeWithTag("chargePrepNetwork_TESLA").performClick()
         compose.onNodeWithTag("chargePrepSendRoute").assertIsDisplayed().performClick()
         compose.onNodeWithTag("chargePrepDialog").assertDoesNotExist()
         val started = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
         assertEquals(ChargePrepLaunchActivity::class.java.name, started.component?.className)
-        assertEquals("google.navigation:q=1+Main+St", started.getStringExtra("uri"))
+        assertEquals("google.navigation:q=Tesla+Supercharger+near+1+Main+St", started.getStringExtra("uri"))
         assertEquals("1 Main St", started.getStringExtra("mute"))
     }
 

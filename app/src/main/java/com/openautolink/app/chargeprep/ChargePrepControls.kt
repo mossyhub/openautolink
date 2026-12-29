@@ -2,9 +2,14 @@ package com.openautolink.app.chargeprep
 
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +51,9 @@ internal fun ChargePrepControls(
     val scope = rememberCoroutineScope()
     val address = destination?.takeIf { it.isNotBlank() }
     var handled by rememberSaveable { mutableStateOf<String?>(null) }
+    var network by remember(address) {
+        mutableStateOf(address?.let { ChargerNetwork.forAddress(context, it) } ?: ChargerNetwork.ANY)
+    }
     var open by remember(address) { mutableStateOf(false) }
     var locating by remember(address) { mutableStateOf(false) }
     var notFound by remember(address) { mutableStateOf(false) }
@@ -76,8 +84,17 @@ internal fun ChargePrepControls(
                 } else {
                     Text(address, style = MaterialTheme.typography.titleMedium)
                     powerKw?.let { Text("Next charging stop: up to $it kW", Modifier.padding(top = 4.dp)) }
-                    Text("Send route returns here after a few seconds. With Send as charger, tap Start in Maps, " +
-                        "then reopen OpenAutoLink.", Modifier.padding(top = 12.dp))
+                    Text("Charging network at this stop", Modifier.padding(top = 12.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ChargerNetwork.entries.forEach {
+                            FilterChip(selected = network == it, onClick = { network = it },
+                                label = { Text(it.label) }, modifier = Modifier.testTag("chargePrepNetwork_${it.name}"))
+                        }
+                    }
+                    Text("Send route finds the charger and returns here after a few seconds. If the car's Maps picks " +
+                        "the wrong place, try Send as charger, tap Start in Maps, then reopen OpenAutoLink.",
+                        Modifier.padding(top = 12.dp))
                     SettingsToggleRow(
                         label = "Mute Android Auto directions",
                         checked = if (muted || sent) muted else muteOnSend,
@@ -98,10 +115,11 @@ internal fun ChargePrepControls(
                     enabled = !locating,
                     modifier = Modifier.testTag("chargePrepSendCharger"),
                     onClick = {
+                        ChargerNetwork.remember(context, address, network)
                         locating = true
                         notFound = false
                         scope.launch {
-                            val sent = ChargePrepHandoff.sendChargingStop(context, address, powerKw, muteOnSend)
+                            val sent = ChargePrepHandoff.sendAsCharger(context, address, network, powerKw, muteOnSend)
                             locating = false
                             if (sent) open = false else notFound = true
                         }
@@ -111,7 +129,8 @@ internal fun ChargePrepControls(
                     enabled = !locating,
                     modifier = Modifier.testTag("chargePrepSendRoute"),
                     onClick = {
-                        ChargePrepHandoff.sendDirectRoute(context, address, muteOnSend)
+                        ChargerNetwork.remember(context, address, network)
+                        ChargePrepHandoff.sendRoute(context, address, network, muteOnSend)
                         open = false
                     },
                 ) { Text("Send route") }
@@ -151,7 +170,8 @@ internal fun ChargePrepAutoSend(
                     CarNavigationFocus.mapsNavigating() != true && ChargePrepAuto.claim(address, now())) {
                     DiagnosticLog.i("chargeprep", "automatic handoff")
                     Toast.makeText(context, "Sending route to the car's Maps for charge prep", Toast.LENGTH_LONG).show()
-                    ChargePrepHandoff.sendDirectRoute(context, address, mute = true)
+                    ChargePrepHandoff.sendRoute(context, address,
+                        ChargerNetwork.forAddress(context, address), mute = true)
                 }
                 delay(ChargePrepAuto.POLL_MS)
             }

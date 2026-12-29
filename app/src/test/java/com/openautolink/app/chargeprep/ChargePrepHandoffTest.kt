@@ -38,17 +38,25 @@ class ChargePrepHandoffTest {
     }
 
     @Test
-    fun directRoute_escapesTheAddress() {
-        assertEquals("google.navigation:q=1+A%26B+St%2C+Town",
-            ChargePrepHandoff.directRouteUri("1 A&B St, Town"))
+    fun route_searchesForAChargerRatherThanTheBareAddress() {
+        assertEquals("google.navigation:q=Tesla+Supercharger+near+1+A%26B+St%2C+Town",
+            ChargePrepHandoff.chargerSearchUri("1 A&B St, Town", ChargerNetwork.TESLA))
+        assertEquals("google.navigation:q=EV+charging+station+near+1+Main+St",
+            ChargePrepHandoff.chargerSearchUri("1 Main St", ChargerNetwork.ANY))
     }
 
     @Test
-    fun chargingStop_carriesTypeNameCoordinatesAndKnownPower() {
-        val uri = ChargePrepHandoff.chargingStopUri("1 Main St", 36.5, -76.25, 150)
-        assertEquals("google.navigation:q=1+Main+St&waypoints=36.5%2C-76.25&waypoint_types=1" +
-            "&waypoint_names=1+Main+St&waypoint_power_outputs_kw=150", uri)
-        assertFalse(ChargePrepHandoff.chargingStopUri("1 Main St", 36.5, -76.25, null).contains("power"))
+    fun charger_marksTheDestinationItself() {
+        assertEquals("google.navigation:q=36.5,-76.25&q_type=1&q_name=Tesla+Supercharger&q_power_output_kw=250",
+            ChargePrepHandoff.chargingStationUri(ChargerNetwork.TESLA, 36.5, -76.25, 250))
+        assertFalse(ChargePrepHandoff.chargingStationUri(ChargerNetwork.ANY, 36.5, -76.25, null).contains("power"))
+    }
+
+    @Test
+    fun network_isRememberedOnlyForItsAddress() {
+        ChargerNetwork.remember(app, "1 Main St", ChargerNetwork.TESLA)
+        assertEquals(ChargerNetwork.TESLA, ChargerNetwork.forAddress(app, "1 Main St"))
+        assertEquals(ChargerNetwork.ANY, ChargerNetwork.forAddress(app, "2 Main St"))
     }
 
     @Test
@@ -82,19 +90,19 @@ class ChargePrepHandoffTest {
 
     @Test
     fun locatedCharger_isSentWithItsCoordinates() = runBlocking {
-        val sent = ChargePrepHandoff.sendChargingStop(app, "1 Main St", 150, mute = false) {
+        val sent = ChargePrepHandoff.sendAsCharger(app, "1 Main St", ChargerNetwork.TESLA, 150, mute = false) {
             Address(Locale.US).apply { latitude = 36.5; longitude = -76.25 }
         }
         assertTrue(sent)
         val started = shadowOf(app).nextStartedActivity
-        assertEquals(ChargePrepHandoff.chargingStopUri("1 Main St", 36.5, -76.25, 150), started.getStringExtra("uri"))
+        assertEquals(ChargePrepHandoff.chargingStationUri(ChargerNetwork.TESLA, 36.5, -76.25, 150), started.getStringExtra("uri"))
         assertFalse(started.getBooleanExtra("return", true))
     }
 
     @Test
     fun stalledLookup_givesUpWithoutLaunching() = runTest {
         val release = CountDownLatch(1)
-        assertFalse(ChargePrepHandoff.sendChargingStop(app, "1 Main St", null, mute = true) { release.await(); null })
+        assertFalse(ChargePrepHandoff.sendAsCharger(app, "1 Main St", ChargerNetwork.TESLA, null, mute = true) { release.await(); null })
         release.countDown()
         assertNull(shadowOf(app).nextStartedActivity)
     }

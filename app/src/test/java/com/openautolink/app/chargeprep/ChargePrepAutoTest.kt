@@ -79,12 +79,23 @@ class ChargePrepAutoTest {
         parked = true
         compose.mainClock.advanceTimeBy(3_000)
         val sent = shadowOf(app).nextStartedActivity
-        assertEquals("google.navigation:q=1+Main+St", sent.getStringExtra("uri"))
+        assertEquals("google.navigation:q=EV+charging+station+near+1+Main+St", sent.getStringExtra("uri"))
         assertTrue(sent.getBooleanExtra("return", false))
         assertEquals("1 Main St", sent.getStringExtra("mute"))
         ChargePrepMute.endRoute()
         compose.mainClock.advanceTimeBy(30_000)
         assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    fun automaticSendUsesTheNetworkRememberedForTheAddress() {
+        ChargerNetwork.remember(app, "1 Main St", ChargerNetwork.TESLA)
+        compose.setContent {
+            ChargePrepAutoSend("1 Main St", 20_000, forecast(250_000), now = { 2_000 }, parked = { true })
+        }
+        compose.mainClock.advanceTimeBy(5_000)
+        assertEquals("google.navigation:q=Tesla+Supercharger+near+1+Main+St",
+            shadowOf(app).nextStartedActivity.getStringExtra("uri"))
     }
 
     @Test

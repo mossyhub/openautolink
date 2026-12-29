@@ -90,7 +90,8 @@ fun EvEnergyModelTab(
                 Text("Send automatically when parked", style = MaterialTheme.typography.bodyLarge)
                 Text("When Android Auto’s next stop is a fast charger (40 kW or more) and the car is in Park, opens the " +
                     "route in the car’s Maps, comes back, and mutes Android Auto’s directions. This replaces any route " +
-                    "already in the car’s Maps. While driving, use the button.",
+                    "already in the car’s Maps. While driving, use the button. If the car’s Maps picks the wrong " +
+                    "place, tap Charge prep and choose the network; it’s remembered for that address.",
                     style = MaterialTheme.typography.bodyMedium)
             }
         }

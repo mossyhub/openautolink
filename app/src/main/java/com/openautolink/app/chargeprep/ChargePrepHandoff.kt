@@ -18,28 +18,28 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal object ChargePrepHandoff {
     const val MAPS_PACKAGE = "com.google.android.apps.maps"
 
-    /** Must stay under Android's 10 s background-launch grace after an activity start. */
-    const val RETURN_DELAY_MS = 6_000L
+    /**
+     * Must stay under Android's 10 s background-launch grace after an activity start, yet leave time
+     * for the countdown Maps runs on its Start button.
+     */
+    const val RETURN_DELAY_MS = 8_500L
     /** Time for Maps to finish starting the route once the car says it is navigating. */
     const val CONFIRMED_SETTLE_MS = 1_500L
     private const val LOCATE_TIMEOUT_MS = 8_000L
 
-    fun directRouteUri(address: String): String {
+    /** A place search, because Maps resolves a bare address to the shop there rather than its chargers. */
+    fun chargerSearchUri(address: String, network: ChargerNetwork): String {
         require(address.isNotBlank())
-        return "google.navigation:q=${encode(address)}"
+        return "google.navigation:q=${encode("${network.searchName} near $address")}"
     }
 
-    /** Marks the destination as a charger; Maps opens this on its route overview. */
-    fun chargingStopUri(address: String, latitude: Double, longitude: Double, powerKw: Int?): String {
-        require(address.isNotBlank())
-        return buildString {
-            append("google.navigation:q=").append(encode(address))
-            append("&waypoints=").append(latitude).append("%2C").append(longitude)
-            append("&waypoint_types=1")
-            append("&waypoint_names=").append(encode(address))
-            if (powerKw != null) append("&waypoint_power_outputs_kw=").append(powerKw)
+    /** Google's documented form for a destination that is itself a charging station. */
+    fun chargingStationUri(network: ChargerNetwork, latitude: Double, longitude: Double, powerKw: Int?): String =
+        buildString {
+            append("google.navigation:q=").append(latitude).append(',').append(longitude)
+            append("&q_type=1&q_name=").append(encode(network.searchName))
+            if (powerKw != null) append("&q_power_output_kw=").append(powerKw)
         }
-    }
 
     fun ratedPowerKw(forecast: VehicleEnergyForecast?): Int? =
         forecast?.nextChargingStop?.maximumRatedPowerWatts?.takeIf { it > 0 }
@@ -52,14 +52,16 @@ internal object ChargePrepHandoff {
     fun returnIntent(context: Context): Intent = Intent(context, MainActivity::class.java).addFlags(
         Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
 
-    fun sendDirectRoute(context: Context, address: String, mute: Boolean) =
-        launch(context, directRouteUri(address), returnToOal = true, address.takeIf { mute })
-            .also { ChargePrepMute.markSent(address) }
+    fun sendRoute(context: Context, address: String, network: ChargerNetwork, mute: Boolean) {
+        launch(context, chargerSearchUri(address, network), returnToOal = true, address.takeIf { mute })
+        ChargePrepMute.markSent(address)
+    }
 
     /** Returns false when the car cannot turn the address into a location. */
-    suspend fun sendChargingStop(
+    suspend fun sendAsCharger(
         context: Context,
         address: String,
+        network: ChargerNetwork,
         powerKw: Int?,
         mute: Boolean,
         locate: (String) -> Address? = { geocode(context, it) },
@@ -71,7 +73,7 @@ internal object ChargePrepHandoff {
             DiagnosticLog.w("chargeprep", "charger address could not be located")
             return false
         }
-        launch(context, chargingStopUri(address, location.latitude, location.longitude, powerKw),
+        launch(context, chargingStationUri(network, location.latitude, location.longitude, powerKw),
             returnToOal = false, address.takeIf { mute })
         ChargePrepMute.markSent(address)
         return true
