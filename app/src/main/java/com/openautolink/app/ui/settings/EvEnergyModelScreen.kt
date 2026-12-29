@@ -75,13 +75,11 @@ fun EvEnergyModelTab(
                 controlModifier = Modifier.testTag("chargePrepSetting"),
             ) {
                 Text("Charge prep button", style = MaterialTheme.typography.bodyLarge)
-                Text("During Google Maps navigation in Android Auto, adds a button that sends your destination to the car’s own " +
-                    "Google Maps so the car can warm the battery for fast charging.",
+                Text("Sends your Android Auto Google Maps route to the car’s Google Maps to warm the battery for fast " +
+                    "charging. End the car’s route when you’re done.",
                     style = MaterialTheme.typography.bodyMedium)
-                Text("Both maps then navigate. You can mute Android Auto’s directions when you send. End the route in the car’s Maps when you’re done.",
-                    style = MaterialTheme.typography.bodyMedium)
-                Text("If the driver display is set to its Google Maps view, the car’s Maps can stop navigating without " +
-                    "telling you. The two apps draw turn arrows differently, so check which style is showing.",
+                Text("In the driver display’s Google Maps view, native Maps can stop without warning. In turn-by-turn " +
+                    "view, the style is different, so check which style is showing to tell if native Maps is still running.",
                     Modifier.testTag("chargePrepClusterWarning"), color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium)
             }
@@ -92,10 +90,8 @@ fun EvEnergyModelTab(
                 controlModifier = Modifier.testTag("chargePrepAutoSetting"),
             ) {
                 Text("Send automatically when parked", style = MaterialTheme.typography.bodyLarge)
-                Text("When Android Auto’s next stop is a fast charger (40 kW or more) and the car is in Park, opens the " +
-                    "route in the car’s Maps, comes back, and mutes Android Auto’s directions. This replaces any route " +
-                    "already in the car’s Maps. While driving, use the button. If the car’s Maps picks the wrong " +
-                    "place, tap Charge prep and choose the network; it’s remembered for that address.",
+                Text("Sends routes to fast chargers (40 kW or more) and mutes Android Auto directions. Replaces any " +
+                    "route in the car’s Maps.",
                     style = MaterialTheme.typography.bodyMedium)
             }
             if (state.chargePrepButton) SettingsToggleRow(
@@ -105,10 +101,9 @@ fun EvEnergyModelTab(
                 controlModifier = Modifier.testTag("chargePrepOtherAppsSetting"),
             ) {
                 Text("Include other map apps", style = MaterialTheme.typography.bodyLarge)
-                Text("Also shows the button in apps that don’t share a destination, such as Waze and A Better " +
-                    "Routeplanner. It opens a charger search in the car’s Maps; you pick the charger and tap Start.",
+                Text("For Waze, A Better Routeplanner and similar apps. Pick the charger yourself in the car’s Maps.",
                     style = MaterialTheme.typography.bodyMedium)
-                Text("The route, arrival time and directions may differ between your map app and the car’s Google Maps.",
+                Text("Routes and arrival times may differ. Best used with native Maps on mute and Google Maps cluster view.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
         }
