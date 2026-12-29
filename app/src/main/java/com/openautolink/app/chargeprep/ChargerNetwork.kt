@@ -15,7 +15,7 @@ internal enum class ChargerNetwork(val label: String, val searchName: String) {
         private const val FILE = "charge_prep_networks"
         private const val MAX_REMEMBERED = 50
 
-        /** Remembered per address: one network's name must never steer a route to another's site. */
+        /** Remembered per address: one network's name must never steer a route to another's site. Blank means none shared. */
         fun forAddress(context: Context, address: String): ChargerNetwork {
             val saved = prefs(context).getString(address, null)
             return entries.firstOrNull { it.name == saved } ?: ANY

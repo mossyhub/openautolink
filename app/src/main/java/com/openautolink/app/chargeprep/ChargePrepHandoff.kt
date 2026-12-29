@@ -25,6 +25,8 @@ internal object ChargePrepHandoff {
     const val RETURN_DELAY_MS = 8_500L
     /** Time for Maps to finish starting the route once the car says it is navigating. */
     const val CONFIRMED_SETTLE_MS = 1_500L
+    /** How long picking a charger by hand may take before OAL stops waiting to come back. */
+    const val BROWSE_WAIT_MS = 3 * 60_000L
     private const val LOCATE_TIMEOUT_MS = 8_000L
 
     /** A place search, because Maps resolves a bare address to the shop there rather than its chargers. */
@@ -41,6 +43,11 @@ internal object ChargePrepHandoff {
             if (powerKw != null) append("&q_power_output_kw=").append(powerKw)
         }
 
+    /** For map apps that share no destination: a charger list the driver picks from. */
+    fun browseChargersUri(network: ChargerNetwork): String =
+        if (network == ChargerNetwork.ANY) "geo:0,0?c=electric_vehicle_charging_station"
+        else "geo:0,0?q=${encode(network.searchName)}"
+
     fun ratedPowerKw(forecast: VehicleEnergyForecast?): Int? =
         forecast?.nextChargingStop?.maximumRatedPowerWatts?.takeIf { it > 0 }
             ?.let { (it / 1000.0).roundToInt() }?.takeIf { it > 0 }
@@ -55,6 +62,11 @@ internal object ChargePrepHandoff {
     fun sendRoute(context: Context, address: String, network: ChargerNetwork, mute: Boolean) {
         launch(context, chargerSearchUri(address, network), address.takeIf { mute })
         ChargePrepMute.markSent(address)
+    }
+
+    fun browseChargers(context: Context, network: ChargerNetwork) {
+        CarNavigationFocus.start(context)
+        context.startActivity(ChargePrepLaunchActivity.browseIntent(context, browseChargersUri(network)))
     }
 
     /** Returns false when the car cannot turn the address into a location. */

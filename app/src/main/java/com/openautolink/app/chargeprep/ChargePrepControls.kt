@@ -45,14 +45,17 @@ internal fun ChargePrepControls(
     destination: String?,
     powerKw: Int?,
     modifier: Modifier = Modifier,
+    includeOtherApps: Boolean = false,
     autoSend: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Google Maps shares an address; apps such as Waze and ABRP don't, and Android Auto never names the app.
     val address = destination?.takeIf { it.isNotBlank() }
+    if (address == null && !includeOtherApps) return
     var handled by rememberSaveable { mutableStateOf<String?>(null) }
     var network by remember(address) {
-        mutableStateOf(address?.let { ChargerNetwork.forAddress(context, it) } ?: ChargerNetwork.ANY)
+        mutableStateOf(ChargerNetwork.forAddress(context, address.orEmpty()))
     }
     var open by remember(address) { mutableStateOf(false) }
     var locating by remember(address) { mutableStateOf(false) }
@@ -76,22 +79,21 @@ internal fun ChargePrepControls(
     OalAlertDialog(
         modifier = Modifier.testTag("chargePrepDialog"),
         onDismissRequest = { open = false },
-        title = { Text("Send route to car Maps?") },
+        title = { Text(if (address == null) "Find charger in car Maps?" else "Send route to car Maps?") },
         text = {
             Column {
                 if (address == null) {
-                    Text("Android Auto hasn't shared a destination address for this route.")
+                    Text("This map app hasn't shared its destination, so OpenAutoLink can't send the route. Search the " +
+                        "car's Maps for chargers, pick the same one, and tap Start.")
+                    Text("Charging network", Modifier.padding(top = 12.dp))
+                    ChargerNetworkChips(network) { network = it }
+                    Text("The two apps may show different routes, arrival times and directions.",
+                        Modifier.padding(top = 12.dp))
                 } else {
                     Text(address, style = MaterialTheme.typography.titleMedium)
                     powerKw?.let { Text("Next charging stop: up to $it kW", Modifier.padding(top = 4.dp)) }
                     Text("Charging network at this stop", Modifier.padding(top = 12.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ChargerNetwork.entries.forEach {
-                            FilterChip(selected = network == it, onClick = { network = it },
-                                label = { Text(it.label) }, modifier = Modifier.testTag("chargePrepNetwork_${it.name}"))
-                        }
-                    }
+                    ChargerNetworkChips(network) { network = it }
                     Text("OpenAutoLink opens the car's Maps, then returns within about 9 seconds. If Send route picks " +
                         "the wrong place, try Send as charger and tap Start in Maps if it asks.",
                         Modifier.padding(top = 12.dp))
@@ -134,6 +136,15 @@ internal fun ChargePrepControls(
                         open = false
                     },
                 ) { Text("Send route") }
+            } else {
+                TextButton(
+                    modifier = Modifier.testTag("chargePrepBrowse"),
+                    onClick = {
+                        ChargerNetwork.remember(context, "", network)
+                        ChargePrepHandoff.browseChargers(context, network)
+                        open = false
+                    },
+                ) { Text("Find charger") }
             }
         },
         dismissButton = {
@@ -143,6 +154,16 @@ internal fun ChargePrepControls(
             ) { Text("Hide for this route") }
         },
     )
+}
+
+@Composable
+private fun ChargerNetworkChips(selected: ChargerNetwork, onSelect: (ChargerNetwork) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChargerNetwork.entries.forEach {
+            FilterChip(selected = selected == it, onClick = { onSelect(it) },
+                label = { Text(it.label) }, modifier = Modifier.testTag("chargePrepNetwork_${it.name}"))
+        }
+    }
 }
 
 /** Sends a fast-charger route once, while parked with projection in front. The button stays for everything else. */

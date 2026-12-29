@@ -157,6 +157,21 @@ class ChargePrepHandoffTest {
         assertFalse(ChargePrepMute.covers("1 Main St"))
     }
 
+    @Test
+    fun browsing_waitsForTheDriverInsteadOfReturningOnATimer() {
+        assertEquals("geo:0,0?c=electric_vehicle_charging_station",
+            ChargePrepHandoff.browseChargersUri(ChargerNetwork.ANY))
+        CarNavigationFocus.setManagerForTest(FakeFocus(listOf(ChargePrepHandoff.MAPS_PACKAGE)))
+        Robolectric.buildActivity(ChargePrepLaunchActivity::class.java,
+            ChargePrepLaunchActivity.browseIntent(app, "geo:0,0?q=x")).create()
+        assertEquals(Uri.parse("geo:0,0?q=x"), shadowOf(app).nextStartedActivity.data)
+        idle(60_000)
+        assertNull(shadowOf(app).nextStartedActivity)
+        CarNavigationFocus.onChanged(1, true)
+        idle(ChargePrepHandoff.CONFIRMED_SETTLE_MS)
+        assertEquals(MainActivity::class.java.name, shadowOf(app).nextStartedActivity.component?.className)
+    }
+
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
     private fun launch() {

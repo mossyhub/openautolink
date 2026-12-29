@@ -29,12 +29,28 @@ class ChargePrepLaunchActivity : Activity() {
             "error=${opened.exceptionOrNull()?.javaClass?.simpleName}")
         if (opened.isFailure) {
             Toast.makeText(this, "The car's Google Maps couldn't open this route", Toast.LENGTH_LONG).show()
+        } else if (intent.getBooleanExtra(EXTRA_BROWSE, false)) {
+            Toast.makeText(this, "Pick your charger and tap Start. Reopen OpenAutoLink if it doesn't come back.",
+                Toast.LENGTH_LONG).show()
+            returnAfterBrowsing(applicationContext, focusMark)
         } else {
             if (intent.getBooleanExtra(EXTRA_START_PROMPT, false)) {
                 Toast.makeText(this, "Tap Start if Maps asks. Returning to OpenAutoLink in about 8 seconds.",
                     Toast.LENGTH_LONG).show()
             }
             returnWhenNavigating(applicationContext, focusMark, intent.getStringExtra(EXTRA_MUTE))
+        }
+    }
+
+    /** Never interrupts the driver's choice. Android may refuse this late return, so it is only an attempt. */
+    private fun returnAfterBrowsing(app: Context, focusMark: Long) {
+        CoroutineScope(Dispatchers.Main).launch {
+            withTimeoutOrNull(ChargePrepHandoff.BROWSE_WAIT_MS) {
+                CarNavigationFocus.awaitMapsAfter(focusMark)
+            } ?: return@launch
+            delay(ChargePrepHandoff.CONFIRMED_SETTLE_MS)
+            val requested = runCatching { app.startActivity(ChargePrepHandoff.returnIntent(app)) }
+            DiagnosticLog.i("chargeprep", "return after browsing requested=${requested.isSuccess}")
         }
     }
 
@@ -65,6 +81,10 @@ class ChargePrepLaunchActivity : Activity() {
         private const val EXTRA_URI = "uri"
         private const val EXTRA_START_PROMPT = "start_prompt"
         private const val EXTRA_MUTE = "mute"
+        private const val EXTRA_BROWSE = "browse"
+
+        internal fun browseIntent(context: Context, uri: String): Intent =
+            intent(context, uri, muteDestination = null, startPrompt = false).putExtra(EXTRA_BROWSE, true)
 
         internal fun intent(context: Context, uri: String, muteDestination: String?, startPrompt: Boolean): Intent =
             Intent(context, ChargePrepLaunchActivity::class.java)

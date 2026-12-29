@@ -75,10 +75,14 @@ fun EvEnergyModelTab(
                 controlModifier = Modifier.testTag("chargePrepSetting"),
             ) {
                 Text("Charge prep button", style = MaterialTheme.typography.bodyLarge)
-                Text("During Android Auto navigation, adds a button that sends your destination to the car’s own " +
+                Text("During Google Maps navigation in Android Auto, adds a button that sends your destination to the car’s own " +
                     "Google Maps so the car can warm the battery for fast charging.",
                     style = MaterialTheme.typography.bodyMedium)
                 Text("Both maps then navigate. You can mute Android Auto’s directions when you send. End the route in the car’s Maps when you’re done.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("If the driver display is set to its Google Maps view, the car’s Maps can stop navigating without " +
+                    "telling you. The two apps draw turn arrows differently, so check which style is showing.",
+                    Modifier.testTag("chargePrepClusterWarning"), color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium)
             }
             if (state.chargePrepButton) SettingsToggleRow(
@@ -93,6 +97,19 @@ fun EvEnergyModelTab(
                     "already in the car’s Maps. While driving, use the button. If the car’s Maps picks the wrong " +
                     "place, tap Charge prep and choose the network; it’s remembered for that address.",
                     style = MaterialTheme.typography.bodyMedium)
+            }
+            if (state.chargePrepButton) SettingsToggleRow(
+                label = "Include other map apps",
+                checked = state.chargePrepOtherApps,
+                onCheckedChange = { viewModel.setChargePrepOtherApps(it) },
+                controlModifier = Modifier.testTag("chargePrepOtherAppsSetting"),
+            ) {
+                Text("Include other map apps", style = MaterialTheme.typography.bodyLarge)
+                Text("Also shows the button in apps that don’t share a destination, such as Waze and A Better " +
+                    "Routeplanner. It opens a charger search in the car’s Maps; you pick the charger and tap Start.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("The route, arrival time and directions may differ between your map app and the car’s Google Maps.",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
         }
         SettingsGroup(Modifier.testTag("evAppleMapsStatus")) {

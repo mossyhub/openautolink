@@ -55,11 +55,26 @@ class ChargePrepControlsTest {
     }
 
     @Test
-    fun missingAddress_offersNothingToSend() {
-        compose.setContent { ChargePrepControls(null, null) }
+    fun appWithoutAnAddress_showsNoButtonUnlessIncluded() {
+        var include by mutableStateOf(false)
+        compose.setContent { ChargePrepControls(null, null, includeOtherApps = include) }
+        compose.onNodeWithTag("chargePrepButton").assertDoesNotExist()
+        include = true
+        compose.onNodeWithTag("chargePrepButton").assertIsDisplayed()
+    }
+
+    @Test
+    fun includedApp_searchesForTheChosenNetworkInsteadOfSendingARoute() {
+        compose.setContent { ChargePrepControls(null, null, includeOtherApps = true) }
         compose.onNodeWithTag("chargePrepButton").performClick()
         compose.onNodeWithTag("chargePrepSendRoute").assertDoesNotExist()
         compose.onNodeWithTag("chargePrepSendCharger").assertDoesNotExist()
+        compose.onNodeWithTag("chargePrepNetwork_EVGO").performClick()
+        compose.onNodeWithTag("chargePrepBrowse").performClick()
+        compose.onNodeWithTag("chargePrepDialog").assertDoesNotExist()
+        val started = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
+        assertEquals("geo:0,0?q=EVgo+Charging+Station", started.getStringExtra("uri"))
+        assertTrue(started.getBooleanExtra("browse", false))
     }
 
     @Test
