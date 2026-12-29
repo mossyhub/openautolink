@@ -80,7 +80,7 @@ class ChargePrepAutoTest {
         compose.mainClock.advanceTimeBy(3_000)
         val sent = shadowOf(app).nextStartedActivity
         assertEquals("google.navigation:q=EV+charging+station+near+1+Main+St", sent.getStringExtra("uri"))
-        assertTrue(sent.getBooleanExtra("return", false))
+        assertFalse(sent.getBooleanExtra("start_prompt", true))
         assertEquals("1 Main St", sent.getStringExtra("mute"))
         ChargePrepMute.endRoute()
         compose.mainClock.advanceTimeBy(30_000)

@@ -17,24 +17,24 @@ class ChargePrepLaunchActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val uri = intent.getStringExtra(EXTRA_URI)
-        if (savedInstanceState == null && uri != null) openMaps(uri, intent.getBooleanExtra(EXTRA_RETURN, false))
+        if (savedInstanceState == null && uri != null) openMaps(uri)
         finish()
     }
 
-    private fun openMaps(uri: String, returnToOal: Boolean) {
+    private fun openMaps(uri: String) {
         val focusMark = CarNavigationFocus.mark()
         val opened = runCatching { startActivity(ChargePrepHandoff.mapsIntent(uri)) }
         // The route holds the driver's destination, so only the outcome is logged.
-        DiagnosticLog.i("chargeprep", "maps handoff opened=${opened.isSuccess} return=$returnToOal " +
+        DiagnosticLog.i("chargeprep", "maps handoff opened=${opened.isSuccess} " +
             "error=${opened.exceptionOrNull()?.javaClass?.simpleName}")
-        val mute = intent.getStringExtra(EXTRA_MUTE)
         if (opened.isFailure) {
             Toast.makeText(this, "The car's Google Maps couldn't open this route", Toast.LENGTH_LONG).show()
-        } else if (returnToOal) {
-            returnWhenNavigating(applicationContext, focusMark, mute)
         } else {
-            // The driver still has to tap Start in Maps, so there is nothing to wait for here.
-            mute?.let(ChargePrepMute::mute)
+            if (intent.getBooleanExtra(EXTRA_START_PROMPT, false)) {
+                Toast.makeText(this, "Tap Start if Maps asks. Returning to OpenAutoLink in about 8 seconds.",
+                    Toast.LENGTH_LONG).show()
+            }
+            returnWhenNavigating(applicationContext, focusMark, intent.getStringExtra(EXTRA_MUTE))
         }
     }
 
@@ -48,11 +48,12 @@ class ChargePrepLaunchActivity : Activity() {
             delay(ChargePrepHandoff.CONFIRMED_SETTLE_MS)
             val watching = CarNavigationFocus.available
             val confirmed = signalled || CarNavigationFocus.mapsNavigating() == true
-            if (mute != null) {
-                // Without confirmation the phone may be the only one giving directions.
-                if (confirmed || !watching) ChargePrepMute.mute(mute)
-                else Toast.makeText(app, "Couldn't confirm the car's Maps is navigating. Android Auto directions stay on.",
-                    Toast.LENGTH_LONG).show()
+            if (confirmed || !watching) {
+                mute?.let(ChargePrepMute::mute)
+            } else {
+                // The phone may be the only one giving directions, so it stays audible.
+                Toast.makeText(app, "Couldn't confirm the car's Maps started the route. Open Maps and check it. " +
+                    "Android Auto directions stay on.", Toast.LENGTH_LONG).show()
             }
             val returned = runCatching { app.startActivity(ChargePrepHandoff.returnIntent(app)) }
             DiagnosticLog.i("chargeprep",
@@ -62,14 +63,14 @@ class ChargePrepLaunchActivity : Activity() {
 
     companion object {
         private const val EXTRA_URI = "uri"
-        private const val EXTRA_RETURN = "return"
+        private const val EXTRA_START_PROMPT = "start_prompt"
         private const val EXTRA_MUTE = "mute"
 
-        internal fun intent(context: Context, uri: String, returnToOal: Boolean, muteDestination: String?): Intent =
+        internal fun intent(context: Context, uri: String, muteDestination: String?, startPrompt: Boolean): Intent =
             Intent(context, ChargePrepLaunchActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(EXTRA_URI, uri)
-                .putExtra(EXTRA_RETURN, returnToOal)
+                .putExtra(EXTRA_START_PROMPT, startPrompt)
                 .putExtra(EXTRA_MUTE, muteDestination)
     }
 }

@@ -53,7 +53,7 @@ internal object ChargePrepHandoff {
         Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
 
     fun sendRoute(context: Context, address: String, network: ChargerNetwork, mute: Boolean) {
-        launch(context, chargerSearchUri(address, network), returnToOal = true, address.takeIf { mute })
+        launch(context, chargerSearchUri(address, network), address.takeIf { mute })
         ChargePrepMute.markSent(address)
     }
 
@@ -74,7 +74,7 @@ internal object ChargePrepHandoff {
             return false
         }
         launch(context, chargingStationUri(network, location.latitude, location.longitude, powerKw),
-            returnToOal = false, address.takeIf { mute })
+            address.takeIf { mute }, startPrompt = true)
         ChargePrepMute.markSent(address)
         return true
     }
@@ -83,9 +83,9 @@ internal object ChargePrepHandoff {
     private fun geocode(context: Context, address: String): Address? =
         Geocoder(context).getFromLocationName(address, 1)?.firstOrNull()
 
-    private fun launch(context: Context, uri: String, returnToOal: Boolean, muteDestination: String?) {
+    private fun launch(context: Context, uri: String, muteDestination: String?, startPrompt: Boolean = false) {
         CarNavigationFocus.start(context)
-        context.startActivity(ChargePrepLaunchActivity.intent(context, uri, returnToOal, muteDestination))
+        context.startActivity(ChargePrepLaunchActivity.intent(context, uri, muteDestination, startPrompt))
     }
 
     private fun encode(value: String): String = Uri.encode(value).replace("%20", "+")

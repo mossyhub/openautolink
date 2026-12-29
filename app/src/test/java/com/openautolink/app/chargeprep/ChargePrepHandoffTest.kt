@@ -70,7 +70,7 @@ class ChargePrepHandoffTest {
 
     @Test
     fun directRoute_opensMapsThenReturnsToOal() {
-        launch(returnToOal = true)
+        launch()
         val maps = shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, maps.action)
         assertEquals(ChargePrepHandoff.MAPS_PACKAGE, maps.`package`)
@@ -81,14 +81,6 @@ class ChargePrepHandoffTest {
     }
 
     @Test
-    fun chargingStop_leavesMapsInFront() {
-        launch(returnToOal = false)
-        assertEquals(ChargePrepHandoff.MAPS_PACKAGE, shadowOf(app).nextStartedActivity.`package`)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ChargePrepHandoff.RETURN_DELAY_MS * 2))
-        assertNull(shadowOf(app).nextStartedActivity)
-    }
-
-    @Test
     fun locatedCharger_isSentWithItsCoordinates() = runBlocking {
         val sent = ChargePrepHandoff.sendAsCharger(app, "1 Main St", ChargerNetwork.TESLA, 150, mute = false) {
             Address(Locale.US).apply { latitude = 36.5; longitude = -76.25 }
@@ -96,7 +88,7 @@ class ChargePrepHandoffTest {
         assertTrue(sent)
         val started = shadowOf(app).nextStartedActivity
         assertEquals(ChargePrepHandoff.chargingStationUri(ChargerNetwork.TESLA, 36.5, -76.25, 150), started.getStringExtra("uri"))
-        assertFalse(started.getBooleanExtra("return", true))
+        assertTrue(started.getBooleanExtra("start_prompt", false))
     }
 
     @Test
@@ -109,7 +101,8 @@ class ChargePrepHandoffTest {
 
     @Test
     fun mute_coversOnlyTheSentDestinationAndEndsWithTheRoute() {
-        launch(returnToOal = false)
+        launch()
+        idle(ChargePrepHandoff.RETURN_DELAY_MS)
         assertTrue(ChargePrepMute.covers("1 Main St"))
         assertFalse(ChargePrepMute.covers("2 Main St"))
         assertFalse(ChargePrepMute.covers(null))
@@ -121,7 +114,7 @@ class ChargePrepHandoffTest {
     fun confirmedNavigation_mutesAndReturnsEarly() {
         val focus = FakeFocus(emptyList())
         CarNavigationFocus.setManagerForTest(focus)
-        launch(returnToOal = true)
+        launch()
         shadowOf(app).nextStartedActivity
         idle(500)
         // OAL's own cluster guidance taking over is not the car's Maps.
@@ -139,7 +132,7 @@ class ChargePrepHandoffTest {
     @Test
     fun unconfirmedNavigation_returnsButKeepsThePhoneAudible() {
         CarNavigationFocus.setManagerForTest(FakeFocus(emptyList()))
-        launch(returnToOal = true)
+        launch()
         shadowOf(app).nextStartedActivity
         idle(ChargePrepHandoff.RETURN_DELAY_MS)
         assertFalse(ChargePrepMute.covers("1 Main St"))
@@ -148,7 +141,7 @@ class ChargePrepHandoffTest {
 
     @Test
     fun carThatSharesNothing_stillMutesAndReturns() {
-        launch(returnToOal = true)
+        launch()
         shadowOf(app).nextStartedActivity
         idle(ChargePrepHandoff.RETURN_DELAY_MS)
         assertTrue(ChargePrepMute.covers("1 Main St"))
@@ -166,8 +159,8 @@ class ChargePrepHandoffTest {
 
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
-    private fun launch(returnToOal: Boolean) {
-        val intent = ChargePrepLaunchActivity.intent(app, "google.navigation:q=x", returnToOal, "1 Main St")
+    private fun launch() {
+        val intent = ChargePrepLaunchActivity.intent(app, "google.navigation:q=x", "1 Main St", startPrompt = true)
         val activity = Robolectric.buildActivity(ChargePrepLaunchActivity::class.java, intent).create().get()
         assertTrue(activity.isFinishing)
     }

@@ -92,8 +92,8 @@ internal fun ChargePrepControls(
                                 label = { Text(it.label) }, modifier = Modifier.testTag("chargePrepNetwork_${it.name}"))
                         }
                     }
-                    Text("Send route finds the charger and returns here after a few seconds. If the car's Maps picks " +
-                        "the wrong place, try Send as charger, tap Start in Maps, then reopen OpenAutoLink.",
+                    Text("OpenAutoLink opens the car's Maps, then returns within about 9 seconds. If Send route picks " +
+                        "the wrong place, try Send as charger and tap Start in Maps if it asks.",
                         Modifier.padding(top = 12.dp))
                     SettingsToggleRow(
                         label = "Mute Android Auto directions",
