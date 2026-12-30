@@ -20,7 +20,7 @@ class CarPlayHotspotSocketTest {
     @Test fun timingFallsThroughToAnOwnedUdpPortAndUnplannedTimingDoesNotUseIt() {
         DatagramSocket(InetSocketAddress(local, 0)).use { unrelated ->
             val next = udpPorts(1).single()
-            val binding = plannedBinding(ReceiverPorts(local, 7000, listOf(5000), listOf(unrelated.localPort, next)))
+            val binding = plannedBinding(sharedTestPorts(local, listOf(5000), listOf(unrelated.localPort, next)))
             NtpClock(socketBinding = binding).use { planned ->
                 assertEquals(next, planned.listen())
                 NtpClock(socketBinding = CarPlaySocketBinding(local, peer)).use { unplanned ->
@@ -33,7 +33,7 @@ class CarPlayHotspotSocketTest {
     @Test fun tunnelAdvertisesTheFirstBoundAuxiliaryTcpPortWithoutInheritingOtherPlans() {
         ServerSocket(0, 2, local).use { unrelated ->
             val next = tcpPorts(1).single()
-            val binding = plannedBinding(ReceiverPorts(local, 7000, listOf(unrelated.localPort, next), listOf(5020)))
+            val binding = plannedBinding(sharedTestPorts(local, listOf(unrelated.localPort, next), listOf(5020)))
             IapTunnel(ByteArray(32), socketBinding = binding).use { planned ->
                 val advertised = planned.listen(object : IapTunnel.Listener {})
                 assertEquals(next, advertised)

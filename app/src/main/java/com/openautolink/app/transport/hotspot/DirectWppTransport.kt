@@ -1,6 +1,7 @@
 package com.openautolink.app.transport.hotspot
 
 import com.openautolink.app.diagnostics.OalLog
+import com.openautolink.app.data.WirelessPortSettings
 import com.openautolink.app.transport.WppInterfacePolicy
 import com.openautolink.app.transport.bluetooth.DirectWppOffer
 import com.openautolink.app.transport.bluetooth.DirectWppWindow
@@ -29,7 +30,7 @@ internal class DirectWppTransport(
     private val newListener: () -> ServerSocket = ::ServerSocket,
     private val accepted: (Socket, () -> Boolean) -> Boolean,
 ) {
-    private class Epoch {
+    private class Epoch(val ports: WirelessPortSettings) {
         val ready = CompletableDeferred<Boolean>()
         @Volatile var bound = false
     }
@@ -52,8 +53,8 @@ internal class DirectWppTransport(
     @Volatile private var attempt: Attempt? = null
     private var lastPort = 0
 
-    fun start(onBound: () -> Unit = {}) {
-        val next = Epoch()
+    fun start(ports: WirelessPortSettings = WirelessPortSettings(), onBound: () -> Unit = {}) {
+        val next = Epoch(ports)
         synchronized(lock) {
             retireLocked()
             epoch = next
@@ -88,9 +89,9 @@ internal class DirectWppTransport(
         val capturedEpoch = epoch ?: return null
         if (!capturedEpoch.bound || !scope.isActive || !permitted() || !peerCurrent() || attempt?.committed == true) return null
         val link = link() ?: return null
-        val fixedHotspot = link.name == "ap_br_swlan0"
+        val candidates = capturedEpoch.ports.wppTcp(link.name)
         val reservation = try {
-            if (fixedHotspot) reserveHotspotPort(link) ?: run {
+            if (candidates != null) reserveHotspotPort(link, candidates) ?: run {
                 OalLog.i("DirectWpp", "WPP_HOTSPOT_PORT_UNAVAILABLE reason=busy-or-retry-held")
                 return null
             } else {
@@ -108,6 +109,8 @@ internal class DirectWppTransport(
         }) { address ->
             address != link.address && WppInterfacePolicy.isPeerOnSelectedSubnet(link.address, address, link.prefixLength)
         }
+        val skipped = candidates?.indexOf(reservation.localPort) ?: 0
+        OalLog.i("DirectWpp", "WPP_PORT_RESERVED role=wpp transport=tcp port=${reservation.localPort} skipped=$skipped")
         val next = Attempt(reservation, window)
         currentAttempt[0] = next
         attempt?.close()
@@ -126,16 +129,16 @@ internal class DirectWppTransport(
                 if (!next.committed) retireAttemptLocked(next)
             }
         }
-        DirectWppOffer(next.endpoint, window::canOffer) { open(next, fixedHotspot) }
+        DirectWppOffer(next.endpoint, window::canOffer) { open(next, candidates != null) }
     }
 
     private fun link(): WppInterfacePolicy.InterfaceIpv4? = network()?.takeIf { it.prefixLength in 1..30 }
 
-    private fun reserveHotspotPort(link: WppInterfacePolicy.InterfaceIpv4): Socket? = synchronized(hotspotPortLock) {
+    private fun reserveHotspotPort(link: WppInterfacePolicy.InterfaceIpv4, candidates: List<Int>): Socket? = synchronized(hotspotPortLock) {
         val time = now()
         hotspotPortHolds.entries.removeAll { it.value <= time }
         if (hotspotPortHolds.size >= 64) return null
-        for (port in HOTSPOT_TCP_PORTS) {
+        for (port in candidates) {
             val key = link.address to port
             if (key in hotspotPortHolds) continue
             val reservation = try { reserve(link, port) } catch (_: BindException) { continue }
@@ -173,6 +176,7 @@ internal class DirectWppTransport(
             candidate.reservation.close()
             val listener = listen(candidate.endpoint, fixedHotspot)
             candidate.listener = listener
+            OalLog.i("DirectWpp", "WPP_PORT_BOUND role=wpp transport=tcp port=${listener.localPort}")
             if (candidate.window.canOffer()) opened = candidate.listenerReady.complete(listener)
             opened
         } catch (_: IOException) {
@@ -266,8 +270,6 @@ internal class DirectWppTransport(
 
     private companion object {
         const val POLL_MS = 250
-        // Blazer IPv4 app-bindable TCP ports reported in OAL PR #245; exact GM AP only.
-        val HOTSPOT_TCP_PORTS = listOf(7000, 5000, 5001, 6030, 6031, 1935, 30514, 30515)
         val hotspotPortLock = Any()
         val hotspotPortHolds = mutableMapOf<Pair<String, Int>, Long>()
     }

@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.openautolink.app.carplay.CARPLAY_IAP2_PHONE_UUID
 import com.openautolink.app.data.AppPreferences
+import com.openautolink.app.data.WirelessPortSettings
 import com.openautolink.app.data.PhoneProjectionMode
 import com.openautolink.app.data.EvReceiverField
 import com.openautolink.app.data.ClusterOutputPreferences
@@ -439,6 +440,10 @@ class SettingsViewModel @JvmOverloads constructor(
             receipt.event("blocked", "failed", "loaded=${_clusterLoaded.value} busy=$settingsEditsBlocked")
             return@withContext false
         }
+        wirelessPortsEdit.value?.validationError()?.let {
+            _carPlayApplyError.value = it
+            return@withContext false
+        }
         if (!stageSecondaryPresentationForSave()) return@withContext false
         _clusterSaving.value = true
         var stage = "carplay"
@@ -501,6 +506,17 @@ class SettingsViewModel @JvmOverloads constructor(
     }
 
     // Shared, memory-only next-session draft. Reading it never starts either protocol.
+    private val wirelessPortsEdit = MutableStateFlow<WirelessPortSettings?>(null)
+    internal val wirelessPorts = combine(preferences.wirelessPorts, wirelessPortsEdit) { saved, edit ->
+        edit ?: saved
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    internal fun updateWirelessPorts(change: (WirelessPortSettings) -> WirelessPortSettings) {
+        if (settingsEditsBlocked) return
+        val draft = wirelessPortsEdit.value ?: wirelessPorts.value ?: return
+        wirelessPortsEdit.value = change(draft)
+    }
+
     private val phoneProjectionModeEdit = MutableStateFlow<PhoneProjectionMode?>(null)
     private val askAtStartupEdit = MutableStateFlow<Boolean?>(null)
     internal fun updateAskAtStartup(value: Boolean) {
@@ -714,7 +730,8 @@ class SettingsViewModel @JvmOverloads constructor(
         val aaTransport = directTransportEdit.value
         val carPlay = carPlayConnectionEdit.value
         val ask = askAtStartupEdit.value
-        if (phones == null && wired == null && aaTransport == null && ask == null && carPlay.isEmpty) return true
+        val ports = wirelessPortsEdit.value
+        if (ports == null && phones == null && wired == null && aaTransport == null && ask == null && carPlay.isEmpty) return true
 
         // A cancelled prerequisite never enters this last stage. Once admitted, finish the
         // atomic write, process-policy publication and draft acknowledgement together.
@@ -724,6 +741,7 @@ class SettingsViewModel @JvmOverloads constructor(
             val changed = try {
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
                     preferences.saveProjectionAdmission(
+                        ports = ports,
                         androidAuto = phones?.androidAuto, wired = wired, directTransport = aaTransport, askAtStartup = ask,
                         transformCarPlay = { saved ->
                             val next = carPlay.applyTo(saved)
@@ -744,6 +762,7 @@ class SettingsViewModel @JvmOverloads constructor(
                 return@withContext false
             }
             wiredOnlyChangedBySave = wiredOnlyChangedBySave || changed
+            wirelessPortsEdit.value = null
             phoneProjectionModeEdit.value = null
             askAtStartupEdit.value = null
             wiredOnlyEdit.value = null

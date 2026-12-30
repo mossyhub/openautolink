@@ -777,6 +777,14 @@ private fun AdvancedConnectionSettings(
     Text("Advanced connection settings", style = MaterialTheme.typography.headlineSmall,
         modifier = Modifier.testTag("connectionAdvancedPage").semantics { heading() })
     SettingsHelp("Use these settings for recovery or a custom network. Save changes to apply connection edits.")
+    val ports by viewModel.wirelessPorts.collectAsStateWithLifecycle()
+    if (aaWireless || (carPlayWireless && !carPlay.sharedWifiOverride) ||
+        ports?.validationError() != null) {
+        ports?.let {
+            WirelessPortSettingsGroup(it, enabled = !saving, update = viewModel::updateWirelessPorts)
+            HorizontalDivider()
+        }
+    }
     if (protocol.androidAuto) AndroidAutoAdvancedSettings(viewModel, uiState, aaWireless, saving)
     if (protocol.carPlay && loaded) {
         if (protocol.androidAuto) HorizontalDivider()

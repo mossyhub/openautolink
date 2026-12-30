@@ -9,7 +9,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.util.Collections
 
-internal enum class ReceiverPortRole(val label: String, val transport: String) {
+enum class ReceiverPortRole(val label: String, val transport: String) {
     CONTROL("control", "tcp"), EVENT("event", "tcp"), SCREEN("screen", "tcp"), TUNNEL("tunnel", "tcp"),
     BUFFERED_AUDIO("buffered-audio", "tcp"),
     TIMING("timing", "udp"), KEEPALIVE("keepalive", "udp"), AUDIO_DATA("audio-data", "udp"), AUDIO_CONTROL("audio-control", "udp"),
@@ -20,27 +20,34 @@ class ReceiverPortBindException internal constructor(
     internal val role: ReceiverPortRole,
     ports: List<Int>,
     cause: BindException,
-) : BindException("No CarPlay hotspot ${role.label} ${role.transport} port could be bound (${ports.joinToString()})") {
+) : BindException("No CarPlay hotspot ${role.label} ${role.transport} port could be bound (${ports.joinToString(limit = 16)})") {
     init { initCause(cause) }
-    val diagnostic = "CarPlay network stage=hotspot-port-unavailable role=${role.label} transport=${role.transport} candidates=${ports.joinToString(",")}"
+    val diagnostic = "CarPlay network stage=hotspot-port-unavailable role=${role.label} transport=${role.transport} candidates=${ports.joinToString(",", limit = 16)}"
 }
 
 /** One immutable port plan for one selected wireless receiver. No plan means the caller's legacy bind. */
-class ReceiverPorts(val local: InetAddress, val control: Int, tcp: List<Int>, udp: List<Int>) {
-    val tcp: List<Int> = Collections.unmodifiableList(tcp.toList())
-    val udp: List<Int> = Collections.unmodifiableList(udp.toList())
+class ReceiverPorts(
+    val local: InetAddress,
+    configurations: Map<ReceiverPortRole, List<Int>>,
+    private val report: (String) -> Unit = {},
+) {
+    private val byRole = ReceiverPortRole.entries.associateWith { role ->
+        val ports = configurations.getValue(role).toList()
+        require(ports == listOf(0) || (ports.isNotEmpty() && ports.all { it in 1024..65535 } &&
+            ports.distinct().size == ports.size)) { "Invalid ${role.label} ports" }
+        Collections.unmodifiableList(ports)
+    }
+
     init {
         require(!local.isAnyLocalAddress && !local.isMulticastAddress) { "A scoped unicast bind address is required" }
-        require(control in 1024..65535 && control !in this.tcp)
-        require(listOf(this.tcp, this.udp).all { ports ->
-            ports.isNotEmpty() && ports.size <= 16 && ports.all { it in 1024..65535 } && ports.distinct().size == ports.size
-        })
     }
+
+    operator fun get(role: ReceiverPortRole): List<Int> = byRole.getValue(role)
 
     internal fun openTcp(role: ReceiverPortRole, backlog: Int): ServerSocket {
         require(role.transport == "tcp")
-        val candidates = if (role == ReceiverPortRole.CONTROL) listOf(control) else tcp
-        return bind(role, candidates, ::ServerSocket) { socket, endpoint ->
+        // The control listener stays open, so subsequent roles skip its actual port.
+        return bind(role, ::ServerSocket) { socket, endpoint ->
             // Allow an exact listener restart after its own accepted connections reach TIME_WAIT.
             // Not SO_REUSEPORT: an existing listener still prevents the exact bind.
             socket.reuseAddress = true
@@ -50,20 +57,29 @@ class ReceiverPorts(val local: InetAddress, val control: Int, tcp: List<Int>, ud
 
     internal fun openUdp(role: ReceiverPortRole): DatagramSocket {
         require(role.transport == "udp")
-        return bind(role, udp, { DatagramSocket(null) }) { socket, endpoint ->
+        return bind(role, { DatagramSocket(null) }) { socket, endpoint ->
             socket.reuseAddress = false
             socket.bind(endpoint)
         }
     }
 
-    private inline fun <T : Closeable> bind(role: ReceiverPortRole, candidates: List<Int>,
+    private inline fun <T : Closeable> bind(role: ReceiverPortRole,
         create: () -> T, bind: (T, InetSocketAddress) -> Unit): T {
         var last: BindException? = null
-        for (port in candidates) {
+        val candidates = this[role]
+        for ((index, port) in candidates.withIndex()) {
             // This is the actual socket returned to its owner, never a check-then-bind probe.
             val socket = create()
             try {
                 bind(socket, InetSocketAddress(local, port))
+                val actual = when (socket) {
+                    is ServerSocket -> socket.localPort
+                    is DatagramSocket -> socket.localPort
+                    else -> port
+                }
+                runCatching {
+                    report("CarPlay network stage=port-bound role=${role.label} transport=${role.transport} port=$actual skipped=$index")
+                }
                 return socket
             } catch (failure: Exception) {
                 runCatching { socket.close() }

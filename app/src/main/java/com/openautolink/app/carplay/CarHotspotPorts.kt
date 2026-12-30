@@ -2,6 +2,7 @@
 package com.openautolink.app.carplay
 
 import com.openautolink.carplaylab.network.ReceiverPorts
+import com.openautolink.app.data.WirelessPortSettings
 import java.net.Inet4Address
 import java.net.InetAddress
 
@@ -14,13 +15,12 @@ internal object CarHotspotPorts {
         else -> "ipv4"
     }
 
-    fun plan(local: InetAddress, sharedWifi: Boolean): ReceiverPorts? {
+    fun plan(local: InetAddress, sharedWifi: Boolean, settings: WirelessPortSettings = WirelessPortSettings(),
+        report: (String) -> Unit = {}): ReceiverPorts? {
         if (sharedWifi) return null
         // PR #245 reports reachable TCP ports on both families but only qualifies IPv4 UDP.
         // Initial SETUP always advertises a timing UDP socket. Don't claim an IPv6-only plan works.
         require(local is Inet4Address) { "Car hotspot port policy requires IPv4; IPv6 UDP ports are unqualified" }
-        return ReceiverPorts(local, control = 7000,
-            tcp = listOf(5000, 5001, 6030, 6031, 30514, 30515, 1935),
-            udp = listOf(5020, 6000, 6003, 6004, 6011))
+        return ReceiverPorts(local, settings.carPlayPorts(), report)
     }
 }

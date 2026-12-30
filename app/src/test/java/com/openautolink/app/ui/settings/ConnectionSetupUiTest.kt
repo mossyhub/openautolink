@@ -12,6 +12,7 @@ import androidx.compose.ui.test.*
 import com.openautolink.app.data.AppPreferences
 import com.openautolink.app.data.CarPlaySettings
 import com.openautolink.app.data.PhoneProjectionMode
+import com.openautolink.app.data.WirelessPortSettings
 import com.openautolink.app.ui.testing.createOalComposeRule
 import io.mockk.every
 import io.mockk.mockk
@@ -47,6 +48,7 @@ class ConnectionSetupUiTest {
     private var root: View? = null
     private val vm = mockk<SettingsViewModel>(relaxed = true).also {
         every { it.settingsState } returns aa
+        every { it.wirelessPorts } returns MutableStateFlow(WirelessPortSettings())
         every { it.carPlaySettings } returns carPlay
         every { it.carPlaySettingsSaving } returns carPlaySaving
         every { it.carPlaySettingsLoaded } returns MutableStateFlow(true)
@@ -167,6 +169,7 @@ class ConnectionSetupUiTest {
         compose.onAllNodesWithTag("advancedConnection").assertCountEquals(1)
         compose.onNodeWithTag("advancedConnection").performScrollTo().performClick()
         compose.onNodeWithTag("connectionAdvancedPage").assertIsDisplayed()
+        compose.onAllNodesWithTag("wirelessPortProfile").assertCountEquals(1)
         compose.onNodeWithTag("commonWifiSsid").assertDoesNotExist()
         compose.onNodeWithTag("carPlayReceiverAddressField").assertDoesNotExist()
         compose.onNodeWithTag("aaWifiInterface").performScrollTo().assertIsDisplayed()

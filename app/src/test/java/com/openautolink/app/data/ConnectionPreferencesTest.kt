@@ -1,6 +1,9 @@
 package com.openautolink.app.data
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.openautolink.carplaylab.network.ReceiverPortRole
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,13 +133,50 @@ class ConnectionPreferencesTest {
         }
     }
 
-    private suspend fun withPreferences(block: suspend (AppPreferences) -> Unit) {
+    @Test fun portProfilesPersistAtomicallyAndRetainPreviousCustomLists() = runTest {
+        withPreferences { prefs ->
+            assertEquals(WirelessPortSettings(), prefs.wirelessPorts.first())
+            val custom = WirelessPortSettings(WirelessPortProfile.CUSTOM,
+                ReceiverPortRole.entries.associateWith { if (it == ReceiverPortRole.SCREEN) "0" else "${7001 + it.ordinal}" }, "5020-5024")
+            prefs.saveProjectionAdmission(ports = custom)
+            assertEquals(custom, prefs.wirelessPorts.first())
+            assertEquals(custom, prefs.currentWirelessPorts)
+            val invalid = runCatching {
+                prefs.saveProjectionAdmission(ports = custom.copy(wpp = "0,5000"), wired = true)
+            }
+            assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
+            assertFalse(prefs.wiredOnly.first())
+            assertEquals(custom, prefs.wirelessPorts.first())
+            val gmAaos37 = WirelessPortSettings(WirelessPortProfile.GM_AAOS_3_7_IPV4)
+            prefs.saveProjectionAdmission(ports = gmAaos37)
+            assertEquals(custom.copy(profile = gmAaos37.profile), prefs.wirelessPorts.first())
+            assertEquals(gmAaos37.carPlayPorts(), prefs.currentWirelessPorts.carPlayPorts())
+            prefs.saveProjectionAdmission(ports = WirelessPortSettings(WirelessPortProfile.GM_EV_AAOS))
+            assertEquals(custom.copy(profile = WirelessPortProfile.GM_EV_AAOS), prefs.currentWirelessPorts)
+            prefs.saveProjectionAdmission(askAtStartup = true)
+            assertEquals(prefs.currentWirelessPorts, prefs.wirelessPorts.first())
+        }
+    }
+
+    @Test fun oldProofOfConceptFieldsDoNotOverrideNewDefaults() = runTest {
+        for (legacy in listOf("DYNAMIC", "CUSTOM")) {
+            withPreferences(initial = mapOf("wireless_port_profile" to legacy,
+                "wireless_custom_tcp" to "7001,7000", "wireless_custom_udp" to "5000-5005")) { prefs ->
+                assertEquals(WirelessPortSettings(), prefs.wirelessPorts.first())
+            }
+        }
+    }
+
+    private suspend fun withPreferences(initial: Map<String, String> = emptyMap(), block: suspend (AppPreferences) -> Unit) {
         val directory = File("build/tmp/connection-preferences-${java.util.UUID.randomUUID()}").apply { mkdirs() }
         val job = SupervisorJob()
         val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job),
             produceFile = { File(directory, "settings.preferences_pb") })
         val constructor = AppPreferences::class.java.getDeclaredConstructor(DataStore::class.java).apply { isAccessible = true }
-        try { block(constructor.newInstance(store)) }
+        try {
+            if (initial.isNotEmpty()) store.edit { row -> initial.forEach { (key, value) -> row[stringPreferencesKey(key)] = value } }
+            block(constructor.newInstance(store))
+        }
         finally { job.cancelAndJoin(); directory.deleteRecursively() }
     }
 }

@@ -177,6 +177,39 @@ No OAL iPhone companion is required. Use a data-capable USB cable and your own [
 
 Install the car APK only if the platform permits it. Bluetooth, networking, audio and vehicle integration vary by platform. Reports from Polestar and other non-GM AAOS vehicles without built-in phone projection are welcome.
 
+## Wireless port profiles
+
+Under **Settings → Connection → Advanced connection settings**, choose **Wireless port profile** and tap **Save changes**. This affects wireless CarPlay on the car hotspot and direct wireless Android Auto (WPP). USB and CarPlay shared Wi-Fi/LAN are unchanged.
+
+**GM EV AAOS** is the default. It preserves the original port assignments. It requires TCP 7000 for CarPlay control. If that port is occupied, choose a matching preset or use **Custom**.
+
+| Function | Transport | GM EV AAOS ports in priority order |
+|---|---|---|
+| CarPlay control | TCP | `7000` |
+| Events, video, iAP2 tunnel, buffered audio | TCP | Each uses `5000, 5001, 6030, 6031, 30514, 30515, 1935` |
+| Timing, keepalive, audio data, audio control | UDP | Each uses `5020, 6000, 6003, 6004, 6011` |
+| Android Auto WPP | TCP | `7000, 5000, 5001, 6030, 6031, 1935, 30514, 30515` on `ap_br_swlan0`. Android selects the port elsewhere. |
+
+**GM AAOS 3.7** uses fixed CarPlay ports on the vehicle hotspot. On the tested 2025 Silverado, wireless CarPlay required setting **Network interface** to `br0` under **Manual network** and selecting **IPv4**. Other vehicles may use a different hotspot interface. For the tested audio setup, choose **Settings → Audio → CarPlay → Car hotspot audio → Bluetooth media fallback** and select the iPhone in GM’s Bluetooth audio source. The preset changes ports only. See the [GM AAOS 3.7 setup and network measurements](docs/gm-aaos-3.7-wireless-carplay.md).
+
+| Function | Transport | GM AAOS 3.7 ports |
+|---|---|---|
+| Control, events, video, iAP2 tunnel | TCP | `5000`, `5001`, `6030`, `30515` respectively |
+| Buffered audio | TCP | `0` (unused with Bluetooth media fallback) |
+| Timing, keepalive, audio data, audio control | UDP | `5020`, `6000`, `6003`, `6011` respectively |
+| Android Auto WPP | TCP | `5000, 5001, 6030, 30515` in order (vehicle testing pending) |
+
+**Custom** lets you edit each function independently. OAL does not scan for ports. Before using Custom, run your own port scan from a laptop connected to your vehicle’s hotspot to check which TCP and UDP ports are reachable. A scan only tests reachability to a listening socket; it does not tell you whether OAL can bind that port. The WPP field applies on the selected interface. **Restore GM EV AAOS defaults** fills all ten fields with the GM EV AAOS values. Save to keep the changes.
+
+- `0` alone asks Android to choose an available port for each socket.
+- `7011` requires that exact port. There is no fallback.
+- `7011, 8000-8010, 9000` tries 7011, then 8000 through 8010 inclusive, then 9000. An exhausted list fails without switching to automatic assignment.
+- Use unique ports from 1024 to 65535 within each field (up to 256 characters and 256 candidate ports, counting expanded ranges). Different fields may overlap. Functions needing several simultaneous sockets need several available ports or `0`.
+
+For a fixed CarPlay control port with automatic secondary connections, set **Control** to the desired port and every other CarPlay field to `0`. A successful bind does not establish firewall reachability. A phone timeout does not rotate ports. See [wireless connection diagnostics](docs/troubleshooting.md#wireless-carplay-connects-briefly-or-shows-a-blank-screen).
+
+Switching to a built-in profile preserves your saved Custom fields.
+
 ## Android Auto setup
 
 ### Current wireless path: WPP
@@ -267,6 +300,8 @@ Keep the vehicle parked while configuring. Disconnect the iPhone from any other 
 **Need to keep the iPhone paired?** Select **Call handling → Car Bluetooth** and follow the [Bluetooth calls setup](docs/phone-calls.md#alternative--car-bluetooth-calls). Keep **Phone calls on** and **Media audio off** for the iPhone if you want music and navigation through CarPlay. Bluetooth calls do not require OAL calling-account approval.
 
 ### Wireless CarPlay
+
+For hotspot port conflicts, see [Wireless port profiles](#wireless-port-profiles).
 
 ![Wireless CarPlay: enter the hotspot name and password, then the head unit’s Bluetooth MAC](docs/screenshots/settings/carplay-wireless.gif)
 

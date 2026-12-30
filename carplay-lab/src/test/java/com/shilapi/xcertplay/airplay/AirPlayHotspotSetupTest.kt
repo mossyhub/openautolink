@@ -5,6 +5,7 @@ import com.openautolink.carplaylab.network.CarPlaySocketBinding
 import com.openautolink.carplaylab.network.ReceiverPortBindException
 import com.openautolink.carplaylab.network.ReceiverPortRole
 import com.openautolink.carplaylab.network.ReceiverPorts
+import com.openautolink.carplaylab.network.sharedTestPorts
 import com.shilapi.xcertplay.media.MicrophoneCapability
 import org.junit.Assert.*
 import org.junit.Test
@@ -238,7 +239,7 @@ class AirPlayHotspotSetupTest {
                 listener.accept().use { control ->
                     val store = PairingStore()
                     val failures = ArrayBlockingQueue<ReceiverPortBindException>(1)
-                    val plan = ReceiverPorts(local, listener.localPort, tcp, udp)
+                    val plan = sharedTestPorts(local, listOf(listener.localPort) + tcp, udp)
                     val session = AirPlaySession(control, config, AirPlayIdentity.generate(), store, null,
                         object : AirPlaySessionListener {
                             override fun onHotspotPortBindFailed(session: AirPlaySession, failure: ReceiverPortBindException) {

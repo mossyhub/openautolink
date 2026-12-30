@@ -524,7 +524,8 @@ class AasdkSession(
     private fun startWpp(recovery: Boolean = false) {
         if (!wirelessPermitted()) return
         if (directWppEnabled) {
-            directWpp.start {
+            val ports = com.openautolink.app.data.AppPreferences.getInstance(context).currentWirelessPorts
+            directWpp.start(ports) {
                 OalLog.i(TAG, "Direct WPP: selected interface ready for Bluetooth offers")
                 if (recovery) com.openautolink.app.transport.bluetooth.AaWirelessBtControl.readvertise()
             }

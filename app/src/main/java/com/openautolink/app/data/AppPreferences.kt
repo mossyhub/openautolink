@@ -1,6 +1,7 @@
 package com.openautolink.app.data
 
 import android.content.Context
+import com.openautolink.carplaylab.network.ReceiverPortRole
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -54,6 +55,20 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
     val projectionConnectionPolicy = com.openautolink.app.transport.ProjectionConnectionPolicy()
     private val connectionPolicyScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val connectionPublicationLock = Any()
+    @Volatile internal var currentWirelessPorts = WirelessPortSettings()
+        private set
+
+    private fun readWirelessPorts(row: Preferences): WirelessPortSettings {
+        val profile = WirelessPortProfile.entries.find { it.name == row[PORT_PROFILE] }
+            ?: WirelessPortProfile.GM_EV_AAOS
+        val carPlay = CARPLAY_PORTS.mapValues { (role, key) ->
+            row[key] ?: WirelessPortSettings.defaults.getValue(role)
+        }
+        val settings = WirelessPortSettings(profile, carPlay, row[WPP_PORTS] ?: WirelessPortSettings.DEFAULT_WPP)
+        return if (settings.validationError() == null) settings else WirelessPortSettings()
+    }
+
+    internal val wirelessPorts = dataStore.data.map(::readWirelessPorts)
     private var publishedConnectionRevision = -1L
     init {
         connectionPolicyScope.launch {
@@ -70,6 +85,7 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         // The committed edit may reach us before the collector drains an older snapshot.
         if (revision < publishedConnectionRevision) return@synchronized
         publishedConnectionRevision = revision
+        currentWirelessPorts = readWirelessPorts(row)
         val wired = row[WIRED_ONLY] ?: false
         val aa = row[ANDROID_AUTO_ENABLED] ?: true
         val ask = row[ASK_AT_STARTUP] ?: false
@@ -286,6 +302,9 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
          * difference between working and NO_COMPATIBLE_WIFI_CHANNEL_FOUND.
          */
         val WPP_CHANNEL_MHZ = intPreferencesKey("wpp_channel_mhz")
+        private val PORT_PROFILE = stringPreferencesKey("wireless_function_port_profile")
+        private val CARPLAY_PORTS = ReceiverPortRole.entries.associateWith { stringPreferencesKey("wireless_carplay_${it.label}") }
+        private val WPP_PORTS = stringPreferencesKey("wireless_wpp_tcp")
         val DIRECT_TRANSPORT = stringPreferencesKey("direct_transport")
         val MANUAL_IP_ENABLED = booleanPreferencesKey("manual_ip_enabled")
         val MANUAL_IP_ADDRESS = stringPreferencesKey("manual_ip_address")
@@ -712,6 +731,7 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
         wired: Boolean? = null,
         directTransport: String? = null,
         askAtStartup: Boolean? = null,
+        ports: WirelessPortSettings? = null,
         transformCarPlay: (CarPlaySettings) -> CarPlaySettings = { it },
         validate: (CarPlaySettings, Boolean) -> Unit = { _, _ -> },
     ): Boolean {
@@ -726,7 +746,15 @@ class AppPreferences private constructor(private val dataStore: DataStore<Prefer
             validate(next, wired ?: previousWired)
             wiredChanged = wired != null && wired != previousWired
             val aaChanged = androidAuto != null && androidAuto != (prefs[ANDROID_AUTO_ENABLED] ?: true)
-            if (wiredChanged || aaChanged || askAtStartup != null && (prefs[ASK_AT_STARTUP] ?: false) != askAtStartup) prefs.advanceConnectionAdmissionRevision()
+            if (ports != null) {
+                require(ports.validationError() == null)
+                prefs[PORT_PROFILE] = ports.profile.name
+                if (ports.profile == WirelessPortProfile.CUSTOM) {
+                    for ((role, key) in CARPLAY_PORTS) prefs[key] = ports.carPlay.getValue(role)
+                    prefs[WPP_PORTS] = ports.wpp
+                }
+            }
+            if (ports != null || wiredChanged || aaChanged || askAtStartup != null && (prefs[ASK_AT_STARTUP] ?: false) != askAtStartup) prefs.advanceConnectionAdmissionRevision()
             if (askAtStartup != null) prefs[ASK_AT_STARTUP] = askAtStartup
             if (wired != null) prefs[WIRED_ONLY] = wired
             if (androidAuto != null) prefs[ANDROID_AUTO_ENABLED] = androidAuto
