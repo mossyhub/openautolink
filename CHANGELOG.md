@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.638 — Portrait screens, wireless port profiles, Android Auto background return
+
+- **Portrait-only head units:** OpenAutoLink no longer locks itself to landscape in its manifest, and landscape and portrait screens are both optional features. Head units that support landscape still start in landscape. Portrait-only units can install and launch the app (#285). Vehicle confirmation on a portrait-only unit is still pending.
+- **Wireless port profiles:** Under **Settings → Connection → Advanced connection settings → Wireless port profile**, choose **GM EV AAOS** (the default, unchanged ports), **GM AAOS 3.7**, or **Custom**. Custom sets each wireless CarPlay and Android Auto (WPP) port separately: a fixed port, an ordered list or range, or `0` to let Android choose. This helps when TCP 7000 is already in use, for example by factory CarPlay or another projection app (#284, #288). Per-function ports and the GM AAOS 3.7 preset were contributed by Eric Yanush (#288). The preset is based on testing on a 2025 Silverado. See the README and `docs/gm-aaos-3.7-wireless-carplay.md`. USB and CarPlay shared Wi-Fi/LAN are unchanged.
+- **Android Auto background return:** Returning to OpenAutoLink after using a native car app no longer tears down a live Android Auto session just because the screen sent no new video while in the background. A recent protocol reply now also counts as proof that the connection is alive. If neither video nor a reply arrives, OpenAutoLink reconnects as before (#272).
+
 ## 0.1.637 — Keep wireless CarPlay connected when guidance starts
 
 - On car hotspots, real-time music and navigation guidance now share a control port, avoiding a port limit that could disconnect CarPlay when a voice prompt starts.
