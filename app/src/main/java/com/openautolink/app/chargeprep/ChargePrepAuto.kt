@@ -15,6 +15,12 @@ internal object ChargePrepAuto {
     /** A reconnect or reroute must not keep interrupting for the same stop. */
     const val REPEAT_MS = 30 * 60_000L
 
+    /** Maps covers the phone's directions for up to 8.5 s, so leave time to look again before a turn. */
+    private const val CLEAR_SECONDS = 20
+    const val MIN_CLEAR_METERS = 500
+    /** Used when the car doesn't report its speed. */
+    private const val ASSUMED_KMH = 130f
+
     private var lastDestination: String? = null
     private var lastSentMs = 0L
 
@@ -32,8 +38,15 @@ internal object ChargePrepAuto {
         if (stopMeters == null || destinationDistanceMeters == null) {
             return forecast.receivedAtElapsedMs >= destinationSinceMs
         }
-        // Parked, both describe the same route from the same place.
+        // Both describe the same route from about the same place.
         return abs(stopMeters - destinationDistanceMeters) <= max(500, destinationDistanceMeters / 10)
+    }
+
+    /** While driving, an unknown next turn counts as a close one. */
+    fun isClearAhead(nextTurnMeters: Int?, speedKmh: Float?): Boolean {
+        if (nextTurnMeters == null) return false
+        val speed = speedKmh?.takeIf { it.isFinite() }?.let(::abs) ?: ASSUMED_KMH
+        return nextTurnMeters >= max(MIN_CLEAR_METERS.toFloat(), speed / 3.6f * CLEAR_SECONDS)
     }
 
     /** Claims the one automatic send for this destination. */

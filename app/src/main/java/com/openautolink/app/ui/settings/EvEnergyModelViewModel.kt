@@ -44,6 +44,7 @@ class EvEnergyModelViewModel(app: Application) : AndroidViewModel(app) {
         val learnEvaluationLoaded: Boolean = false,
         val chargePrepButton: Boolean = false,
         val chargePrepAuto: Boolean = false,
+        val chargePrepAutoDriving: Boolean = false,
         val chargePrepOtherApps: Boolean = false,
         val chargePrepCarPlay: Boolean = false,
         val chargePrepCarScreen: Boolean = false,
@@ -121,6 +122,7 @@ class EvEnergyModelViewModel(app: Application) : AndroidViewModel(app) {
                 prefs.chargePrepOtherApps,
                 prefs.chargePrepCarPlay,
                 prefs.chargePrepCarScreen,
+                prefs.chargePrepAutoDriving,
             ) { values: Array<Any> ->
                 UiState(
                     tuningEnabled = values[0] as Boolean,
@@ -144,6 +146,7 @@ class EvEnergyModelViewModel(app: Application) : AndroidViewModel(app) {
                     chargePrepOtherApps = values[16] as Boolean,
                     chargePrepCarPlay = values[17] as Boolean,
                     chargePrepCarScreen = values[18] as Boolean,
+                    chargePrepAutoDriving = values[19] as Boolean,
                 )
             }.collect { _state.value = it }
         }
@@ -220,6 +223,7 @@ class EvEnergyModelViewModel(app: Application) : AndroidViewModel(app) {
     fun setChargePrepCarScreen(v: Boolean) = viewModelScope.launch { prefs.setChargePrepCarScreen(v) }
     fun setChargePrepCarPlay(v: Boolean) = viewModelScope.launch { prefs.setChargePrepCarPlay(v) }
     fun setChargePrepOtherApps(v: Boolean) = viewModelScope.launch { prefs.setChargePrepOtherApps(v) }
+    fun setChargePrepAutoDriving(v: Boolean) = viewModelScope.launch { prefs.setChargePrepAutoDriving(v) }
     fun setChargePrepAuto(v: Boolean) = viewModelScope.launch { prefs.setChargePrepAuto(v) }
     fun setChargePrepButton(v: Boolean) = viewModelScope.launch { prefs.setChargePrepButton(v) }
     fun setTuningEnabled(v: Boolean) = viewModelScope.launch { prefs.setEvTuningEnabled(v) }

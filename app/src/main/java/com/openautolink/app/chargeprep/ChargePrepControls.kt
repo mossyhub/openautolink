@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.openautolink.app.diagnostics.DiagnosticLog
+import com.openautolink.app.input.ProcessVehicleDataRuntime
 import com.openautolink.app.navigation.VehicleEnergyForecast
 import com.openautolink.app.ui.components.DraggableOverlay
 import com.openautolink.app.ui.components.OalAlertDialog
@@ -224,22 +225,28 @@ internal fun ChargePrepAutoSend(
     forecast: VehicleEnergyForecast?,
     now: () -> Long = SystemClock::elapsedRealtime,
     parked: () -> Boolean = { MicrophoneDiagnosticPark.isFreshPark() },
+    whileDriving: Boolean = false,
+    nextTurnMeters: Int? = null,
+    speedKmh: () -> Float? = { ProcessVehicleDataRuntime.latestVehicleData()?.value?.speedKmh },
 ) {
     val address = destination?.takeIf { it.isNotBlank() } ?: return
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentForecast by rememberUpdatedState(forecast)
     val currentDistance by rememberUpdatedState(destinationDistanceMeters)
+    val currentWhileDriving by rememberUpdatedState(whileDriving)
+    val currentTurn by rememberUpdatedState(nextTurnMeters)
     val since = remember(address) { now() }
     LaunchedEffect(address, lifecycleOwner) {
         CarNavigationFocus.start(context)
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             delay(ChargePrepAuto.SETTLE_MS)
             while (isActive) {
-                if (ChargePrepMute.sent.value != address && parked() &&
+                if (ChargePrepMute.sent.value != address &&
+                    (parked() || currentWhileDriving && ChargePrepAuto.isClearAhead(currentTurn, speedKmh())) &&
                     ChargePrepAuto.isFastCharger(currentForecast, currentDistance, since, now()) &&
                     CarNavigationFocus.mapsNavigating() != true && ChargePrepAuto.claim(address, now())) {
-                    DiagnosticLog.i("chargeprep", "automatic handoff")
+                    DiagnosticLog.i("chargeprep", "automatic handoff parked=${parked()}")
                     Toast.makeText(context, "Sending route to the car's Maps for charge prep", Toast.LENGTH_LONG).show()
                     ChargePrepHandoff.sendRoute(context, address,
                         ChargerNetwork.forAddress(context, address), mute = true)

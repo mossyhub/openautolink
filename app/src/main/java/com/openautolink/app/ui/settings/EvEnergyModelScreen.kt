@@ -94,6 +94,18 @@ fun EvEnergyModelTab(
                     "route in the car’s Maps.",
                     style = MaterialTheme.typography.bodyMedium)
             }
+            if (state.chargePrepButton && state.chargePrepAuto) SettingsToggleRow(
+                label = "Also send while driving",
+                checked = state.chargePrepAutoDriving,
+                onCheckedChange = { viewModel.setChargePrepAutoDriving(it) },
+                controlModifier = Modifier.testTag("chargePrepAutoDrivingSetting"),
+            ) {
+                Text("Also send while driving", style = MaterialTheme.typography.bodyLarge)
+                Text("Waits until your next turn is about 20 seconds away or more.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("The car’s Maps covers your directions for up to 9 seconds. Keep your eyes on the road.",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            }
             if (state.chargePrepButton) SettingsToggleRow(
                 label = "Include other map apps",
                 checked = state.chargePrepOtherApps,

@@ -88,6 +88,37 @@ class ChargePrepAutoTest {
     }
 
     @Test
+    fun clearAheadScalesWithSpeedAndNeedsAKnownTurn() {
+        assertFalse(ChargePrepAuto.isClearAhead(null, 0f))
+        assertFalse(ChargePrepAuto.isClearAhead(499, 0f))
+        assertTrue(ChargePrepAuto.isClearAhead(500, 50f))
+        assertFalse(ChargePrepAuto.isClearAhead(600, 120f))
+        assertTrue(ChargePrepAuto.isClearAhead(700, 120f))
+        assertFalse("unknown speed is treated as fast", ChargePrepAuto.isClearAhead(700, null))
+        assertTrue(ChargePrepAuto.isClearAhead(730, Float.NaN))
+    }
+
+    @Test
+    fun drivingSendIsOptInAndWaitsForAClearStretch() {
+        var allowed by mutableStateOf(false)
+        var turn by mutableStateOf<Int?>(5_000)
+        compose.setContent {
+            ChargePrepAutoSend("1 Main St", 20_000, forecast(150_000), now = { 2_000 }, parked = { false },
+                whileDriving = allowed, nextTurnMeters = turn, speedKmh = { 100f })
+        }
+        compose.mainClock.advanceTimeBy(10_000)
+        assertNull("off by default", shadowOf(app).nextStartedActivity)
+        compose.runOnIdle { turn = 200; allowed = true }
+        compose.mainClock.advanceTimeBy(10_000)
+        assertNull("turn is close", shadowOf(app).nextStartedActivity)
+        compose.runOnIdle { turn = 5_000 }
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals("1 Main St", shadowOf(app).nextStartedActivity.getStringExtra("mute"))
+        compose.mainClock.advanceTimeBy(30_000)
+        assertNull("sent once", shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
     fun automaticSendUsesTheNetworkRememberedForTheAddress() {
         ChargerNetwork.remember(app, "1 Main St", ChargerNetwork.TESLA)
         compose.setContent {
