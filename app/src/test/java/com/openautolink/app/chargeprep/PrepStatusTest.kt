@@ -19,7 +19,6 @@ import com.openautolink.app.ui.testing.createOalComposeRule
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -56,15 +55,6 @@ class PrepStatusTest {
     }
 
     @Test
-    fun otherAppsNotificationsAreNeverKept() {
-        PrepStatus.update(listOf(sbn("com.chat", 1, "x", "Private message")))
-        assertEquals(false, PrepStatus.running.value)
-        assertNull(PrepStatus.lastTitle.value)
-        PrepStatus.update(listOf(monitoring))
-        assertEquals("Monitoring Your Route", PrepStatus.lastTitle.value)
-    }
-
-    @Test
     fun banner_showsPrepThenBrieflyThatItStopped() {
         compose.setContent { PrepStatusBanner() }
         compose.onNodeWithTag("prepStatusBanner").assertDoesNotExist()
@@ -75,7 +65,7 @@ class PrepStatusTest {
         compose.mainClock.autoAdvance = false
         PrepStatus.update(emptyList())
         compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithTag("prepStatusBanner").assertTextContains("Battery prep stopped")
+        compose.onNodeWithTag("prepStatusBanner").assertTextContains("Prep status ended. Check the car.")
         compose.mainClock.advanceTimeBy(11_000)
         compose.onNodeWithTag("prepStatusBanner").assertDoesNotExist()
     }

@@ -37,8 +37,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Battery prep as GM's Charge Assist reports it. Its notification is up while the car says prep is
- * active or the battery is at target; the car property behind it isn't shared with other apps.
+ * Battery prep as GM's Charge Assist reports it. Its notification is up only while the car's Maps is
+ * navigating to a fast charger and the car says prep is active or the battery is at target. Prep the
+ * driver starts by hand without a route posts nothing, so no notification doesn't mean no prep.
  */
 internal object PrepStatus {
     const val CHARGE_ASSIST = "com.gm.energyassist"
@@ -52,10 +53,6 @@ internal object PrepStatus {
     /** Null until the car lets OAL read its notifications. */
     val running: StateFlow<Boolean?> = _running.asStateFlow()
 
-    private val _lastTitle = MutableStateFlow<String?>(null)
-    /** Latest title from GM's charging apps, in case this car words it differently. */
-    val lastTitle: StateFlow<String?> = _lastTitle.asStateFlow()
-
     fun isFromChargingApps(sbn: StatusBarNotification) = sbn.packageName == CHARGE_ASSIST || sbn.packageName == ENERGY
 
     fun isPrep(sbn: StatusBarNotification): Boolean = isFromChargingApps(sbn) &&
@@ -63,10 +60,8 @@ internal object PrepStatus {
             title(sbn) == PREP_TITLE)
 
     fun update(active: List<StatusBarNotification>) {
-        val relevant = active.filter(::isFromChargingApps)
-        relevant.maxByOrNull { it.postTime }?.let(::title)?.let { _lastTitle.value = it }
-        val now = relevant.any(::isPrep)
-        if (_running.value != now) DiagnosticLog.i("chargeprep", "car reports battery prep running=$now")
+        val now = active.any(::isPrep)
+        if (_running.value != now) DiagnosticLog.i("chargeprep", "car prep notification showing=$now")
         _running.value = now
     }
 
@@ -85,7 +80,7 @@ internal object PrepStatus {
         context.packageManager.setComponentEnabledSetting(component(context),
             if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP)
-        if (!enabled) { disconnected(); _lastTitle.value = null }
+        if (!enabled) disconnected()
         else if (hasAccess(context)) runCatching { NotificationListenerService.requestRebind(component(context)) }
     }
 
@@ -139,7 +134,7 @@ internal fun PrepStatusBanner(modifier: Modifier = Modifier) {
     }
     val text = when {
         running == true -> "Battery prep on"
-        stopped -> "Battery prep stopped"
+        stopped -> "Prep status ended. Check the car."
         else -> return
     }
     Text(text, modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
@@ -157,7 +152,6 @@ internal fun PrepStatusSetting() {
     var access by remember { mutableStateOf(PrepStatus.hasAccess(context)) }
     var unavailable by remember { mutableStateOf(false) }
     val running by PrepStatus.running.collectAsStateWithLifecycle()
-    val lastTitle by PrepStatus.lastTitle.collectAsStateWithLifecycle()
     LifecycleResumeEffect(Unit) {
         access = PrepStatus.hasAccess(context)
         onPauseOrDispose { }
@@ -169,14 +163,14 @@ internal fun PrepStatusSetting() {
         controlModifier = Modifier.testTag("prepStatusSetting"),
     ) {
         Text("Show prep status", style = MaterialTheme.typography.bodyLarge)
-        Text("Shows when the car says it’s preparing the battery, and when it stops. Needs notification access. " +
-            "OAL only uses notifications from the car’s charging apps.", style = MaterialTheme.typography.bodyMedium)
+        Text("Shows battery prep while the car’s Maps is navigating to a fast charger. Doesn’t show prep you start " +
+            "by hand without a route. Needs notification access. OAL only uses notifications from the car’s charging apps.", style = MaterialTheme.typography.bodyMedium)
         if (enabled) Text(when {
             !access -> "Notification access is off."
             running == null -> "Waiting for the car’s notifications."
             running == true -> "Battery prep is on."
-            else -> "Battery prep isn’t running."
-        } + (lastTitle?.let { " Last charging message: “$it”." } ?: ""),
+            else -> "No prep message from the car."
+        },
             Modifier.testTag("prepStatusState"), style = MaterialTheme.typography.bodyMedium)
         if (unavailable) Text("This car doesn’t offer a notification access screen.",
             Modifier.testTag("prepStatusUnavailable"), color = MaterialTheme.colorScheme.error,
