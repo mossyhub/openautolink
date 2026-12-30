@@ -407,9 +407,6 @@ fun ProjectionScreen(
                 showSettings = showSettings, showDiagnostics = showDiagnostics,
                 onSettings = { showSettings = true },
             )
-            if (carPlayState.evidence.videoRendered && !showSettings && !showDiagnostics && !showCarPlaySafeEditor) {
-                com.openautolink.app.chargeprep.PrepStatusBanner()
-            }
             com.openautolink.app.chargeprep.CarChargingButton(
                 visible = carPlayState.evidence.videoRendered && settingsSaveMessage == null &&
                     !showSettings && !showDiagnostics && !showCarPlaySafeEditor,
@@ -896,9 +893,6 @@ fun ProjectionScreen(
             onSimulateIgnition = viewModel::simulateIgnitionCycle,
         )
 
-        if (uiState.sessionState == SessionState.STREAMING && !showSettings && !showDiagnostics && !showCarPlaySafeEditor) {
-            com.openautolink.app.chargeprep.PrepStatusBanner()
-        }
         com.openautolink.app.chargeprep.CarChargingButton(
             visible = uiState.sessionState == SessionState.STREAMING && settingsSaveMessage == null &&
                 !showSettings && !showDiagnostics && !showCarPlaySafeEditor,

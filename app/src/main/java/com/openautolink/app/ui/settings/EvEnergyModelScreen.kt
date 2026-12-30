@@ -118,7 +118,6 @@ fun EvEnergyModelTab(
                 Text("Routes and arrival times may differ. Best used with native Maps on mute and Google Maps cluster view.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
-            com.openautolink.app.chargeprep.PrepStatusSetting()
             SettingsToggleRow(
                 label = "Manual fast charge prep button",
                 checked = state.chargePrepCarScreen,

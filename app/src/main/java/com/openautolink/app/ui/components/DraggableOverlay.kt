@@ -20,7 +20,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -42,7 +41,6 @@ internal fun DraggableOverlay(
     positionKey: String,
     defaultAlignment: Alignment,
     modifier: Modifier = Modifier,
-    defaultTop: Dp = 8.dp,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -72,7 +70,7 @@ internal fun DraggableOverlay(
                         IntSize(placeable.width, placeable.height),
                         IntSize((constraints.maxWidth - 2 * edge).coerceAtLeast(0), constraints.maxHeight),
                         LayoutDirection.Ltr,
-                    ) + IntOffset(edge, defaultTop.roundToPx())
+                    ) + IntOffset(edge, edge)
                     val geometry = OverlayButtonGeometry(
                         parentWidth = constraints.maxWidth.toFloat(), parentHeight = constraints.maxHeight.toFloat(),
                         anchorX = anchor.x.toFloat(), anchorY = anchor.y.toFloat(),

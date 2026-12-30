@@ -89,7 +89,7 @@ internal class OverlayButtonPositionStore(private val prefs: SharedPreferences, 
     companion object {
         private val keys = listOf("overlay_menu", "overlay_settings", "overlay_switch_phone", "overlay_stats", "overlay_reconnect",
             "overlay_file_log", "overlay_upload_logs", "overlay_simulate_ignition",
-            "overlay_charge_prep", "overlay_carplay_charger", "overlay_manual_prep", "overlay_prep_status")
+            "overlay_charge_prep", "overlay_carplay_charger", "overlay_manual_prep")
 
         /** Explicit recovery clears placements, including disabled controls, never other preferences. */
         fun resetAll(prefs: SharedPreferences) {

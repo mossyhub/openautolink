@@ -47,7 +47,6 @@ class ChargePrepOverlayDragTest {
     @Before fun clear() { prefs.edit().clear().commit() }
     @After fun reset() = runBlocking {
         AppPreferences.getInstance(app).setChargePrepCarScreen(false)
-        PrepStatus.setEnabled(app, false)
         prefs.edit().clear().commit()
         Unit
     }
@@ -108,15 +107,6 @@ class ChargePrepOverlayDragTest {
         movesAndStays("carChargingScreen", Offset(-500f, 400f)) { CarChargingButton(visible = true) }
     }
 
-    @Test fun prepStatusBanner() {
-        PrepStatus.update(listOf(android.service.notification.StatusBarNotification(
-            PrepStatus.CHARGE_ASSIST, PrepStatus.CHARGE_ASSIST, 123456, "tag", 1000, 1, 0,
-            android.app.Notification.Builder(app, "ea_notification_high_priority")
-                .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Preparing").build(),
-            android.os.Process.myUserHandle(), 1L)))
-        movesAndStays("prepStatusBanner", Offset(150f, 250f)) { PrepStatusBanner() }
-    }
-
     @Test
     fun tapsStillWork_longPressDoesNotTap_andOffScreenDragsStayVisible() {
         var taps = 0
@@ -141,10 +131,10 @@ class ChargePrepOverlayDragTest {
 
     @Test
     fun textChangeDuringADragKeepsDragging() {
-        var label by mutableStateOf("Battery prep on")
+        var label by mutableStateOf("Charge prep")
         compose.setContent {
             Box(Modifier.fillMaxSize().testTag("screen")) {
-                DraggableOverlay("overlay_prep_status", Alignment.TopCenter) { Text(label, Modifier.testTag("text")) }
+                DraggableOverlay("overlay_charge_prep", Alignment.TopCenter) { Text(label, Modifier.testTag("text")) }
             }
         }
         val start = bounds("text").center
@@ -152,7 +142,7 @@ class ChargePrepOverlayDragTest {
         compose.onNodeWithTag("screen").performTouchInput {
             down(start); advanceEventTime(700); moveTo(start + Offset(0f, 100f), delayMillis = 100)
         }
-        compose.runOnIdle { label = "Prep status ended. Check the car." }
+        compose.runOnIdle { label = "Find fast charger" }
         compose.onNodeWithTag("screen").performTouchInput {
             moveTo(start + Offset(0f, 200f), delayMillis = 100); up()
         }

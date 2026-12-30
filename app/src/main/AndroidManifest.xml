@@ -218,18 +218,6 @@
             <meta-data android:name="distractionOptimized" android:value="true" />
         </activity>
 
-        <!-- Battery prep status. Disabled until the driver opts in, then needs notification access too. -->
-        <service
-            android:name=".chargeprep.PrepStatusListener"
-            android:enabled="false"
-            android:exported="true"
-            android:label="OpenAutoLink prep status"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
-
         <!-- Opens GM's Charging tab, then finishes. -->
         <activity
             android:name=".chargeprep.CarChargingLaunchActivity"
