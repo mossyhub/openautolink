@@ -218,7 +218,7 @@
             <meta-data android:name="distractionOptimized" android:value="true" />
         </activity>
 
-        <!-- Opens GM's Charging tab, then finishes. -->
+        <!-- Opens GM's Charging app, then finishes. -->
         <activity
             android:name=".chargeprep.CarChargingLaunchActivity"
             android:exported="false"

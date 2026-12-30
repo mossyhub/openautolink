@@ -34,18 +34,20 @@ class CarChargingScreenTest {
 
     @After fun reset() = runBlocking { AppPreferences.getInstance(app).setChargePrepCarScreen(false) }
 
-    private fun installGmEnergy() = shadowOf(app.packageManager).installPackage(
-        android.content.pm.PackageInfo().apply { packageName = "com.gm.hmi.energy" })
+    /** The exact screen, opened with nothing that could send GM's app to a particular page. */
+    private fun assertPlain(screen: String, started: android.content.Intent) {
+        assertEquals("com.gm.hmi.energy/$screen", started.component!!.flattenToShortString())
+        assertEquals(android.content.Intent.ACTION_MAIN, started.action)
+        assertNull(started.extras)
+        assertNull(started.data)
+        assertNull(started.categories)
+    }
 
     @Test
     fun reopensTheLastPageThenReturns() {
-        installGmEnergy()
         val activity = Robolectric.buildActivity(CarChargingLaunchActivity::class.java).create().get()
         assertTrue(activity.isFinishing)
-        val gm = shadowOf(app).nextStartedActivity
-        assertEquals(android.content.Intent.ACTION_MAIN, gm.action)
-        assertNull(gm.extras)
-        assertEquals("com.gm.hmi.energy/.ui.landingcard.BaseLandingCardActivity", gm.component!!.flattenToShortString())
+        assertPlain(".ui.landingcard.BaseLandingCardActivity", shadowOf(app).nextStartedActivity)
         idle(ChargePrepHandoff.RETURN_DELAY_MS - 100)
         assertNull(shadowOf(app).nextStartedActivity)
         idle(200)
@@ -55,11 +57,9 @@ class CarChargingScreenTest {
     /** What Android does when GM's screen closes itself: OAL's own screen is resumed. */
     @Test
     fun screenThatClosesItself_opensTheMainMenuInstead() {
-        installGmEnergy()
         val oal = android.app.Activity()
         Robolectric.buildActivity(CarChargingLaunchActivity::class.java).create()
-        assertEquals("com.gm.hmi.energy/.ui.landingcard.BaseLandingCardActivity",
-            shadowOf(app).nextStartedActivity.component!!.flattenToShortString())
+        assertPlain(".ui.landingcard.BaseLandingCardActivity", shadowOf(app).nextStartedActivity)
         idle(1_500)
         CarPlayForegroundVisibility.resumed(oal)
         idle(600)
@@ -67,8 +67,7 @@ class CarChargingScreenTest {
         assertEquals(CarChargingLaunchActivity::class.java.name, again.component?.className)
         CarPlayForegroundVisibility.paused(oal)
         Robolectric.buildActivity(CarChargingLaunchActivity::class.java, again).create()
-        assertEquals("com.gm.hmi.energy/.ui.main.MainLauncherActivity",
-            shadowOf(app).nextStartedActivity.component!!.flattenToShortString())
+        assertPlain(".ui.main.MainLauncherActivity", shadowOf(app).nextStartedActivity)
         idle(CarChargingScreen.MAIN_MENU_RETURN_MS - 100)
         assertNull("time to find the page", shadowOf(app).nextStartedActivity)
         idle(200)
@@ -77,7 +76,6 @@ class CarChargingScreenTest {
 
     @Test
     fun aPassingResumeOrALaterReturn_isNotMistakenForThat() {
-        installGmEnergy()
         val oal = android.app.Activity()
         for (passing in listOf(true, false)) {
             Robolectric.buildActivity(CarChargingLaunchActivity::class.java).create()
@@ -101,36 +99,20 @@ class CarChargingScreenTest {
         shadowOf(app).checkActivities(false)
         idle(ChargePrepHandoff.RETURN_DELAY_MS * 2)
         assertNull(shadowOf(app).nextStartedActivity)
-        assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("wasn't found"))
+        assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("couldn't open"))
     }
 
     @Test
-    fun missingLastPage_fallsBackToTheChargingTab() {
-        installGmEnergy()
-        val tab = android.content.ComponentName("com.gm.hmi.energy",
-            "com.gm.hmi.energy.ui.main.MainLauncherActivity")
+    fun missingLastPage_opensTheMainMenu() {
+        val main = CarChargingScreen.mainMenuIntent().component!!
         shadowOf(app.packageManager).addOrUpdateActivity(android.content.pm.ActivityInfo().apply {
-            packageName = tab.packageName; name = tab.className })
-        shadowOf(app.packageManager).addIntentFilterForActivity(tab,
-            android.content.IntentFilter("SHOW_CHARGING_TAB_INTENT_ACTION"))
+            packageName = main.packageName; name = main.className })
+        shadowOf(app.packageManager).addIntentFilterForActivity(main,
+            android.content.IntentFilter(android.content.Intent.ACTION_MAIN))
         shadowOf(app).checkActivities(true)
         Robolectric.buildActivity(CarChargingLaunchActivity::class.java).create()
         shadowOf(app).checkActivities(false)
-        val started = shadowOf(app).nextStartedActivity
-        assertEquals(tab, started.component)
-        assertEquals("SHOW_CHARGING_TAB_INTENT_ACTION", started.action)
-    }
-
-    @Test
-    fun missingScreen_staysInOal() {
-        installGmEnergy()
-        shadowOf(app).checkActivities(true)
-        Robolectric.buildActivity(CarChargingLaunchActivity::class.java).create()
-        shadowOf(app).checkActivities(false)
-        idle(ChargePrepHandoff.RETURN_DELAY_MS * 2)
-        assertNull(shadowOf(app).nextStartedActivity)
-        assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast()
-            .contains("couldn't open: "))
+        assertPlain(".ui.main.MainLauncherActivity", shadowOf(app).nextStartedActivity)
     }
 
     @Test

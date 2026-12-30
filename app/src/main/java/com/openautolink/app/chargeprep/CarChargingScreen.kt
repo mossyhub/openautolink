@@ -20,7 +20,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openautolink.app.carplay.CarPlayForegroundVisibility
 import com.openautolink.app.data.AppPreferences
 import com.openautolink.app.diagnostics.DiagnosticLog
-import com.openautolink.app.energy.GmChargingLauncher
 import com.openautolink.app.ui.components.DraggableOverlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,14 +28,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal object CarChargingScreen {
+    const val PACKAGE = "com.gm.hmi.energy"
+
     /**
      * GM's Fast Charge Prep page is private, but this public screen brings the charging app back on
      * whatever page it was left on. An action or card extra could send it to another page instead.
      */
-    fun lastPageIntent(): Intent = Intent(Intent.ACTION_MAIN)
-        .setComponent(ComponentName(GmChargingLauncher.GM_ENERGY_PACKAGE,
-            "com.gm.hmi.energy.ui.landingcard.BaseLandingCardActivity"))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun lastPageIntent(): Intent = plainIntent("$PACKAGE.ui.landingcard.BaseLandingCardActivity")
+
+    /** The app's own start screen, opened as its icon would, for when there is no last page. */
+    fun mainMenuIntent(): Intent = plainIntent("$PACKAGE.ui.main.MainLauncherActivity")
+
+    private fun plainIntent(screen: String) = Intent(Intent.ACTION_MAIN)
+        .setComponent(ComponentName(PACKAGE, screen)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun open(context: Context, mainMenu: Boolean = false) = context.startActivity(
         Intent(context, CarChargingLaunchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -71,24 +75,23 @@ internal object CarChargingScreen {
 class CarChargingLaunchActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) openChargingTab()
+        if (savedInstanceState == null) openChargingApp()
         finish()
     }
 
-    private fun openChargingTab() {
+    private fun open(screen: Intent): Boolean {
+        val opened = runCatching { startActivity(screen) }
+        DiagnosticLog.i("chargeprep", "car charging screen=${screen.component?.shortClassName} " +
+            "opened=${opened.isSuccess} error=${opened.exceptionOrNull()?.javaClass?.simpleName}")
+        return opened.isSuccess
+    }
+
+    private fun openChargingApp() {
         val before = CarPlayForegroundVisibility.generation()
         val lastPage = !intent.getBooleanExtra(CarChargingScreen.EXTRA_MAIN_MENU, false) &&
-            runCatching { startActivity(CarChargingScreen.lastPageIntent()) }.isSuccess
-        val result = if (lastPage) GmChargingLauncher.LaunchResult.Launched("last page")
-            else GmChargingLauncher.openChargingScreen(this)
-        DiagnosticLog.i("chargeprep", "car charging screen $result")
-        val error = when (result) {
-            is GmChargingLauncher.LaunchResult.Launched -> null
-            GmChargingLauncher.LaunchResult.NotInstalled -> "GM's charging app wasn't found"
-            is GmChargingLauncher.LaunchResult.Failed -> result.detail
-        }
-        if (error != null) {
-            Toast.makeText(this, "The car's charging screen couldn't open: $error", Toast.LENGTH_LONG).show()
+            open(CarChargingScreen.lastPageIntent())
+        if (!lastPage && !open(CarChargingScreen.mainMenuIntent())) {
+            Toast.makeText(this, "The car's Charging app couldn't open", Toast.LENGTH_LONG).show()
             return
         }
         val hint = Toast.makeText(this, if (lastPage) "Tap Start. Returning to OpenAutoLink in about 8 seconds."
