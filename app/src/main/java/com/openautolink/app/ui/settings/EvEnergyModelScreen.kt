@@ -126,9 +126,9 @@ fun EvEnergyModelTab(
             ) {
                 Text("Manual fast charge prep button", style = MaterialTheme.typography.bodyLarge)
                 Text("Opens the car’s Charging app where you left it, from Android Auto or CarPlay. Leave it on Fast " +
-                    "Charge Prep so you only need to tap Start. GM cars only.",
+                    "Charge Prep so you only need to tap Start. If it wasn’t open, its main screen opens instead. GM cars only.",
                     style = MaterialTheme.typography.bodyMedium)
-                Text("OAL returns after about 8 seconds, even if you’re not done.",
+                Text("OAL returns after 8 to 9 seconds, even if you’re not done.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
             SettingsToggleRow(

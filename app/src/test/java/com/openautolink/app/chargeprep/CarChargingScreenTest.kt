@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.openautolink.app.MainActivity
+import com.openautolink.app.carplay.CarPlayForegroundVisibility
 import com.openautolink.app.data.AppPreferences
 import com.openautolink.app.ui.testing.createOalComposeRule
 import java.time.Duration
@@ -49,6 +50,48 @@ class CarChargingScreenTest {
         assertNull(shadowOf(app).nextStartedActivity)
         idle(200)
         assertEquals(MainActivity::class.java.name, shadowOf(app).nextStartedActivity.component?.className)
+    }
+
+    /** What Android does when GM's screen closes itself: OAL's own screen is resumed. */
+    @Test
+    fun screenThatClosesItself_opensTheMainMenuInstead() {
+        installGmEnergy()
+        val oal = android.app.Activity()
+        Robolectric.buildActivity(CarChargingLaunchActivity::class.java).create()
+        assertEquals("com.gm.hmi.energy/.ui.landingcard.BaseLandingCardActivity",
+            shadowOf(app).nextStartedActivity.component!!.flattenToShortString())
+        idle(1_500)
+        CarPlayForegroundVisibility.resumed(oal)
+        idle(600)
+        val again = shadowOf(app).nextStartedActivity
+        assertEquals(CarChargingLaunchActivity::class.java.name, again.component?.className)
+        CarPlayForegroundVisibility.paused(oal)
+        Robolectric.buildActivity(CarChargingLaunchActivity::class.java, again).create()
+        assertEquals("com.gm.hmi.energy/.ui.main.MainLauncherActivity",
+            shadowOf(app).nextStartedActivity.component!!.flattenToShortString())
+        idle(CarChargingScreen.MAIN_MENU_RETURN_MS - 100)
+        assertNull("time to find the page", shadowOf(app).nextStartedActivity)
+        idle(200)
+        assertEquals(MainActivity::class.java.name, shadowOf(app).nextStartedActivity.component?.className)
+    }
+
+    @Test
+    fun aPassingResumeOrALaterReturn_isNotMistakenForThat() {
+        installGmEnergy()
+        val oal = android.app.Activity()
+        for (passing in listOf(true, false)) {
+            Robolectric.buildActivity(CarChargingLaunchActivity::class.java).create()
+            shadowOf(app).nextStartedActivity
+            if (!passing) idle(CarChargingScreen.CLOSED_ITSELF_MS + 500)
+            CarPlayForegroundVisibility.resumed(oal)
+            idle(200)
+            if (passing) CarPlayForegroundVisibility.paused(oal)
+            idle(ChargePrepHandoff.RETURN_DELAY_MS)
+            assertEquals("passing=$passing", MainActivity::class.java.name,
+                shadowOf(app).nextStartedActivity.component?.className)
+            assertNull(shadowOf(app).nextStartedActivity)
+            CarPlayForegroundVisibility.paused(oal)
+        }
     }
 
     @Test
