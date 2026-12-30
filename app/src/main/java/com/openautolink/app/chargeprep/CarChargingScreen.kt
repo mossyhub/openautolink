@@ -6,20 +6,20 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openautolink.app.data.AppPreferences
 import com.openautolink.app.diagnostics.DiagnosticLog
 import com.openautolink.app.energy.GmChargingLauncher
+import com.openautolink.app.ui.components.DraggableOverlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -78,6 +78,8 @@ internal fun CarChargingButton(visible: Boolean, modifier: Modifier = Modifier) 
     val enabled by remember(context) { AppPreferences.getInstance(context).chargePrepCarScreen }
         .collectAsStateWithLifecycle(false)
     if (!enabled || !visible) return
-    FilledTonalButton(onClick = { CarChargingScreen.open(context) },
-        modifier = modifier.padding(8.dp).testTag("carChargingScreen")) { Text("Fast charge prep") }
+    DraggableOverlay("overlay_manual_prep", Alignment.TopEnd, modifier) {
+        FilledTonalButton(onClick = { CarChargingScreen.open(context) },
+            modifier = Modifier.testTag("carChargingScreen")) { Text("Fast charge prep") }
+    }
 }

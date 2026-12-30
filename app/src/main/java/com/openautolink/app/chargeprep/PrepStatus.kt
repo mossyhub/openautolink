@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openautolink.app.diagnostics.DiagnosticLog
+import com.openautolink.app.ui.components.DraggableOverlay
 import com.openautolink.app.ui.settings.SettingsToggleRow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -137,12 +139,15 @@ internal fun PrepStatusBanner(modifier: Modifier = Modifier) {
         stopped -> "Prep status ended. Check the car."
         else -> return
     }
-    Text(text, modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
-        .pointerInput(Unit) {
-            awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-        }
-        .padding(horizontal = 16.dp, vertical = 4.dp).testTag("prepStatusBanner"),
-        color = Color.White, style = MaterialTheme.typography.bodyMedium)
+    // Starts below the charger buttons, which sit at the top centre.
+    DraggableOverlay("overlay_prep_status", Alignment.TopCenter, modifier, defaultTop = 64.dp) {
+        Text(text, Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+            .pointerInput(Unit) {
+                awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+            }
+            .padding(horizontal = 16.dp, vertical = 4.dp).testTag("prepStatusBanner"),
+            color = Color.White, style = MaterialTheme.typography.bodyMedium)
+    }
 }
 
 @Composable

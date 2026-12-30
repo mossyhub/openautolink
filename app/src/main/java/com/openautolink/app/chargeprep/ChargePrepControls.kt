@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -32,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.openautolink.app.diagnostics.DiagnosticLog
 import com.openautolink.app.navigation.VehicleEnergyForecast
+import com.openautolink.app.ui.components.DraggableOverlay
 import com.openautolink.app.ui.components.OalAlertDialog
 import com.openautolink.app.ui.diagnostics.MicrophoneDiagnosticPark
 import com.openautolink.app.ui.settings.SettingsToggleRow
@@ -68,8 +70,10 @@ internal fun ChargePrepControls(
     var muteOnSend by rememberSaveable { mutableStateOf(true) }
     if (handled == key && !muted) return
 
-    FilledTonalButton(onClick = { open = true }, modifier = modifier.testTag("chargePrepButton")) {
-        Text(if (muted) "Directions muted" else "Charge prep")
+    DraggableOverlay("overlay_charge_prep", Alignment.TopCenter, modifier) {
+        FilledTonalButton(onClick = { open = true }, modifier = Modifier.testTag("chargePrepButton")) {
+            Text(if (muted) "Directions muted" else "Charge prep")
+        }
     }
     if (!open) {
         autoSend()
@@ -166,8 +170,10 @@ internal fun CarPlayChargerControls(navigating: Boolean, visible: Boolean, modif
     var network by remember { mutableStateOf(ChargerNetwork.forAddress(context, "")) }
     if (!navigating || !visible || hidden) return
 
-    FilledTonalButton(onClick = { open = true }, modifier = modifier.testTag("carPlayFindCharger")) {
-        Text("Find fast charger")
+    DraggableOverlay("overlay_carplay_charger", Alignment.TopCenter, modifier) {
+        FilledTonalButton(onClick = { open = true }, modifier = Modifier.testTag("carPlayFindCharger")) {
+            Text("Find fast charger")
+        }
     }
     if (!open) return
     OalAlertDialog(

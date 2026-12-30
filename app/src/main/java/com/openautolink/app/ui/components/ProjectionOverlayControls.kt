@@ -285,7 +285,7 @@ internal fun ProjectionOverlayRecoveryDialog(
                     .verticalScroll(rememberScrollState()).padding(24.dp)) {
                     Text("OAL controls", style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(16.dp))
-                    Text("Tap an action. Long-press and drag the OAL logo to move it.")
+                    Text("Tap an action. Long-press and drag the OAL logo to move it. Charge prep buttons and the prep status banner move the same way.")
                     if (onAcknowledgeHint != null) {
                         Text(MENU_DRAG_HINT)
                         TextButton(onClick = onAcknowledgeHint,
