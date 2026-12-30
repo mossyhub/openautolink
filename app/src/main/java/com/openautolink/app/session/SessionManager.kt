@@ -261,6 +261,7 @@ class SessionManager(
     private fun adoptSessionOwnership(session: AasdkSession) {
         synchronized(sessionStateLock) {
             aasdkSession?.takeIf { it !== session }?.let { OalMediaSessionManager.instanceOrNull()?.retireAndroidAutoMedia(it) }
+            if (aasdkSession !== session) lastVideoFrameArrivedMs = 0L
             if (settingsSessionOwner.get() !== session) {
                 settingsSessionOwner = java.lang.ref.WeakReference(session)
                 _settingsSessionEpoch.value += 1L
@@ -518,6 +519,7 @@ class SessionManager(
             }
             launch(videoDispatcher) {
                 session.videoFrames.collect { frame ->
+                    if (aasdkSession !== session) return@collect
                     lastVideoFrameArrivedMs = SystemClock.elapsedRealtime()
                     _videoDecoder?.onFrame(frame)
                 }
@@ -1128,15 +1130,13 @@ class SessionManager(
 
     /** Dedupe window for wake signals from multiple sources firing in quick succession. */
     private val WAKE_DEDUPE_MS = 2_000L
-    /** Wake gap beyond which the current TCP socket is presumed dead and we force a reconnect. */
+    /** Wake gap beyond which missing transport liveness triggers reconnect. */
     private val LONG_WAKE_FORCE_RECONNECT_MS = 30_000L
 
     /**
-     * Video newer than this proves the transport survived the gap.
-     *
-     * Generous, because the phone throttles encoding hard on a static screen —
-     * measured windows of 2s at ~75kbps — so a short threshold would read a
-     * healthy-but-idle stream as dead.
+     * Recent video or a protocol pong proves the same transport survived the gap.
+     * A static/background screen can stop sending pictures while pings continue;
+     * native sends pings every 1.5s and aborts after an outstanding ping exceeds 8s.
      */
     private val TRANSPORT_ALIVE_FRAME_WINDOW_MS = 10_000L
     /** Last elapsedRealtime we ran the full wake handler for. Used for dedupe. */
@@ -2824,8 +2824,8 @@ class SessionManager(
      *    clears its in-memory active phone on a long gap).
      *  - Re-assert cluster binding + MediaSession token (cheap; GM cluster can
      *    drop these during suspend).
-     *  - If the gap is "long" and we were not IDLE before sleep, force a clean
-     *    reconnect — the TCP socket is almost certainly dead from the suspend.
+     *  - If the gap is "long", we were not IDLE, and neither video nor a
+     *    protocol pong proves the transport is alive, force a clean reconnect.
      */
     fun markWake(reason: String) {
         val now = SystemClock.elapsedRealtime()
@@ -2851,34 +2851,29 @@ class SessionManager(
             OalMediaBrowserService.updateSessionToken(token)
         }
 
-        // A long gap USUALLY means the socket died while the head unit slept, so
-        // reconnecting beats waiting for the keepalive watchdog.
-        //
-        // But elapsed time alone cannot tell "the car was powered down" from "the
-        // user looked at another app for a minute" — backgrounding stops our
-        // Activity, not the socket, the companion, or the phone. Keying on the
-        // gap alone tore down a perfectly healthy session:
-        //
-        //     00:45:41.532  vflow frames=42 ~822kbps      <- streaming fine
-        //     00:44:48.901  Going idle: activity_pause    (user left, 53s)
-        //     00:45:42.027  Long wake gap (53s) — forcing clean reconnect
-        //
-        // Recent video frames are direct evidence the transport survived, so ask
-        // the data rather than the clock. If frames stopped, the gap reading was
-        // right and we reconnect as before.
-        val sinceFrame = SystemClock.elapsedRealtime() - lastVideoFrameArrivedMs
-        val transportLooksAlive = lastVideoFrameArrivedMs > 0 &&
+        // A long gap alone cannot tell "car powered down" from "user opened another
+        // app". A static or backgrounded phone can stop sending primary pictures
+        // while audio and protocol pings continue. Neither video nor pongs are
+        // optional: use whichever provides recent evidence for this same session.
+        val session = aasdkSession
+        val sinceFrame = now - lastVideoFrameArrivedMs
+        val pongAt = session?.lastProtocolPongAtMs ?: 0L
+        val sincePong = now - pongAt
+        val videoAlive = lastVideoFrameArrivedMs > 0 &&
             sinceFrame < TRANSPORT_ALIVE_FRAME_WINDOW_MS
-        if (gap > LONG_WAKE_FORCE_RECONNECT_MS &&
+        val pongAlive = pongAt > 0 && sincePong < TRANSPORT_ALIVE_FRAME_WINDOW_MS
+        if (gap > LONG_WAKE_FORCE_RECONNECT_MS && session != null &&
             _sessionState.value != SessionState.IDLE) {
-            if (transportLooksAlive) {
-                OalLog.i(TAG, "Long wake gap ($gapStr) but video arrived " +
-                        "${sinceFrame}ms ago — transport is alive, keeping the session")
+            if (videoAlive || pongAlive) {
+                OalLog.i(TAG, "Long wake gap ($gapStr) but transport is alive " +
+                        "(videoAge=${sinceFrame}ms pongAge=${sincePong}ms) — keeping the session")
             } else {
                 OalLog.w(TAG, "Long wake gap ($gapStr), no video for ${sinceFrame}ms " +
-                        "— forcing clean reconnect")
+                        "or protocol pong for ${sincePong}ms — forcing clean reconnect")
                 scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    aasdkSession?.forceReconnect("wake gap $gapStr")
+                    if (aasdkSession === session && _sessionState.value != SessionState.IDLE && !isGoingIdle) {
+                        session.forceReconnect("wake gap $gapStr")
+                    }
                 }
             }
         }
