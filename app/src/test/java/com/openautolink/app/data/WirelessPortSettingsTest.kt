@@ -16,6 +16,12 @@ class WirelessPortSettingsTest {
         }
     }
 
+    @Test fun expandedCandidatesAreBoundedAcrossRanges() {
+        assertEquals(256, WirelessPortSettings.parse("8000-8127, 9000-9127")?.size)
+        assertFalse(WirelessPortSettings.valid("8000-8127, 9000-9128"))
+        assertNull(WirelessPortSettings.parse("1024-65535"))
+    }
+
     @Test fun gmAaos37UsesFixedIpv4AssignmentsIndependentlyOfCustomDraft() {
         val profile = WirelessPortSettings(WirelessPortProfile.GM_AAOS_3_7_IPV4, emptyMap(), "bad")
         assertNull(profile.validationError())

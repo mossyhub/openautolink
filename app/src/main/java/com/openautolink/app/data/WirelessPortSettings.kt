@@ -80,19 +80,23 @@ internal data class WirelessPortSettings(
                 else -> DEFAULT_TCP
             }
         }
+        const val MAX_INPUT_LENGTH = 256
+        const val MAX_CANDIDATES = 256
         private val entry = Regex("""([0-9]{1,5})(?:\s*-\s*([0-9]{1,5}))?""")
 
-        // Validate intervals without expanding potentially large ranges on every keystroke.
+        // Bound both UI parsing and the number of synchronous bind attempts per socket.
         private fun ranges(text: String): List<IntRange>? {
-            if (text.length > 256) return null
+            if (text.length > MAX_INPUT_LENGTH) return null
             if (text.trim() == "0") return listOf(0..0)
             val result = mutableListOf<IntRange>()
+            var count = 0
             for (token in text.split(',')) {
                 val match = entry.matchEntire(token.trim()) ?: return null
                 val start = match.groupValues[1].toInt()
                 val end = match.groups[2]?.value?.toInt() ?: start
                 if (start !in 1024..65535 || end !in start..65535) return null
-                if (result.any { start <= it.last && end >= it.first }) return null
+                count += end - start + 1
+                if (count > MAX_CANDIDATES || result.any { start <= it.last && end >= it.first }) return null
                 result.add(start..end)
             }
             return result

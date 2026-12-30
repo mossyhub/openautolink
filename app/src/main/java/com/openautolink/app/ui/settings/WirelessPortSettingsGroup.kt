@@ -54,6 +54,7 @@ internal fun WirelessPortSettingsGroup(
             WirelessPortProfile.GM_AAOS_3_7_IPV4 ->
                 SettingsHelp("Uses TCP 5000 for CarPlay control. Select IPv4 and the vehicle hotspot interface in Connection settings. For Bluetooth media fallback, use Audio settings.")
             WirelessPortProfile.CUSTOM -> {
+                SettingsHelp("OAL does not scan for ports. Run your own port scan from a laptop connected to your vehicle's hotspot to check which TCP and UDP ports are reachable.")
                 SettingsHelp("Enter one port for a fixed assignment, a list such as 7011, 8000-8010, 9000 to try in order, or 0 alone for automatic assignment. Ports can overlap across fields.")
                 for (transport in listOf("tcp", "udp")) {
                     Text("CarPlay — ${transport.uppercase()}", style = MaterialTheme.typography.titleSmall)
@@ -88,7 +89,7 @@ private fun PortListField(
         externalValue = default, externalValueVersion = reset,
         label = { Text(title) }, isError = invalid,
         supportingText = if (invalid) {
-            { Text("Use 0 alone or unique ports from 1024 to 65535. Maximum 256 characters.") }
+            { Text("Use 0 alone or unique ports from 1024 to 65535. Limit: ${WirelessPortSettings.MAX_INPUT_LENGTH} characters and ${WirelessPortSettings.MAX_CANDIDATES} ports including ranges.") }
         } else null,
         modifier = Modifier.fillMaxWidth().testTag("wirelessPorts$id"),
     )

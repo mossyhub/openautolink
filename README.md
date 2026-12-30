@@ -199,12 +199,12 @@ Under **Settings → Connection → Advanced connection settings**, choose **Wir
 | Timing, keepalive, audio data, audio control | UDP | `5020`, `6000`, `6003`, `6011` respectively |
 | Android Auto WPP | TCP | `5000, 5001, 6030, 30515` in order (vehicle testing pending) |
 
-**Custom** lets you edit each function independently. The WPP field applies on the selected interface. **Restore GM EV AAOS defaults** fills all ten fields with the GM EV AAOS values. Save to keep the changes.
+**Custom** lets you edit each function independently. OAL does not scan for ports. Before using Custom, run your own port scan from a laptop connected to your vehicle’s hotspot to check which TCP and UDP ports are reachable. A scan only tests reachability to a listening socket; it does not tell you whether OAL can bind that port. The WPP field applies on the selected interface. **Restore GM EV AAOS defaults** fills all ten fields with the GM EV AAOS values. Save to keep the changes.
 
 - `0` alone asks Android to choose an available port for each socket.
 - `7011` requires that exact port. There is no fallback.
 - `7011, 8000-8010, 9000` tries 7011, then 8000 through 8010 inclusive, then 9000. An exhausted list fails without switching to automatic assignment.
-- Use unique ports from 1024 to 65535 within each field (maximum 256 characters). Different fields may overlap. Functions needing several simultaneous sockets need several available ports or `0`.
+- Use unique ports from 1024 to 65535 within each field (up to 256 characters and 256 candidate ports, counting expanded ranges). Different fields may overlap. Functions needing several simultaneous sockets need several available ports or `0`.
 
 For a fixed CarPlay control port with automatic secondary connections, set **Control** to the desired port and every other CarPlay field to `0`. A successful bind does not establish firewall reachability. A phone timeout does not rotate ports. See [wireless connection diagnostics](docs/troubleshooting.md#wireless-carplay-connects-briefly-or-shows-a-blank-screen).
 

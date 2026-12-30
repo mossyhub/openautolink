@@ -42,6 +42,8 @@ class WirelessPortSettingsGroupTest {
         val wpp = compose.onNodeWithTag("wirelessPortsWPP")
         menu.assertTextContains("GM EV AAOS", substring = true)
         control.assertDoesNotExist()
+        val scanHelp = compose.onNodeWithText("OAL does not scan", substring = true)
+        scanHelp.assertDoesNotExist()
         menu.performClick()
         compose.onNodeWithText("Dynamic").assertDoesNotExist()
         compose.onNodeWithText("GM AAOS 3.7").performClick()
@@ -50,6 +52,7 @@ class WirelessPortSettingsGroupTest {
         wpp.assertDoesNotExist()
         menu.performClick()
         compose.onNodeWithText("Custom").performClick()
+        scanHelp.assertExists().assertTextContains("laptop connected to your vehicle's hotspot", substring = true)
         ReceiverPortRole.entries.forEach { compose.onNodeWithTag("wirelessPorts${it.name}").assertExists() }
         control.performScrollTo().performTextReplacement("7011")
         video.performScrollTo().performTextReplacement("0")
