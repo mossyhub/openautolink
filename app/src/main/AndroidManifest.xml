@@ -11,6 +11,8 @@
         <intent><action android:name="android.car.intent.action.MEDIA_TEMPLATE" /></intent>
         <package android:name="com.android.car.settings" />
         <package android:name="com.gm.hmi.connection" />
+        <!-- GM Energy ("Charging") app: opened from the manual fast charge prep button. -->
+        <package android:name="com.gm.hmi.energy" />
         <intent><action android:name="android.settings.BLUETOOTH_SETTINGS" /></intent>
         <package android:name="com.android.server.telecom" />
         <!-- Resource-only optional Drive Card typeface; no package code or OEM privilege. -->
@@ -213,6 +215,27 @@
             android:resizeableActivity="true"
             android:taskAffinity="${applicationId}.secondary.projection"
             android:theme="@android:style/Theme.Material.NoActionBar">
+            <meta-data android:name="distractionOptimized" android:value="true" />
+        </activity>
+
+        <!-- Battery prep status. Disabled until the driver opts in, then needs notification access too. -->
+        <service
+            android:name=".chargeprep.PrepStatusListener"
+            android:enabled="false"
+            android:exported="true"
+            android:label="OpenAutoLink prep status"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Opens GM's Charging tab, then finishes. -->
+        <activity
+            android:name=".chargeprep.CarChargingLaunchActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <meta-data android:name="distractionOptimized" android:value="true" />
         </activity>
 

@@ -407,6 +407,14 @@ fun ProjectionScreen(
                 showSettings = showSettings, showDiagnostics = showDiagnostics,
                 onSettings = { showSettings = true },
             )
+            if (carPlayState.evidence.videoRendered && !showSettings && !showDiagnostics && !showCarPlaySafeEditor) {
+                com.openautolink.app.chargeprep.PrepStatusBanner(Modifier.align(Alignment.TopCenter).padding(top = 64.dp))
+            }
+            com.openautolink.app.chargeprep.CarChargingButton(
+                visible = carPlayState.evidence.videoRendered && settingsSaveMessage == null &&
+                    !showSettings && !showDiagnostics && !showCarPlaySafeEditor,
+                modifier = Modifier.align(Alignment.TopEnd),
+            )
             val chargerContext = LocalContext.current
             val findChargerEnabled by remember(chargerContext) {
                 com.openautolink.app.data.AppPreferences.getInstance(chargerContext).chargePrepCarPlay
@@ -890,6 +898,14 @@ fun ProjectionScreen(
             onSimulateIgnition = viewModel::simulateIgnitionCycle,
         )
 
+        if (uiState.sessionState == SessionState.STREAMING && !showSettings && !showDiagnostics && !showCarPlaySafeEditor) {
+            com.openautolink.app.chargeprep.PrepStatusBanner(Modifier.align(Alignment.TopCenter).padding(top = 64.dp))
+        }
+        com.openautolink.app.chargeprep.CarChargingButton(
+            visible = uiState.sessionState == SessionState.STREAMING && settingsSaveMessage == null &&
+                !showSettings && !showDiagnostics && !showCarPlaySafeEditor,
+            modifier = Modifier.align(Alignment.TopEnd),
+        )
         val chargePrepContext = LocalContext.current
         val chargePrepEnabled by remember(chargePrepContext) {
             com.openautolink.app.data.AppPreferences.getInstance(chargePrepContext).chargePrepButton

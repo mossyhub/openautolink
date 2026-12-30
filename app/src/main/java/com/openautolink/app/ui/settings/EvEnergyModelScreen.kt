@@ -106,6 +106,20 @@ fun EvEnergyModelTab(
                 Text("Routes and arrival times may differ. Best used with native Maps on mute and Google Maps cluster view.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
+            com.openautolink.app.chargeprep.PrepStatusSetting()
+            SettingsToggleRow(
+                label = "Manual fast charge prep button",
+                checked = state.chargePrepCarScreen,
+                onCheckedChange = { viewModel.setChargePrepCarScreen(it) },
+                controlModifier = Modifier.testTag("chargePrepCarScreenSetting"),
+            ) {
+                Text("Manual fast charge prep button", style = MaterialTheme.typography.bodyLarge)
+                Text("Opens the car’s Charging app where you left it, from Android Auto or CarPlay. Leave it on Fast " +
+                    "Charge Prep so you only need to tap Start. GM cars only.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("OAL returns after about 8 seconds, even if you’re not done.",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            }
             SettingsToggleRow(
                 label = "Find fast charger in CarPlay",
                 checked = state.chargePrepCarPlay,
