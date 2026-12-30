@@ -156,6 +156,50 @@ internal fun ChargePrepControls(
     )
 }
 
+/** CarPlay shares neither the destination nor charger power, so the driver picks the charger in the car's Maps. */
+@Composable
+internal fun CarPlayChargerControls(navigating: Boolean, visible: Boolean, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    // Hiding lasts for one CarPlay route, including while settings cover the screen.
+    var hidden by remember(navigating) { mutableStateOf(false) }
+    var open by remember(navigating) { mutableStateOf(false) }
+    var network by remember { mutableStateOf(ChargerNetwork.forAddress(context, "")) }
+    if (!navigating || !visible || hidden) return
+
+    FilledTonalButton(onClick = { open = true }, modifier = modifier.testTag("carPlayFindCharger")) {
+        Text("Find fast charger")
+    }
+    if (!open) return
+    OalAlertDialog(
+        modifier = Modifier.testTag("carPlayFindChargerDialog"),
+        onDismissRequest = { open = false },
+        title = { Text("Find charger in car Maps?") },
+        text = {
+            Column {
+                Text("Pick the same fast charger in the car's Maps and tap Start.")
+                Text("Charging network", Modifier.padding(top = 12.dp))
+                ChargerNetworkChips(network) { network = it }
+                Text("Routes and arrival times may differ from CarPlay.", Modifier.padding(top = 12.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                modifier = Modifier.testTag("carPlayFindChargerOpen"),
+                onClick = {
+                    ChargerNetwork.remember(context, "", network)
+                    ChargePrepHandoff.browseChargers(context, network)
+                    open = false
+                },
+            ) { Text("Find charger") }
+        },
+        dismissButton = {
+            TextButton(modifier = Modifier.testTag("carPlayFindChargerHide"), onClick = { hidden = true }) {
+                Text("Hide for this route")
+            }
+        },
+    )
+}
+
 @Composable
 private fun ChargerNetworkChips(selected: ChargerNetwork, onSelect: (ChargerNetwork) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

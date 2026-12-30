@@ -78,6 +78,38 @@ class ChargePrepControlsTest {
     }
 
     @Test
+    fun carPlay_searchesForTheChosenNetworkOnlyWhileNavigating() {
+        var navigating by mutableStateOf(false)
+        compose.setContent { CarPlayChargerControls(navigating, visible = true) }
+        compose.onNodeWithTag("carPlayFindCharger").assertDoesNotExist()
+        navigating = true
+        compose.onNodeWithTag("carPlayFindCharger").performClick()
+        compose.onNodeWithTag("chargePrepNetwork_TESLA").performClick()
+        compose.onNodeWithTag("carPlayFindChargerOpen").performClick()
+        compose.onNodeWithTag("carPlayFindChargerDialog").assertDoesNotExist()
+        val started = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
+        assertEquals("geo:0,0?q=Tesla+Supercharger", started.getStringExtra("uri"))
+        assertTrue(started.getBooleanExtra("browse", false))
+    }
+
+    @Test
+    fun carPlayHide_survivesSettingsButNotTheNextRoute() {
+        var navigating by mutableStateOf(true)
+        var visible by mutableStateOf(true)
+        compose.setContent { CarPlayChargerControls(navigating, visible) }
+        compose.onNodeWithTag("carPlayFindCharger").performClick()
+        compose.onNodeWithTag("carPlayFindChargerHide").performClick()
+        visible = false
+        compose.waitForIdle()
+        visible = true
+        compose.onNodeWithTag("carPlayFindCharger").assertDoesNotExist()
+        navigating = false
+        compose.waitForIdle()
+        navigating = true
+        compose.onNodeWithTag("carPlayFindCharger").assertIsDisplayed()
+    }
+
+    @Test
     fun mutedRoute_canBeUnmutedFromTheButton() {
         ChargePrepMute.mute("1 Main St")
         compose.setContent { ChargePrepControls("1 Main St", null) }

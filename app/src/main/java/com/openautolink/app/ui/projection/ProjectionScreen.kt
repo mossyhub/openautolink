@@ -407,6 +407,17 @@ fun ProjectionScreen(
                 showSettings = showSettings, showDiagnostics = showDiagnostics,
                 onSettings = { showSettings = true },
             )
+            val chargerContext = LocalContext.current
+            val findChargerEnabled by remember(chargerContext) {
+                com.openautolink.app.data.AppPreferences.getInstance(chargerContext).chargePrepCarPlay
+            }.collectAsStateWithLifecycle(false)
+            val carPlayNavigating by com.openautolink.app.cluster.ClusterNavigationState.routeActive
+                .collectAsStateWithLifecycle()
+            if (findChargerEnabled) com.openautolink.app.chargeprep.CarPlayChargerControls(
+                navigating = carPlayNavigating,
+                visible = carPlayState.evidence.videoRendered && !showSettings && !showDiagnostics && !showCarPlaySafeEditor,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+            )
             if (!showSettings && !showDiagnostics && !showCarPlaySafeEditor) settingsSaveMessage?.let {
                 SettingsSaveNotice(it, settingsSaveNoticeExpanded, viewModel::expandSettingsSaveNotice,
                     Modifier.align(Alignment.TopEnd))

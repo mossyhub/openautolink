@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Settings → EV & routing → Charge prep button** (experimental, off by default) adds a button during Android Auto navigation that sends the destination to the car's own Google Maps, so cars that precondition from it can warm the battery for fast charging. **Send automatically when parked** does this without a tap when the next stop is a fast charger. **Include other map apps** adds a charger search for apps that share no destination, such as Waze.
+- **Settings → EV & routing → Charge prep button** (experimental, off by default) adds a button during Android Auto navigation that sends the destination to the car's own Google Maps, so cars that precondition from it can warm the battery for fast charging. **Send automatically when parked** does this without a tap when the next stop is a fast charger. **Include other map apps** adds a charger search for apps that share no destination, such as Waze. **Find fast charger in CarPlay** adds the same search while CarPlay is navigating.
 
 ## 0.1.637 — Keep wireless CarPlay connected when guidance starts
 

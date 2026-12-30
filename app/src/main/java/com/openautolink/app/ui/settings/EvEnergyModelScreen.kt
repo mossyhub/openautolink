@@ -106,6 +106,19 @@ fun EvEnergyModelTab(
                 Text("Routes and arrival times may differ. Best used with native Maps on mute and Google Maps cluster view.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
+            SettingsToggleRow(
+                label = "Find fast charger in CarPlay",
+                checked = state.chargePrepCarPlay,
+                onCheckedChange = { viewModel.setChargePrepCarPlay(it) },
+                controlModifier = Modifier.testTag("chargePrepCarPlaySetting"),
+            ) {
+                Text("Find fast charger in CarPlay", style = MaterialTheme.typography.bodyLarge)
+                Text("Adds a button while CarPlay is navigating. Pick the charger yourself in the car’s Maps.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("Routes and arrival times may differ. Best used with native Maps on mute. Native Maps can stop " +
+                    "without warning.",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            }
         }
         SettingsGroup(Modifier.testTag("evAppleMapsStatus")) {
             Text("Apple Maps", style = MaterialTheme.typography.titleMedium)
