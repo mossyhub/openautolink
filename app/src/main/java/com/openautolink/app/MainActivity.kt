@@ -116,9 +116,10 @@ class MainActivity : ComponentActivity() {
         // Keep screen on during projection
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        // Hardcode landscape — AA is always landscape on car head units.
-        // The manifest sets sensorLandscape, this is belt-and-suspenders.
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // Preserve the existing landscape request where supported; let portrait-only hosts choose.
+        if (packageManager.hasSystemFeature(PackageManager.FEATURE_SCREEN_LANDSCAPE)) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
 
         setContent {
             OpenAutoLinkTheme {

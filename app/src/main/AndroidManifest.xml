@@ -89,6 +89,10 @@
         android:name="android.software.car.templates_host"
         android:required="true" />
 
+    <!-- Either screen orientation can host the app on AAOS. -->
+    <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
+
     <!-- USB Host feature (optional — don't block install on devices without it) -->
     <uses-feature
         android:name="android.hardware.usb.host"
@@ -130,7 +134,6 @@
             android:name=".MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|fontScale|locale|layoutDirection|navigation|touchscreen"
-            android:screenOrientation="sensorLandscape"
             android:launchMode="singleTask"
             android:windowSoftInputMode="stateAlwaysHidden">
             <!-- The launcher entry is one of the activity-alias elements below, not this activity. -->
